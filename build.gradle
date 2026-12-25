@@ -372,7 +372,7 @@ androidComponents {
             def label = variant.buildType == "debug" ? "OpenClaw (Debug)" : "OpenClaw"
             variant.resValues.put(
                 variant.makeResValueKey("string", "derived_app_name"),
-                new com.android.build.api.variant.ResValue(label)
+                new com.android.build.api.variant.ResValue(label, "OpenClaw launcher display name")
             )
         }
         variant.outputs.forEach { output ->
