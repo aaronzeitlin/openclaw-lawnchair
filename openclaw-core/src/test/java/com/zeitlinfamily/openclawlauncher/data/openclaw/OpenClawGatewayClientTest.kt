@@ -34,6 +34,22 @@ class OpenClawGatewayClientTest {
     }
 
     @Test
+    fun computesExactOriginFromWebSocketUrls() {
+        assertEquals(
+            "https://claw.zeitlinfamily.com",
+            OpenClawGatewayClient.originFromWebSocketUrl("wss://claw.zeitlinfamily.com")
+        )
+        assertEquals(
+            "https://claw.zeitlinfamily.com",
+            OpenClawGatewayClient.originFromWebSocketUrl("wss://claw.zeitlinfamily.com/ws?foo=bar")
+        )
+        assertEquals(
+            "http://192.168.1.50:18789",
+            OpenClawGatewayClient.originFromWebSocketUrl("ws://192.168.1.50:18789/ws")
+        )
+    }
+
+    @Test
     fun matchesHouseholdRosterHandles() {
         val agents = HouseholdRoster.defaultAgents
         assertEquals("owner", HouseholdRoster.matchByHandleOrId("@ghost", agents)?.id)

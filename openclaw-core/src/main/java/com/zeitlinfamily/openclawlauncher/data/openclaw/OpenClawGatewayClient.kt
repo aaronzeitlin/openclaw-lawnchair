@@ -202,11 +202,7 @@ class OpenClawGatewayClient(
             currentCredential.isNotBlank()
         ) {
             requestBuilder.header("Authorization", "Bearer $currentCredential")
-            val origin = currentUrl
-                .replaceFirst("wss://", "https://", ignoreCase = true)
-                .replaceFirst("ws://", "http://", ignoreCase = true)
-                .substringBefore("/", missingDelimiterValue = currentUrl)
-            if (origin.startsWith("http")) {
+            originFromWebSocketUrl(currentUrl)?.let { origin ->
                 requestBuilder.header("Origin", origin)
             }
         }
@@ -718,6 +714,17 @@ class OpenClawGatewayClient(
     }
 
     companion object {
+        fun originFromWebSocketUrl(wsUrl: String): String? {
+            val httpUrl = wsUrl.trim()
+                .replaceFirst("wss://", "https://", ignoreCase = true)
+                .replaceFirst("ws://", "http://", ignoreCase = true)
+            val parsed = runCatching { java.net.URI(httpUrl) }.getOrNull() ?: return null
+            val scheme = parsed.scheme?.lowercase() ?: return null
+            val authority = parsed.rawAuthority?.takeIf { it.isNotBlank() } ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            return "$scheme://$authority"
+        }
+
         fun normalizeWebSocketUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isEmpty()) return ""
