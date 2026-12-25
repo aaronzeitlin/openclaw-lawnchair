@@ -328,7 +328,7 @@ class OpenClawGatewayClient(
             put("id", "connect")
             put("method", "connect")
             put("params", buildJsonObject {
-                put("minProtocol", 3)
+                put("minProtocol", 4)
                 put("maxProtocol", 4)
                 put("client", buildJsonObject {
                     put("id", "openclaw-control-ui")

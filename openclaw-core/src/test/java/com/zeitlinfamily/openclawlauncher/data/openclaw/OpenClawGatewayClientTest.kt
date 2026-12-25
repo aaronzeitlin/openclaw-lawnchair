@@ -77,6 +77,8 @@ class OpenClawGatewayClientTest {
                     when (frame["method"]?.jsonPrimitive?.content) {
                         "connect" -> {
                             val params = frame["params"]!!.jsonObject
+                            assertEquals("4", params["minProtocol"]!!.jsonPrimitive.content)
+                            assertEquals("4", params["maxProtocol"]!!.jsonPrimitive.content)
                             assertEquals("openclaw-control-ui", params["client"]!!.jsonObject["id"]!!.jsonPrimitive.content)
                             assertTrue("nonce" !in params)
                             webSocket.send(
