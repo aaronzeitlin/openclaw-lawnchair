@@ -331,7 +331,7 @@ class OpenClawGatewayClient(
                 put("minProtocol", 4)
                 put("maxProtocol", 4)
                 put("client", buildJsonObject {
-                    put("id", "openclaw-control-ui")
+                    put("id", "gateway-client")
                     put("version", "0.1.0")
                     put("platform", "android")
                     put("mode", "ui")
