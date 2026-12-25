@@ -75,9 +75,14 @@ class OpenClawGatewayClientTest {
                     val frame = json.parseToJsonElement(text).jsonObject
                     val id = frame["id"]?.jsonPrimitive?.content ?: return
                     when (frame["method"]?.jsonPrimitive?.content) {
-                        "connect" -> webSocket.send(
-                            """{"type":"res","id":"$id","ok":true,"payload":{"protocol":4}}"""
-                        )
+                        "connect" -> {
+                            val params = frame["params"]!!.jsonObject
+                            assertEquals("openclaw-control-ui", params["client"]!!.jsonObject["id"]!!.jsonPrimitive.content)
+                            assertTrue("nonce" !in params)
+                            webSocket.send(
+                                """{"type":"res","id":"$id","ok":true,"payload":{"protocol":4}}"""
+                            )
+                        }
                         "agents.list" -> webSocket.send(
                             """{"type":"res","id":"$id","ok":true,"payload":{"agents":[{"id":"owner","name":"Space Ghost"},{"id":"household-group","name":"Rosie"}]}}"""
                         )

@@ -331,7 +331,7 @@ class OpenClawGatewayClient(
                 put("minProtocol", 3)
                 put("maxProtocol", 4)
                 put("client", buildJsonObject {
-                    put("id", "openclaw-android-launcher")
+                    put("id", "openclaw-control-ui")
                     put("version", "0.1.0")
                     put("platform", "android")
                     put("mode", "ui")
@@ -353,9 +353,6 @@ class OpenClawGatewayClient(
                         OpenClawAuthMode.PASSWORD -> put("auth", buildJsonObject { put("password", currentCredential) })
                         OpenClawAuthMode.OIDC_BEARER, OpenClawAuthMode.COOKIE, OpenClawAuthMode.NONE -> Unit
                     }
-                }
-                if (nonce != null) {
-                    put("nonce", nonce)
                 }
             })
         }
