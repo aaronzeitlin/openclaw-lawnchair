@@ -20,6 +20,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import app.lawnchair.LawnchairLauncher
+import app.lawnchair.preferences2.PreferenceManager2
 import app.lawnchair.ui.preferences.PreferenceActivity
 import app.lawnchair.ui.preferences.navigation.OpenClaw
 import app.lawnchair.utility.NativeUtilityPlatformBridge
@@ -30,6 +31,7 @@ import com.android.systemui.plugins.shared.LauncherOverlayManager
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlay
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayCallbacks
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayTouchProxy
+import com.patrykmichalik.opto.core.firstBlocking
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawDeckScreen
@@ -144,7 +146,10 @@ class OpenClawOverlayManager(
 
     private fun buildQuickUtilityActions(): List<QuickUtilityAction> {
         val installed = NativeUtilityPlatformBridge.getInstalledUtilityPackages(launcher)
-        return NativeUtilityRegistry.filterQuickAccessUtilities(installed).map { utility ->
+        val disabledIds = runCatching {
+            PreferenceManager2.getInstance(launcher).disabledQuickAccessUtilityIds.firstBlocking()
+        }.getOrDefault(emptySet())
+        return NativeUtilityRegistry.filterQuickAccessUtilities(installed, disabledIds).map { utility ->
             QuickUtilityAction(
                 id = utility.id,
                 label = utility.quickAccessLabel,

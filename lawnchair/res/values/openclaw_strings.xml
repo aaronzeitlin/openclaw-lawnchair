@@ -5,4 +5,9 @@
     <string name="openclaw_smartspace_provider">OpenClaw &amp; Home</string>
     <string name="native_utility_smartspace_provider">Auth &amp; Utility Alerts</string>
     <string name="native_utility_search_section">Quick Utilities</string>
+    <string name="openclaw_quick_utilities_heading">Quick-Access Utilities</string>
+    <string name="openclaw_quick_utilities_description">Local-only launcher shortcuts shown in the -1 deck. Utility data never leaves this device.</string>
+    <string name="openclaw_quick_utilities_chip_description">Show \"%1$s\" chip in the -1 deck</string>
+    <string name="openclaw_quick_utilities_empty_title">No supported utilities installed</string>
+    <string name="openclaw_quick_utilities_empty_description">Install Bitwarden, Microsoft Authenticator, Tailscale, Termux, or Home Assistant to enable local quick-access chips.</string>
 </resources>
