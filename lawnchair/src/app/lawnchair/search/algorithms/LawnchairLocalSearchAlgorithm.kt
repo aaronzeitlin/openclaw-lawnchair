@@ -14,6 +14,7 @@ import app.lawnchair.search.algorithms.engine.ContactsSectionBuilder
 import app.lawnchair.search.algorithms.engine.EmptyStateSectionBuilder
 import app.lawnchair.search.algorithms.engine.FilesSectionBuilder
 import app.lawnchair.search.algorithms.engine.HistorySectionBuilder
+import app.lawnchair.search.algorithms.engine.NativeUtilitySectionBuilder
 import app.lawnchair.search.algorithms.engine.OpenClawSectionBuilder
 import app.lawnchair.search.algorithms.engine.SearchProvider
 import app.lawnchair.search.algorithms.engine.SearchResult
@@ -25,6 +26,7 @@ import app.lawnchair.search.algorithms.engine.provider.CalculatorSearchProvider
 import app.lawnchair.search.algorithms.engine.provider.ContactsSearchProvider
 import app.lawnchair.search.algorithms.engine.provider.FileSearchProvider
 import app.lawnchair.search.algorithms.engine.provider.HistorySearchProvider
+import app.lawnchair.search.algorithms.engine.provider.NativeUtilitySearchProvider
 import app.lawnchair.search.algorithms.engine.provider.OpenClawSearchProvider
 import app.lawnchair.search.algorithms.engine.provider.SettingsSearchProvider
 import app.lawnchair.search.algorithms.engine.provider.ShortcutSearchProvider
@@ -58,6 +60,7 @@ class LawnchairLocalSearchAlgorithm(context: Context) : LawnchairSearchAlgorithm
     private val historySearchProvider = HistorySearchProvider
 
     private val searchProviders: List<SearchProvider> = listOf(
+        NativeUtilitySearchProvider,
         OpenClawSearchProvider,
         SettingsSearchProvider,
         FileSearchProvider,
@@ -183,6 +186,7 @@ class LawnchairLocalSearchAlgorithm(context: Context) : LawnchairSearchAlgorithm
 
     private val sectionBuilders: List<SectionBuilder> = listOf(
         AppsAndShortcutsSectionBuilder,
+        NativeUtilitySectionBuilder,
         CalculationSectionBuilder,
         OpenClawSectionBuilder,
         WebSuggestionsSectionBuilder,

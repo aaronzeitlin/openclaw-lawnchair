@@ -7,6 +7,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -34,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,6 +48,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +72,18 @@ private val KnownTerminalPackagesForDeck = listOf(
 )
 
 /**
+ * Opaque local-only quick-access action supplied by the launcher host (e.g., Bitwarden,
+ * Microsoft Authenticator). Keeps utility metadata and intents completely outside
+ * [OpenClawRuntime], Gateway, and agent context.
+ */
+@Immutable
+data class QuickUtilityAction(
+    val id: String,
+    val label: String,
+    val onClick: () -> Unit
+)
+
+/**
  * Tabbed `-1` overlay deck hosting OpenClaw, Home Assistant, and tmux plus sign-in
  * overlays, status banner, and OTA update banner.
  *
@@ -79,7 +97,8 @@ fun OpenClawDeckScreen(
     onCloseOverlay: () -> Unit,
     onOpenSettings: () -> Unit,
     installedApps: List<LauncherAppRef> = emptyList(),
-    onVoiceInput: () -> Unit = {}
+    onVoiceInput: () -> Unit = {},
+    quickUtilities: List<QuickUtilityAction> = emptyList()
 ) {
     val context = LocalContext.current
 
@@ -248,6 +267,49 @@ fun OpenClawDeckScreen(
                     onDownload = { manifest -> runtime.downloadAndInstallUpdate(context, manifest) },
                     onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
                 )
+
+                // Local-only native utility quick-access chips (e.g., Bitwarden, Authenticator)
+                if (quickUtilities.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        quickUtilities.forEach { utility ->
+                            Surface(
+                                shape = CircleShape,
+                                color = LauncherColors.GlassPill,
+                                border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { utility.onClick() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Key,
+                                        contentDescription = null,
+                                        tint = LauncherColors.TextSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = utility.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = LauncherColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Quiet 1-line preview sign-in pill only in Demo Mode
                 if (config.demoMode && (activeTab == OpenClawDeckTab.OPENCLAW || activeTab == OpenClawDeckTab.HOME_ASSISTANT)) {

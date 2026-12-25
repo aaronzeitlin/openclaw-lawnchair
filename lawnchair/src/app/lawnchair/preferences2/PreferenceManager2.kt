@@ -777,6 +777,11 @@ class PreferenceManager2 @Inject constructor(
         defaultValue = true,
     )
 
+    val enableSmartspaceUtilityAlerts = preference(
+        key = booleanPreferencesKey("enable_smartspace_utility_alerts"),
+        defaultValue = true,
+    )
+
     val smartspaceTorch = preference(
         key = booleanPreferencesKey("enable_smartspace_torch"),
         defaultValue = true,

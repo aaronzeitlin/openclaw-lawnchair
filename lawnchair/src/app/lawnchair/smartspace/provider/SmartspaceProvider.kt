@@ -27,6 +27,7 @@ class SmartspaceProvider @Inject constructor(
 
     val dataSources = listOf(
         SmartspaceWidgetReader(context),
+        NativeUtilitySmartspaceProvider(context),
         OpenClawSmartspaceProvider(context),
         BatteryStatusProvider(context),
         TorchProvider(context),

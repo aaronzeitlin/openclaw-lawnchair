@@ -7,6 +7,7 @@ import android.widget.Toast
 import app.lawnchair.search.adapter.CONTACT
 import app.lawnchair.search.adapter.FILES
 import app.lawnchair.search.adapter.MARKET_STORE
+import app.lawnchair.search.adapter.NATIVE_UTILITY
 import app.lawnchair.search.adapter.OPENCLAW
 import app.lawnchair.search.adapter.START_PAGE
 import app.lawnchair.search.adapter.SearchTargetCompat
@@ -42,7 +43,7 @@ sealed interface SearchResultView {
 
     fun shouldHandleClick(targetCompat: SearchTargetCompat): Boolean {
         val packageName = targetCompat.packageName
-        return (packageName in listOf(START_PAGE, MARKET_STORE, WEB_SUGGESTION, CONTACT, FILES, OPENCLAW)) &&
+        return (packageName in listOf(START_PAGE, MARKET_STORE, WEB_SUGGESTION, CONTACT, FILES, OPENCLAW, NATIVE_UTILITY)) &&
             targetCompat.layoutType != LayoutType.SMALL_ICON_HORIZONTAL_TEXT &&
             targetCompat.resultType != SearchTargetCompat.RESULT_TYPE_SHORTCUT
     }

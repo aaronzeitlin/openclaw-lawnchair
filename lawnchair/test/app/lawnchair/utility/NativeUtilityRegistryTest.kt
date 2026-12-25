@@ -1,0 +1,134 @@
+package app.lawnchair.utility
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NativeUtilityRegistryTest {
+
+    private val bothInstalled = setOf(
+        NativeUtilityRegistry.BITWARDEN.packageName,
+        NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.packageName,
+    )
+
+    @Test
+    fun matchUtilitiesForQuery_matchesBitwardenKeywords() {
+        for (query in listOf("bw", "vault", "passkey", "bitwarden", "PASSWORD")) {
+            val matches = NativeUtilityRegistry.matchUtilitiesForQuery(query, bothInstalled)
+            assertTrue(
+                "Expected Bitwarden match for '$query'",
+                matches.any { it.id == NativeUtilityRegistry.BITWARDEN.id },
+            )
+        }
+    }
+
+    @Test
+    fun matchUtilitiesForQuery_matchesMicrosoftAuthenticatorKeywords() {
+        for (query in listOf("otp", "msauth", "authenticator", "2fa", "mfa", "approve")) {
+            val matches = NativeUtilityRegistry.matchUtilitiesForQuery(query, bothInstalled)
+            assertTrue(
+                "Expected Microsoft Authenticator match for '$query'",
+                matches.any { it.id == NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.id },
+            )
+        }
+    }
+
+    @Test
+    fun matchUtilitiesForQuery_filtersUninstalledPackages() {
+        val onlyBitwarden = setOf(NativeUtilityRegistry.BITWARDEN.packageName)
+        val matches = NativeUtilityRegistry.matchUtilitiesForQuery("authenticator", onlyBitwarden)
+        assertTrue(matches.isEmpty())
+
+        val bwMatches = NativeUtilityRegistry.matchUtilitiesForQuery("otp", onlyBitwarden)
+        assertEquals(listOf(NativeUtilityRegistry.BITWARDEN), bwMatches)
+    }
+
+    @Test
+    fun matchUtilitiesForQuery_ignoresShortQueries() {
+        assertTrue(NativeUtilityRegistry.matchUtilitiesForQuery("", bothInstalled).isEmpty())
+        assertTrue(NativeUtilityRegistry.matchUtilitiesForQuery(" ", bothInstalled).isEmpty())
+        assertTrue(NativeUtilityRegistry.matchUtilitiesForQuery("b", bothInstalled).isEmpty())
+    }
+
+    @Test
+    fun matchNotificationUtility_returnsDescriptorOnlyForActionableRegisteredNotifications() {
+        assertEquals(
+            NativeUtilityRegistry.BITWARDEN,
+            NativeUtilityRegistry.matchNotificationUtility(
+                packageName = NativeUtilityRegistry.BITWARDEN.packageName,
+                isOngoing = false,
+                isGroupSummary = false,
+            ),
+        )
+        assertEquals(
+            NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR,
+            NativeUtilityRegistry.matchNotificationUtility(
+                packageName = NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.packageName,
+                isOngoing = false,
+                isGroupSummary = false,
+            ),
+        )
+    }
+
+    @Test
+    fun matchNotificationUtility_excludesOngoingGroupSummaryAndUnregistered() {
+        assertNull(
+            NativeUtilityRegistry.matchNotificationUtility(
+                packageName = NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.packageName,
+                isOngoing = true,
+                isGroupSummary = false,
+            ),
+        )
+        assertNull(
+            NativeUtilityRegistry.matchNotificationUtility(
+                packageName = NativeUtilityRegistry.BITWARDEN.packageName,
+                isOngoing = false,
+                isGroupSummary = true,
+            ),
+        )
+        assertNull(
+            NativeUtilityRegistry.matchNotificationUtility(
+                packageName = "com.example.unregistered",
+                isOngoing = false,
+                isGroupSummary = false,
+            ),
+        )
+    }
+
+    @Test
+    fun matchNotificationUtility_respectsSurfaceNotificationsFlag() {
+        val nonAlertUtility = NativeUtilityApp(
+            id = "custom_dev_tool",
+            packageName = "com.example.devtool",
+            displayName = "Dev Tool",
+            quickAccessLabel = "Dev",
+            category = UtilityCategory.DEVELOPER,
+            searchKeywords = setOf("dev"),
+            surfaceNotificationsInSmartspace = false,
+        )
+        assertNull(
+            NativeUtilityRegistry.matchNotificationUtility(
+                packageName = nonAlertUtility.packageName,
+                isOngoing = false,
+                isGroupSummary = false,
+                utilities = listOf(nonAlertUtility),
+            ),
+        )
+    }
+
+    @Test
+    fun filterQuickAccessUtilities_preservesRegistryOrderAndInstalledFilter() {
+        assertEquals(
+            listOf(NativeUtilityRegistry.BITWARDEN, NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR),
+            NativeUtilityRegistry.filterQuickAccessUtilities(bothInstalled),
+        )
+        assertEquals(
+            listOf(NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR),
+            NativeUtilityRegistry.filterQuickAccessUtilities(
+                setOf(NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.packageName),
+            ),
+        )
+        assertTrue(NativeUtilityRegistry.filterQuickAccessUtilities(emptySet()).isEmpty())
+    }
+}

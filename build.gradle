@@ -326,6 +326,11 @@ android {
             }
         }
 
+        test {
+            java.srcDirs = ['lawnchair/test']
+            kotlin.directories.addAll('lawnchair/test')
+        }
+
         github {
             manifest.srcFile "github/AndroidManifest.xml"
         }
@@ -378,7 +383,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             def prefix = channel == "openclaw" ? "OpenClaw" : "Lawnchair"
             if (channel == "openclaw") {
-                output.versionCode.set(16_00_02_01_08)
+                output.versionCode.set(16_00_02_01_09)
             }
             output.outputFileName.set("${prefix}.${output.versionName.get()}.$channel.${variant.buildType}.apk")
         }
@@ -530,6 +535,8 @@ dependencies {
 
     debugImplementation libs.leakcanary.android
     debugImplementation libs.leakcanary.androidstudio
+
+    testImplementation libs.junit
 }
 
 ksp {

@@ -2,6 +2,8 @@ package app.lawnchair.allapps.views
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.UserHandle
 import android.util.AttributeSet
 import android.view.View
 import android.widget.LinearLayout
@@ -20,6 +22,7 @@ import app.lawnchair.search.adapter.SearchTargetCompat
 import app.lawnchair.search.adapter.SearchTargetFactory
 import app.lawnchair.search.adapter.WEB_SUGGESTION
 import app.lawnchair.util.copyToClipboard
+import app.lawnchair.utility.NativeUtilityPlatformBridge
 import com.android.app.search.LayoutType
 import com.android.launcher3.LauncherState
 import com.android.launcher3.R
@@ -140,10 +143,37 @@ class SearchResultIconRow(context: Context, attrs: AttributeSet?) :
                 )
             }
         }
+        // Restore default icon click handling on recycled rows before applying target overrides
+        icon.setOnClickListener(icon)
         if (target.packageName == SearchTargetFactory.OPENCLAW) {
-            setOnClickListener {
+            val openClawListener = OnClickListener {
                 target.searchAction?.intent?.let { intent -> handleOpenClawClick(intent) }
             }
+            setOnClickListener(openClawListener)
+            icon.setOnClickListener(openClawListener)
+        }
+        if (target.packageName == SearchTargetFactory.NATIVE_UTILITY) {
+            val utilityListener = OnClickListener {
+                target.searchAction?.intent?.let { intent -> handleNativeUtilityClick(intent) }
+            }
+            setOnClickListener(utilityListener)
+            icon.setOnClickListener(utilityListener)
+        }
+    }
+
+    private fun handleNativeUtilityClick(intent: Intent) {
+        val pkg = intent.getStringExtra(SearchTargetFactory.EXTRA_UTILITY_PACKAGE) ?: return
+        val shortcutId = intent.getStringExtra(SearchTargetFactory.EXTRA_UTILITY_SHORTCUT_ID)
+        val userHandle: UserHandle? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_USER, UserHandle::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_USER)
+        }
+        if (!shortcutId.isNullOrBlank()) {
+            NativeUtilityPlatformBridge.launchPublishedShortcut(context, pkg, shortcutId, userHandle)
+        } else {
+            NativeUtilityPlatformBridge.launchUtilityApp(context, pkg, userHandle)
         }
     }
 
