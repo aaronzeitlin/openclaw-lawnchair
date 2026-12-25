@@ -1,14 +1,28 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
+val localOidcPropsFile = file("${System.getProperty("user.home")}/.config/openclaw-launcher/oidc.properties")
+val defaultOidcClientId: String = Properties().apply {
+    if (localOidcPropsFile.exists()) {
+        localOidcPropsFile.inputStream().use { load(it) }
+    }
+}.getProperty("openClawOidcClientId", "").trim()
+
 android {
     namespace = "com.zeitlinfamily.openclawlauncher.core"
 
+    defaultConfig {
+        buildConfigField("String", "DEFAULT_OPENCLAW_OIDC_CLIENT_ID", "\"$defaultOidcClientId\"")
+    }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

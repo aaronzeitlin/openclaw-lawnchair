@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.zeitlinfamily.openclawlauncher.core.BuildConfig
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthManager
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
 import com.zeitlinfamily.openclawlauncher.data.update.AppUpdateManager
@@ -36,7 +37,7 @@ data class OpenClawConfig(
     val openClawAuthMode: OpenClawAuthMode = OpenClawAuthMode.OIDC_BEARER,
     val openClawCredential: String = "",
     val openClawOidcIssuer: String = OpenClawAuthManager.DEFAULT_ISSUER_URL,
-    val openClawOidcClientId: String = "",
+    val openClawOidcClientId: String = BuildConfig.DEFAULT_OPENCLAW_OIDC_CLIENT_ID,
     val openClawRefreshToken: String = "",
     val openClawTokenExpiresAtMs: Long = 0L,
     val defaultAgentId: String = "owner",
@@ -145,7 +146,9 @@ class OpenClawConfigRepository(
             openClawCredential = secrets.get(SecretKeys.OPENCLAW_CREDENTIAL)
                 .ifBlank { prefs[Keys.OPENCLAW_CREDENTIAL_LEGACY].orEmpty() },
             openClawOidcIssuer = prefs[Keys.OPENCLAW_OIDC_ISSUER] ?: defaults.openClawOidcIssuer,
-            openClawOidcClientId = prefs[Keys.OPENCLAW_OIDC_CLIENT_ID] ?: "",
+            openClawOidcClientId = prefs[Keys.OPENCLAW_OIDC_CLIENT_ID]
+                ?.takeIf { it.isNotBlank() }
+                ?: defaults.openClawOidcClientId,
             openClawRefreshToken = secrets.get(SecretKeys.OPENCLAW_REFRESH)
                 .ifBlank { prefs[Keys.OPENCLAW_REFRESH_LEGACY].orEmpty() },
             openClawTokenExpiresAtMs = prefs[Keys.OPENCLAW_TOKEN_EXPIRES_AT] ?: 0L,
