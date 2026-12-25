@@ -92,7 +92,7 @@ fi
 # Prefer exact versionCode from built APK badging so flavor overrides always match update.json
 AAPT2_BIN="$(find "${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1 || true)"
 if [[ -n "$AAPT2_BIN" && -x "$AAPT2_BIN" ]]; then
-  APK_VER_CODE="$("$AAPT2_BIN" dump badging "$APK_SRC" 2>/dev/null | head -n1 | sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p")"
+  APK_VER_CODE="$("$AAPT2_BIN" dump badging "$APK_SRC" 2>/dev/null | sed -nE "1s/.*versionCode='([0-9]+)'.*/\1/p")"
   if [[ -n "$APK_VER_CODE" ]]; then
     VERSION_CODE="$APK_VER_CODE"
   fi
