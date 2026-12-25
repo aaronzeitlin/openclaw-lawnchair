@@ -47,6 +47,7 @@ else
     /usr/lib/jvm/java-21-openjdk \
     /usr/lib/jvm/temurin-21* \
     /usr/lib/jvm/zulu-21* \
+    "$HOME"/.local/jdks/*21* \
     "$HOME"/.jdks/*21* \
     "$HOME"/.sdkman/candidates/java/21*; do
     if [[ -x "${candidate}/bin/java" && "$(java_major "${candidate}/bin/java")" == "21" ]]; then
@@ -75,12 +76,12 @@ echo "Building OpenClaw Lawnchair v${VERSION_NAME} (code ${VERSION_CODE}, ${BUIL
 if [[ "$BUILD_TYPE" == "release" ]]; then
   ./gradlew :openclaw-core:testDebugUnitTest assembleLawnWithQuickstepOpenclawRelease --no-daemon
   APK_DIR="build/outputs/apk/lawnWithQuickstepOpenclaw/release"
-  APK_NAME="openclaw-launcher-release.apk"
 else
   ./gradlew :openclaw-core:testDebugUnitTest assembleLawnWithQuickstepOpenclawDebug --no-daemon
   APK_DIR="build/outputs/apk/lawnWithQuickstepOpenclaw/debug"
-  APK_NAME="openclaw-launcher-debug.apk"
 fi
+# Keep canonical filename whitelisted in Traefik/oauth2-proxy for unauthenticated OTA downloads
+APK_NAME="openclaw-launcher-debug.apk"
 
 APK_SRC="$(find "$APK_DIR" -maxdepth 1 -name '*.apk' -print | head -n1)"
 if [[ -z "$APK_SRC" || ! -f "$APK_SRC" ]]; then
