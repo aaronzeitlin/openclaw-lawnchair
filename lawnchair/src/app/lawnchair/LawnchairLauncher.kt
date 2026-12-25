@@ -17,12 +17,14 @@
 package app.lawnchair
 
 import android.animation.AnimatorSet
+import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.util.Pair
 import android.view.Display
 import android.view.View
@@ -40,6 +42,7 @@ import app.lawnchair.gestures.VerticalSwipeTouchController
 import app.lawnchair.gestures.config.GestureHandlerConfig
 import app.lawnchair.gestures.ui.LawnchairShortcutActivity
 import app.lawnchair.nexuslauncher.OpenClawOverlayManager
+import app.lawnchair.nexuslauncher.OpenClawRightOverlayManager
 import app.lawnchair.preferences.PreferenceManager
 import app.lawnchair.preferences2.PreferenceManager2
 import app.lawnchair.preferences2.firstCached
@@ -98,7 +101,14 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
+    enum class OpenClawVoiceTarget {
+        OPENCLAW,
+        HOME_ASSISTANT,
+    }
+
     private val defaultOverlay by unsafeLazy { OpenClawOverlayManager(this) }
+    private val rightOverlay by unsafeLazy { OpenClawRightOverlayManager(this) }
+    private var pendingVoiceTarget: OpenClawVoiceTarget = OpenClawVoiceTarget.OPENCLAW
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
     private val preferenceManager2 by unsafeLazy { PreferenceManager2.getInstance(this) }
     private val insetsController: WindowInsetsControllerCompat by lazy {
@@ -302,6 +312,10 @@ class LawnchairLauncher : QuickstepLauncher() {
             defaultOverlay.hideOverlay(true)
             return
         }
+        if (workspace.isRightOverlayShown || rightOverlay.isVisible) {
+            rightOverlay.hideOverlay(true)
+            return
+        }
         val searchInput = mAppsView?.searchUiManager?.editText
         val isSearching = mAppsView?.isSearching == true || searchInput?.hasFocus() == true
         if (isSearching) {
@@ -503,7 +517,18 @@ class LawnchairLauncher : QuickstepLauncher() {
         refreshPredictionContainersFromModel()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        rightOverlay.onAttachedToWindow()
+    }
+
+    override fun onDetachedFromWindow() {
+        rightOverlay.onDetachedFromWindow()
+        super.onDetachedFromWindow()
+    }
+
     override fun onDestroy() {
+        rightOverlay.onActivityDestroyed()
         super.onDestroy()
         // Only actually closes if required, safe to call if not enabled
         SmartspacerClient.close()
@@ -512,7 +537,61 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun getDefaultOverlay(): LauncherOverlayManager = defaultOverlay
 
     fun openOpenClawDeck(tab: OpenClawDeckTab? = null) {
-        defaultOverlay.openOverlay(tab)
+        when (tab) {
+            OpenClawDeckTab.HOME_ASSISTANT, OpenClawDeckTab.TMUX -> {
+                defaultOverlay.hideOverlay(false)
+                rightOverlay.openOverlay(tab)
+            }
+
+            OpenClawDeckTab.OPENCLAW, null -> {
+                rightOverlay.hideOverlay(false)
+                defaultOverlay.openOverlay(OpenClawDeckTab.OPENCLAW)
+            }
+        }
+    }
+
+    fun startOpenClawVoiceInput(target: OpenClawVoiceTarget) {
+        pendingVoiceTarget = target
+        val prompt = when (target) {
+            OpenClawVoiceTarget.OPENCLAW -> "Speak to OpenClaw"
+            OpenClawVoiceTarget.HOME_ASSISTANT -> "Speak to Home Assistant"
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_OPENCLAW_VOICE)
+        }.onFailure {
+            OpenClawRuntime.getInstance(this).showBanner("Voice input unavailable on this device")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQUEST_OPENCLAW_VOICE) {
+            if (resultCode == Activity.RESULT_OK) {
+                val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                    ?.trim()
+                if (!spoken.isNullOrBlank()) {
+                    val runtime = OpenClawRuntime.getInstance(this)
+                    when (pendingVoiceTarget) {
+                        OpenClawVoiceTarget.OPENCLAW -> {
+                            runtime.submitCommand(spoken)
+                            openOpenClawDeck(OpenClawDeckTab.OPENCLAW)
+                        }
+
+                        OpenClawVoiceTarget.HOME_ASSISTANT -> {
+                            runtime.sendHaAssist(spoken)
+                            openOpenClawDeck(OpenClawDeckTab.HOME_ASSISTANT)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun handleOpenClawAuthIntent(intent: Intent?) {
@@ -591,6 +670,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     companion object {
         private const val FLAG_RECREATE = 1 shl 0
         private const val FLAG_RESTART = 1 shl 1
+        private const val REQUEST_OPENCLAW_VOICE = 0x4F43
 
         var sRestartFlags = 0
 

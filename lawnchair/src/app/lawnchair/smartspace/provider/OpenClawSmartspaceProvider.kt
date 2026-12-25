@@ -461,13 +461,8 @@ class OpenClawSmartspaceProvider(context: Context) :
     }
 
     private fun openDeck(runtime: OpenClawRuntime, tab: OpenClawDeckTab) {
-        val overlayManager = LawnchairLauncher.instance?.overlayManager
-        if (overlayManager is OpenClawOverlayManager) {
-            overlayManager.openOverlay(tab)
-        } else {
-            runtime.selectDeckTab(tab)
-            overlayManager?.openOverlay()
-        }
+        runtime.selectDeckTab(tab)
+        LawnchairLauncher.instance?.openOpenClawDeck(tab)
     }
 
     private fun handleUpdateTap(runtime: OpenClawRuntime) {

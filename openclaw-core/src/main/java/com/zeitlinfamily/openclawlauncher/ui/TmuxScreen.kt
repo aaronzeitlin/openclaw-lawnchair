@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,8 +42,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zeitlinfamily.openclawlauncher.data.tmux.TmuxWindow
 import com.zeitlinfamily.openclawlauncher.model.LauncherAppRef
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
@@ -57,38 +58,67 @@ private val KnownTerminalPackages = listOf(
     "com.offsec.nethunter"
 )
 
-private data class TmuxQuickTarget(
+internal data class TmuxQuickTarget(
     val title: String,
     val subtitle: String,
     val command: String
 )
 
-private val QuickTargets = listOf(
-    TmuxQuickTarget(
-        title = "nacho-idea · desk",
-        subtitle = "Attach to your main laptop desk tmux session",
-        command = "ssh -t nacho-idea \"tmux new-session -A -s desk\""
-    ),
-    TmuxQuickTarget(
-        title = "nacho-idea · phone",
-        subtitle = "Open a clean standalone tmux session on nacho-idea",
-        command = "ssh -t nacho-idea \"tmux new-session -A -s phone\""
-    ),
-    TmuxQuickTarget(
-        title = "nacho-server",
-        subtitle = "SSH directly into your home server",
-        command = "ssh nacho-server"
-    )
-)
+internal fun buildQuickTargets(
+    sshHost: String = "nacho-idea",
+    sshUser: String = "az"
+): List<TmuxQuickTarget> {
+    val cleanHost = sshHost.trim().ifBlank { "nacho-idea" }
+    val cleanUser = sshUser.trim()
+    val dest = if (cleanUser.isNotBlank()) "$cleanUser@$cleanHost" else cleanHost
+
+    return buildList {
+        add(
+            TmuxQuickTarget(
+                title = "$cleanHost · desk",
+                subtitle = "Attach to your main desk tmux session on $cleanHost",
+                command = "ssh -t $dest \"tmux new-session -A -s desk\""
+            )
+        )
+        add(
+            TmuxQuickTarget(
+                title = "$cleanHost · phone",
+                subtitle = "Open a clean standalone tmux session on $cleanHost",
+                command = "ssh -t $dest \"tmux new-session -A -s phone\""
+            )
+        )
+        if (cleanHost != "nacho-server") {
+            val serverDest = if (cleanUser.isNotBlank()) "$cleanUser@nacho-server" else "nacho-server"
+            add(
+                TmuxQuickTarget(
+                    title = "nacho-server",
+                    subtitle = "SSH directly into your home server",
+                    command = "ssh $serverDest"
+                )
+            )
+        }
+    }
+}
 
 @Composable
 fun TmuxScreen(
     installedApps: List<LauncherAppRef>,
     onLaunchApp: (LauncherAppRef) -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    tmuxWindows: List<TmuxWindow> = emptyList(),
+    onSelectTmuxWindow: (String) -> Unit = {},
+    sshHost: String = "nacho-idea",
+    sshUser: String = "az"
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+
+    val displayHost = remember(sshHost) { sshHost.trim().ifBlank { "nacho-idea" } }
+    val cleanUser = remember(sshUser) { sshUser.trim() }
+    val sshDest = remember(displayHost, cleanUser) {
+        if (cleanUser.isNotBlank()) "$cleanUser@$displayHost" else displayHost
+    }
+    val quickTargets = remember(sshHost, sshUser) { buildQuickTargets(sshHost, sshUser) }
 
     val terminalApps = remember(installedApps) {
         val byPkg = installedApps.associateBy { it.packageName }
@@ -110,22 +140,21 @@ fun TmuxScreen(
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
-    fun launchWithCommand(target: TmuxQuickTarget) {
+    fun launchWithCommand(label: String, command: String) {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        copyToClipboard(target.title, target.command)
+        copyToClipboard(label, command)
 
-        // If Termux is installed, attempt Termux RUN_COMMAND first (works when allow-external-apps=true),
-        // and always fall back cleanly to launching the user's primary terminal app with command copied.
         val termux = terminalApps.firstOrNull { it.packageName == "com.termux" }
         if (termux != null) {
             val runIntent = Intent("com.termux.RUN_COMMAND").apply {
                 setClassName("com.termux", "com.termux.app.RunCommandService")
                 putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", target.command))
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", command))
                 putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
             }
             val started = runCatching { context.startService(runIntent) != null }.getOrDefault(false)
             if (started) {
+                onShowToast("Launching in Termux…")
                 onLaunchApp(termux)
                 return
             }
@@ -135,7 +164,7 @@ fun TmuxScreen(
             onShowToast("Copied command — opening ${primaryTerminal.label}")
             onLaunchApp(primaryTerminal)
         } else {
-            onShowToast("Copied: ${target.command}")
+            onShowToast("Copied: $command")
         }
     }
 
@@ -143,52 +172,91 @@ fun TmuxScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        Text(
-            text = "tmux & SSH",
-            style = MaterialTheme.typography.headlineSmall,
-            color = LauncherColors.TextPrimary
-        )
-        Text(
-            text = primaryTerminal?.let { "Using ${it.label} · tap any session to launch" }
-                ?: "Install Termux, Termius, or JuiceSSH for 1-tap SSH",
-            style = MaterialTheme.typography.labelMedium,
-            color = LauncherColors.WarmAmber
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Primary 1-tap launch button for the user's installed terminal app
-        if (primaryTerminal != null) {
-            Button(
-                onClick = { launchWithCommand(QuickTargets.first()) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LauncherColors.WarmAmber,
-                    contentColor = LauncherColors.SolidObsidian
-                ),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("Open ${primaryTerminal.label} · nacho-idea")
-            }
-            Spacer(modifier = Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "tmux & SSH",
+                style = MaterialTheme.typography.titleMedium,
+                color = LauncherColors.TextPrimary
+            )
+            Text(
+                text = primaryTerminal?.label ?: "No terminal app found",
+                style = MaterialTheme.typography.labelSmall,
+                color = LauncherColors.WarmAmber
+            )
         }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            contentPadding = PaddingValues(bottom = 12.dp)
         ) {
+            if (tmuxWindows.isNotEmpty()) {
+                item(key = "live_windows_header") {
+                    Text(
+                        text = "LIVE WINDOWS",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LauncherColors.TextMuted
+                    )
+                }
+
+                items(tmuxWindows, key = { it.target }) { win ->
+                    val attachCmd = "ssh -t $sshDest \"tmux select-window -t '${win.target}' && tmux attach -t '${win.sessionName}'\""
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (win.active) LauncherColors.WarmAmber.copy(alpha = 0.14f) else LauncherColors.Surface,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (win.active) LauncherColors.WarmAmber.copy(alpha = 0.6f) else LauncherColors.BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectTmuxWindow(win.target)
+                                launchWithCommand(win.windowName, attachCmd)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${win.target} · ${win.windowName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = LauncherColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (win.command.isNotBlank()) {
+                                    Text(
+                                        text = win.command,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = LauncherColors.WarmAmber.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Attach",
+                                tint = LauncherColors.WarmAmber
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "sessions_header") {
                 Text(
                     text = "QUICK SESSIONS",
@@ -197,14 +265,14 @@ fun TmuxScreen(
                 )
             }
 
-            items(QuickTargets, key = { it.title }) { target ->
+            items(quickTargets, key = { it.title }) { target ->
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = LauncherColors.Surface,
                     border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { launchWithCommand(target) }
+                        .clickable { launchWithCommand(target.title, target.command) }
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -255,7 +323,7 @@ fun TmuxScreen(
                 item(key = "apps_header") {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "TERMINAL & SSH APPS ON THIS PHONE",
+                        text = "TERMINAL & SSH APPS",
                         style = MaterialTheme.typography.labelMedium,
                         color = LauncherColors.TextMuted
                     )
@@ -315,6 +383,33 @@ fun TmuxScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Bottom-anchored primary 1-tap launch button for right-thumb ergonomics
+        if (primaryTerminal != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    val primary = quickTargets.first()
+                    launchWithCommand(primary.title, primary.command)
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LauncherColors.WarmAmber,
+                    contentColor = LauncherColors.SolidObsidian
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Terminal,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Open ${primaryTerminal.label} · $displayHost")
             }
         }
     }
