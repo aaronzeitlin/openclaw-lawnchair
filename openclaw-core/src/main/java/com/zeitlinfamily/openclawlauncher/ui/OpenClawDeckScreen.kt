@@ -26,17 +26,21 @@ import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -138,17 +142,22 @@ fun OpenClawDeckScreen(
         showOpenClawSignIn = true
     }
 
-    val needsOpenClawSignIn = activeTab == OpenClawDeckTab.OPENCLAW && (
-        config.demoMode ||
-            openClawConnection.status == GatewayConnectionStatus.ERROR ||
-            openClawConnection.status == GatewayConnectionStatus.DISCONNECTED
-        )
+    LaunchedEffect(statusBanner) {
+        if (!statusBanner.isNullOrBlank()) {
+            delay(3_000L)
+            runtime.dismissBanner()
+        }
+    }
 
-    val needsHaSignIn = activeTab == OpenClawDeckTab.HOME_ASSISTANT && (
-        config.demoMode ||
-            haConnection.status == HaConnectionStatus.ERROR ||
-            haConnection.status == HaConnectionStatus.DISCONNECTED
-        )
+    val openClawSignedOut = !config.demoMode &&
+        activeTab == OpenClawDeckTab.OPENCLAW &&
+        openClawConnection.status != GatewayConnectionStatus.CONNECTED &&
+        openClawConnection.status != GatewayConnectionStatus.CONNECTING
+
+    val haSignedOut = !config.demoMode &&
+        activeTab == OpenClawDeckTab.HOME_ASSISTANT &&
+        haConnection.status != HaConnectionStatus.CONNECTED &&
+        haConnection.status != HaConnectionStatus.CONNECTING
 
     OpenClawLauncherTheme {
         Box(
@@ -240,94 +249,66 @@ fun OpenClawDeckScreen(
                     onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
                 )
 
-                // Quick Sign-In Prompt in demo mode or when disconnected
-                if (needsOpenClawSignIn || needsHaSignIn) {
-                    val accent = if (needsOpenClawSignIn) LauncherColors.OpenClawCyan else LauncherColors.HomeEmerald
-                    val label = when {
-                        config.demoMode && needsOpenClawSignIn -> "Preview mode · Sign in to OpenClaw"
-                        config.demoMode && needsHaSignIn -> "Preview mode · Sign in to Home Assistant"
-                        needsOpenClawSignIn -> "Sign in to OpenClaw"
-                        else -> "Sign in to Home Assistant"
-                    }
+                // Quiet 1-line preview sign-in pill only in Demo Mode
+                if (config.demoMode && (activeTab == OpenClawDeckTab.OPENCLAW || activeTab == OpenClawDeckTab.HOME_ASSISTANT)) {
+                    val accent = if (activeTab == OpenClawDeckTab.OPENCLAW) LauncherColors.OpenClawCyan else LauncherColors.HomeEmerald
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = accent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(12.dp),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clickable {
-                                if (needsOpenClawSignIn) launchOpenClawSignIn()
+                                if (activeTab == OpenClawDeckTab.OPENCLAW) launchOpenClawSignIn()
                                 else showHaSignIn = true
                             }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Login,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = LauncherColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Reconnect",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accent,
-                                modifier = Modifier
-                                    .clickable { runtime.reconnectAll() }
-                                    .padding(horizontal = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Active Status Banner
-                if (!statusBanner.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LauncherColors.SurfaceElevated,
-                        border = BorderStroke(0.75.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clickable { runtime.dismissBanner() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = statusBanner.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = LauncherColors.TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                text = "Preview mode",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LauncherColors.TextSecondary
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss",
-                                tint = LauncherColors.TextMuted,
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                text = if (activeTab == OpenClawDeckTab.OPENCLAW && config.openClawOidcClientId.isNotBlank()) {
+                                    "Sign in with Passkey →"
+                                } else {
+                                    "Sign in →"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent
                             )
                         }
                     }
                 }
 
-                // Active Tab Surface
+                // Active Tab Surface (clean 1-button sign-in gate when signed out in live mode)
                 Box(modifier = Modifier.weight(1f)) {
-                    when (activeTab) {
-                        OpenClawDeckTab.OPENCLAW -> {
+                    when {
+                        openClawSignedOut -> CleanSignInGate(
+                            title = "OpenClaw",
+                            subtitle = openClawConnection.detail.takeIf { it.isNotBlank() && it != "Disconnected" }
+                                ?: "Sign in to chat with your household agents",
+                            buttonLabel = if (config.openClawOidcClientId.isNotBlank()) "Sign in with Passkey" else "Sign in",
+                            accent = LauncherColors.OpenClawCyan,
+                            onSignIn = ::launchOpenClawSignIn
+                        )
+
+                        haSignedOut -> CleanSignInGate(
+                            title = "Home Assistant",
+                            subtitle = haConnection.detail.takeIf { it.isNotBlank() && it != "Disconnected" }
+                                ?: "Sign in to control lights, locks, climate, and lists",
+                            buttonLabel = "Sign in to Home Assistant",
+                            accent = LauncherColors.HomeEmerald,
+                            onSignIn = { showHaSignIn = true }
+                        )
+
+                        activeTab == OpenClawDeckTab.OPENCLAW -> {
                             val messages = activeSessionKey?.let { messagesBySession[it] }.orEmpty()
                             val streaming = activeSessionKey?.let { streamingBySession[it] }
                             OpenClawScreen(
@@ -349,7 +330,7 @@ fun OpenClawDeckScreen(
                             )
                         }
 
-                        OpenClawDeckTab.HOME_ASSISTANT -> {
+                        activeTab == OpenClawDeckTab.HOME_ASSISTANT -> {
                             HomeAssistantScreen(
                                 connection = haConnection,
                                 summary = haSummary,
@@ -369,7 +350,7 @@ fun OpenClawDeckScreen(
                             )
                         }
 
-                        OpenClawDeckTab.TMUX -> {
+                        else -> {
                             TmuxScreen(
                                 installedApps = resolvedTerminalApps,
                                 onLaunchApp = { app -> onLaunchPackage(app.packageName) },
@@ -377,6 +358,28 @@ fun OpenClawDeckScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // Floating auto-dismissing toast pill
+            if (!statusBanner.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LauncherColors.SurfaceElevated,
+                    border = BorderStroke(0.75.dp, LauncherColors.Border),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp, vertical = 20.dp)
+                        .clickable { runtime.dismissBanner() }
+                ) {
+                    Text(
+                        text = statusBanner.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LauncherColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    )
                 }
             }
 
@@ -400,6 +403,57 @@ fun OpenClawDeckScreen(
                     },
                     onDismiss = { showHaSignIn = false }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CleanSignInGate(
+    title: String,
+    subtitle: String,
+    buttonLabel: String,
+    accent: Color,
+    onSignIn: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = LauncherColors.Surface,
+            border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = LauncherColors.TextPrimary
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LauncherColors.TextSecondary
+                )
+                Button(
+                    onClick = onSignIn,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = LauncherColors.SolidObsidian
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(buttonLabel)
+                }
             }
         }
     }

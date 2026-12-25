@@ -3,7 +3,9 @@ package com.zeitlinfamily.openclawlauncher.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,12 +18,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -36,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -58,15 +66,11 @@ import com.zeitlinfamily.openclawlauncher.runtime.OpenClawConfigPatch
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
-import androidx.compose.material3.TextButton
 
 /**
- * Clean, ViewModel-free Compose settings surface for OpenClaw Gateway, Pocket ID Passkey
- * sign-in, Home Assistant OAuth, Demo Mode, tmux SSH, and OTA update check/install.
- *
- * Host screens (e.g., Lawnchair Preferences) may supply custom auth/update callbacks or
- * omit them to let `OpenClawSettingsContent` handle sign-in and updates directly via
- * `LocalContext` and `runtime`.
+ * Minimal, ViewModel-free Compose settings screen for OpenClaw & Home Assistant.
+ * Keeps daily actions (Sign in / Sign out / Updates) front-and-center and tucks
+ * server URLs, manual tokens, SSH, and Demo Mode inside a collapsed Advanced section.
  */
 @Composable
 fun OpenClawSettingsContent(
@@ -82,6 +86,8 @@ fun OpenClawSettingsContent(
     val openClawConnection by runtime.openClawConnection.collectAsState()
     val haConnection by runtime.haConnection.collectAsState()
     val updateState by runtime.updateState.collectAsState()
+
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
 
     var openClawUrl by rememberSaveable(config) { mutableStateOf(config.openClawUrl) }
     var authMode by rememberSaveable(config) { mutableStateOf(config.openClawAuthMode) }
@@ -161,7 +167,7 @@ fun OpenClawSettingsContent(
         }
     }
 
-    fun saveAll() {
+    fun saveAdvanced() {
         runtime.saveConfigPatch(
             OpenClawConfigPatch(
                 openClawUrl = openClawUrl,
@@ -180,7 +186,35 @@ fun OpenClawSettingsContent(
                 demoMode = demoMode
             )
         )
-        onClose?.invoke()
+        runtime.showBanner("Saved")
+    }
+
+    val clawConnected = !config.demoMode && openClawConnection.status == GatewayConnectionStatus.CONNECTED
+    val clawHasAuth = config.openClawCredential.isNotBlank() || config.openClawRefreshToken.isNotBlank()
+    val clawStatus = when {
+        config.demoMode -> "Preview mode"
+        clawConnected -> "Connected"
+        openClawConnection.status == GatewayConnectionStatus.CONNECTING -> "Connecting…"
+        else -> "Not signed in"
+    }
+
+    val haConnected = !config.demoMode && haConnection.status == HaConnectionStatus.CONNECTED
+    val haHasAuth = config.homeAssistantToken.isNotBlank() || config.homeAssistantRefreshToken.isNotBlank()
+    val haStatus = when {
+        config.demoMode -> "Preview mode"
+        haConnected -> "Connected"
+        haConnection.status == HaConnectionStatus.CONNECTING -> "Connecting…"
+        else -> "Not signed in"
+    }
+
+    val updateButtonLabel = when (val state = updateState) {
+        is UpdateState.Checking -> "Checking…"
+        is UpdateState.Available -> "Install v${state.manifest.versionName}"
+        is UpdateState.Downloading -> "Downloading ${state.progressPct}%…"
+        is UpdateState.ReadyToInstall -> "Install v${state.manifest.versionName}"
+        is UpdateState.UpToDate -> "Up to date"
+        is UpdateState.Error -> "Retry update check"
+        UpdateState.Idle -> "Check for Updates"
     }
 
     OpenClawLauncherTheme {
@@ -195,19 +229,21 @@ fun OpenClawSettingsContent(
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .imePadding()
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "OpenClaw & Home Settings",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = LauncherColors.TextPrimary
-                        )
-                        if (onClose != null) {
+                    if (onClose != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "OpenClaw",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = LauncherColors.TextPrimary
+                            )
                             IconButton(onClick = onClose) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -218,308 +254,269 @@ fun OpenClawSettingsContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    SimpleAccountCard(
+                        title = "OpenClaw",
+                        status = clawStatus,
+                        connected = clawConnected,
+                        accent = LauncherColors.OpenClawCyan,
+                        primaryLabel = if (clawConnected) "Reconnect" else if (openClawOidcClientId.isNotBlank()) "Sign in with Passkey" else "Sign in",
+                        showSignOut = clawHasAuth,
+                        onPrimary = if (clawConnected) runtime::reconnectAll else ::triggerOpenClawSignIn,
+                        onSignOut = runtime::clearOpenClawAuth
+                    )
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    SimpleAccountCard(
+                        title = "Home Assistant",
+                        status = haStatus,
+                        connected = haConnected,
+                        accent = LauncherColors.HomeEmerald,
+                        primaryLabel = if (haConnected) "Reconnect" else "Sign in",
+                        showSignOut = haHasAuth,
+                        onPrimary = if (haConnected) runtime::reconnectAll else ::triggerHaSignIn,
+                        onSignOut = runtime::clearHomeAssistantAuth
+                    )
+
+                    // Compact Updates card
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = LauncherColors.Surface,
+                        border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        SectionHeading("ACCOUNTS & SIGN-IN", LauncherColors.OpenClawCyan)
-
-                        val clawHasAuth = config.openClawCredential.isNotBlank() || config.openClawRefreshToken.isNotBlank()
-                        val clawStatusLabel = when {
-                            config.demoMode -> "Demo preview"
-                            openClawConnection.status == GatewayConnectionStatus.CONNECTED ->
-                                if (config.openClawAuthMode == OpenClawAuthMode.OIDC_BEARER && config.openClawRefreshToken.isNotBlank()) {
-                                    "Connected · auto-refresh active"
-                                } else {
-                                    "Connected (${config.openClawAuthMode.name.lowercase()})"
-                                }
-                            openClawConnection.status == GatewayConnectionStatus.CONNECTING -> "Connecting…"
-                            else -> openClawConnection.detail.ifBlank { "Sign-in required" }
-                        }
-                        AccountStatusCard(
-                            title = "OpenClaw Gateway",
-                            status = clawStatusLabel,
-                            isConnected = !config.demoMode && openClawConnection.status == GatewayConnectionStatus.CONNECTED,
-                            accent = LauncherColors.OpenClawCyan,
-                            signInLabel = if (openClawOidcClientId.isNotBlank()) "Sign in (Passkey)" else "Sign in",
-                            showSignOut = clawHasAuth,
-                            onSignIn = ::triggerOpenClawSignIn,
-                            onSignOut = runtime::clearOpenClawAuth
-                        )
-
-                        val haHasAuth = config.homeAssistantToken.isNotBlank() || config.homeAssistantRefreshToken.isNotBlank()
-                        val haStatusLabel = when {
-                            config.demoMode -> "Demo preview"
-                            haConnection.status == HaConnectionStatus.CONNECTED ->
-                                if (config.homeAssistantRefreshToken.isNotBlank()) "Connected · auto-refresh active"
-                                else "Connected (access token)"
-                            haConnection.status == HaConnectionStatus.CONNECTING -> "Connecting…"
-                            else -> haConnection.detail.ifBlank { "Sign-in required" }
-                        }
-                        AccountStatusCard(
-                            title = "Home Assistant",
-                            status = haStatusLabel,
-                            isConnected = !config.demoMode && haConnection.status == HaConnectionStatus.CONNECTED,
-                            accent = LauncherColors.HomeEmerald,
-                            signInLabel = "Sign in",
-                            showSignOut = haHasAuth,
-                            onSignIn = ::triggerHaSignIn,
-                            onSignOut = runtime::clearHomeAssistantAuth
-                        )
-
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = LauncherColors.Surface,
-                            border = BorderStroke(0.75.dp, LauncherColors.Border),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "App Updates",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LauncherColors.TextPrimary
+                                )
+                                Text(
+                                    text = "v${runtime.appVersionName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = LauncherColors.TextMuted
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    when (updateState) {
+                                        is UpdateState.Available, is UpdateState.ReadyToInstall -> triggerInstallUpdate()
+                                        is UpdateState.Checking, is UpdateState.Downloading -> Unit
+                                        else -> triggerCheckUpdates()
+                                    }
+                                },
+                                border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(updateButtonLabel, color = LauncherColors.OpenClawCyan)
+                            }
+                        }
+                    }
+
+                    // Collapsible Advanced / Server Setup
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = LauncherColors.Surface,
+                        border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showAdvanced = !showAdvanced }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Demo Preview Mode",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = LauncherColors.TextPrimary
-                                    )
-                                    Text(
-                                        text = "Preview OpenClaw & Home Assistant without live credentials.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = LauncherColors.TextSecondary
-                                    )
-                                }
-                                Switch(
-                                    checked = demoMode,
-                                    onCheckedChange = { enabled ->
-                                        demoMode = enabled
-                                        runtime.setDemoMode(enabled)
-                                    },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = LauncherColors.OpenClawCyan)
+                                Text(
+                                    text = "Advanced & Server Setup",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LauncherColors.TextSecondary
+                                )
+                                Icon(
+                                    imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (showAdvanced) "Collapse" else "Expand",
+                                    tint = LauncherColors.TextMuted
                                 )
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(4.dp))
-                        SectionHeading("OPENCLAW GATEWAY", LauncherColors.OpenClawCyan)
-
-                        OutlinedTextField(
-                            value = openClawUrl,
-                            onValueChange = { openClawUrl = it },
-                            label = { Text("Gateway WebSocket / HTTPS URL") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = openClawOidcIssuer,
-                            onValueChange = { openClawOidcIssuer = it },
-                            label = { Text("Pocket ID OIDC Issuer URL") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = openClawOidcClientId,
-                            onValueChange = { openClawOidcClientId = it },
-                            label = { Text("Pocket ID OIDC Client ID (for Passkey sign-in)") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = defaultAgentId,
-                            onValueChange = { defaultAgentId = it },
-                            label = { Text("Default Resident ID (e.g. owner, household-group)") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OpenClawAuthMode.entries.forEach { mode ->
-                                val selected = mode == authMode
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) LauncherColors.OpenClawCyan.copy(alpha = 0.2f) else LauncherColors.Surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) LauncherColors.OpenClawCyan else LauncherColors.Border
-                                    ),
+                            AnimatedVisibility(visible = showAdvanced) {
+                                Column(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { authMode = mode }
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = when (mode) {
-                                                OpenClawAuthMode.OIDC_BEARER -> "OIDC"
-                                                OpenClawAuthMode.TOKEN -> "Token"
-                                                OpenClawAuthMode.PASSWORD -> "Pass"
-                                                OpenClawAuthMode.COOKIE -> "Cookie"
-                                                OpenClawAuthMode.NONE -> "None"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) LauncherColors.OpenClawCyan else LauncherColors.TextSecondary
+                                            text = "Demo Preview Mode",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = LauncherColors.TextPrimary
                                         )
+                                        Switch(
+                                            checked = demoMode,
+                                            onCheckedChange = { enabled ->
+                                                demoMode = enabled
+                                                runtime.setDemoMode(enabled)
+                                            },
+                                            colors = SwitchDefaults.colors(checkedTrackColor = LauncherColors.OpenClawCyan)
+                                        )
+                                    }
+
+                                    OutlinedTextField(
+                                        value = openClawUrl,
+                                        onValueChange = { openClawUrl = it },
+                                        label = { Text("OpenClaw Gateway URL") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = openClawOidcIssuer,
+                                        onValueChange = { openClawOidcIssuer = it },
+                                        label = { Text("Pocket ID Issuer URL") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = openClawOidcClientId,
+                                        onValueChange = { openClawOidcClientId = it },
+                                        label = { Text("Pocket ID OIDC Client ID") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = defaultAgentId,
+                                        onValueChange = { defaultAgentId = it },
+                                        label = { Text("Default Resident ID") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = openClawCred,
+                                        onValueChange = { openClawCred = it },
+                                        label = { Text("Manual OpenClaw Token / Cookie") },
+                                        singleLine = true,
+                                        visualTransformation = if (showClawSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showClawSecret = !showClawSecret }) {
+                                                Icon(
+                                                    imageVector = if (showClawSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "Toggle visibility",
+                                                    tint = LauncherColors.TextMuted
+                                                )
+                                            }
+                                        },
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = haUrl,
+                                        onValueChange = { haUrl = it },
+                                        label = { Text("Home Assistant URL") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = haToken,
+                                        onValueChange = { haToken = it },
+                                        label = { Text("Manual HA Access Token") },
+                                        singleLine = true,
+                                        visualTransformation = if (showHaSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showHaSecret = !showHaSecret }) {
+                                                Icon(
+                                                    imageVector = if (showHaSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = "Toggle visibility",
+                                                    tint = LauncherColors.TextMuted
+                                                )
+                                            }
+                                        },
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = sshHost,
+                                        onValueChange = { sshHost = it },
+                                        label = { Text("SSH Host") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = sshUser,
+                                        onValueChange = { sshUser = it },
+                                        label = { Text("SSH Username") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = sshPassword,
+                                        onValueChange = { sshPassword = it },
+                                        label = { Text("SSH Password (optional)") },
+                                        singleLine = true,
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = sshPrivateKey,
+                                        onValueChange = { sshPrivateKey = it },
+                                        label = { Text("SSH Private Key (optional)") },
+                                        maxLines = 4,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = updateFeedUrl,
+                                        onValueChange = { updateFeedUrl = it },
+                                        label = { Text("OTA Update Feed URL") },
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Button(
+                                        onClick = ::saveAdvanced,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LauncherColors.OpenClawCyan,
+                                            contentColor = LauncherColors.SolidObsidian
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Save Advanced Settings")
                                     }
                                 }
                             }
                         }
-
-                        if (authMode != OpenClawAuthMode.NONE) {
-                            OutlinedTextField(
-                                value = openClawCred,
-                                onValueChange = { openClawCred = it },
-                                label = { Text(authMode.label) },
-                                singleLine = true,
-                                visualTransformation = if (showClawSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showClawSecret = !showClawSecret }) {
-                                        Icon(
-                                            imageVector = if (showClawSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = null
-                                        )
-                                    }
-                                },
-                                colors = settingsFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-                        SectionHeading("HOME ASSISTANT", LauncherColors.HomeEmerald)
-
-                        OutlinedTextField(
-                            value = haUrl,
-                            onValueChange = { haUrl = it },
-                            label = { Text("Home Assistant Base URL") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = haToken,
-                            onValueChange = { haToken = it },
-                            label = { Text("Access Token (auto-filled by OAuth sign-in)") },
-                            singleLine = true,
-                            visualTransformation = if (showHaSecret) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showHaSecret = !showHaSecret }) {
-                                    Icon(
-                                        imageVector = if (showHaSecret) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = null
-                                    )
-                                }
-                            },
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-                        SectionHeading("TMUX OVER SSH", LauncherColors.WarmAmber)
-
-                        OutlinedTextField(
-                            value = sshHost,
-                            onValueChange = { sshHost = it },
-                            label = { Text("SSH Host (e.g. nacho-idea or Tailscale IP)") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = sshUser,
-                            onValueChange = { sshUser = it },
-                            label = { Text("SSH Username") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = sshPassword,
-                            onValueChange = { sshPassword = it },
-                            label = { Text("SSH Password (if not using key)") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = sshPrivateKey,
-                            onValueChange = { sshPrivateKey = it },
-                            label = { Text("SSH Private Key PEM (optional, encrypted in Keystore)") },
-                            maxLines = 4,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-                        SectionHeading("UPDATES & ABOUT", LauncherColors.OpenClawCyan)
-
-                        Text(
-                            text = "Installed version: v${runtime.appVersionName} (code ${runtime.appVersionCode})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LauncherColors.TextSecondary
-                        )
-                        OutlinedTextField(
-                            value = updateFeedUrl,
-                            onValueChange = { updateFeedUrl = it },
-                            label = { Text("Update Manifest URL (update.json)") },
-                            singleLine = true,
-                            colors = settingsFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        val updateButtonLabel = when (val state = updateState) {
-                            is UpdateState.Checking -> "Checking for updates…"
-                            is UpdateState.UpToDate -> "Up to date (v${state.currentVersion}) — Check again"
-                            is UpdateState.Available -> "Download & Install v${state.manifest.versionName}"
-                            is UpdateState.Downloading -> "Downloading v${state.manifest.versionName}… ${state.progressPct}%"
-                            is UpdateState.ReadyToInstall -> "Install v${state.manifest.versionName}"
-                            is UpdateState.Error -> "Retry update check (${state.message})"
-                            UpdateState.Idle -> "Check for Updates"
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                when (updateState) {
-                                    is UpdateState.Available, is UpdateState.ReadyToInstall -> triggerInstallUpdate()
-                                    is UpdateState.Checking, is UpdateState.Downloading -> Unit
-                                    else -> triggerCheckUpdates()
-                                }
-                            },
-                            border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(updateButtonLabel, color = LauncherColors.OpenClawCyan)
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Button(
-                        onClick = ::saveAll,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LauncherColors.OpenClawCyan,
-                            contentColor = LauncherColors.SolidObsidian
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                    ) {
-                        Text("Save & Apply")
                     }
                 }
             }
@@ -550,14 +547,14 @@ fun OpenClawSettingsContent(
 }
 
 @Composable
-private fun AccountStatusCard(
+private fun SimpleAccountCard(
     title: String,
     status: String,
-    isConnected: Boolean,
+    connected: Boolean,
     accent: Color,
-    signInLabel: String,
+    primaryLabel: String,
     showSignOut: Boolean,
-    onSignIn: () -> Unit,
+    onPrimary: () -> Unit,
     onSignOut: () -> Unit
 ) {
     Surface(
@@ -565,41 +562,35 @@ private fun AccountStatusCard(
         color = LauncherColors.Surface,
         border = BorderStroke(
             width = 0.75.dp,
-            color = if (isConnected) accent.copy(alpha = 0.55f) else LauncherColors.Border
+            color = if (connected) accent.copy(alpha = 0.45f) else LauncherColors.BorderSubtle
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LauncherColors.TextPrimary
-                )
-                Text(
-                    text = status,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isConnected) accent else LauncherColors.TextSecondary
-                )
-            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
-                    onClick = onSignIn,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = LauncherColors.SolidObsidian
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(signInLabel)
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(if (connected) accent else LauncherColors.TextMuted)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = LauncherColors.TextPrimary
+                    )
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (connected) accent else LauncherColors.TextSecondary
+                    )
                 }
                 if (showSignOut) {
                     TextButton(onClick = onSignOut) {
@@ -607,17 +598,22 @@ private fun AccountStatusCard(
                     }
                 }
             }
+
+            if (!connected) {
+                Button(
+                    onClick = onPrimary,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = LauncherColors.SolidObsidian
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(primaryLabel)
+                }
+            }
         }
     }
-}
-
-@Composable
-private fun SectionHeading(text: String, accent: Color) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = accent
-    )
 }
 
 @Composable
