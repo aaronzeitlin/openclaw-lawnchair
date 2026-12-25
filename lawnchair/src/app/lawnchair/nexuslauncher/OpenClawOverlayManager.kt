@@ -27,6 +27,7 @@ import app.lawnchair.utility.NativeUtilityPlatformBridge
 import app.lawnchair.utility.NativeUtilityRegistry
 import com.android.launcher3.InsettableFrameLayout
 import com.android.launcher3.Utilities
+import com.android.launcher3.util.Executors
 import com.android.systemui.plugins.shared.LauncherOverlayManager
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlay
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayCallbacks
@@ -141,7 +142,12 @@ class OpenClawOverlayManager(
     }
 
     private fun refreshQuickUtilityActions() {
-        quickUtilitiesState.value = buildQuickUtilityActions()
+        Executors.UI_HELPER_EXECUTOR.execute {
+            val actions = buildQuickUtilityActions()
+            Executors.MAIN_EXECUTOR.execute {
+                quickUtilitiesState.value = actions
+            }
+        }
     }
 
     private fun buildQuickUtilityActions(): List<QuickUtilityAction> {

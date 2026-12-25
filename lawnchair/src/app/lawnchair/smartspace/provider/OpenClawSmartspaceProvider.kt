@@ -394,24 +394,26 @@ class OpenClawSmartspaceProvider(context: Context) :
 
         emitAll(
             combine(openClawStateFlow, environmentStateFlow, runtime.config) { claw, env, cfg ->
-                OpenClawSmartspaceSnapshot(
-                    pendingApprovals = claw.pendingApprovals,
-                    streamingBySession = claw.streamingBySession,
-                    sessions = claw.sessions,
-                    agents = claw.agents,
-                    selectedAgentId = claw.selectedAgentId,
-                    haSummary = env.haSummary,
-                    openClawConnection = env.openClawConnection,
-                    tmuxConnection = env.tmuxConnection,
-                    tmuxWindows = env.tmuxWindows,
-                    updateState = env.updateState,
-                    isDemoMode = cfg.demoMode,
+                OpenClawSmartspaceMapper.map(
+                    OpenClawSmartspaceSnapshot(
+                        pendingApprovals = claw.pendingApprovals,
+                        streamingBySession = claw.streamingBySession,
+                        sessions = claw.sessions,
+                        agents = claw.agents,
+                        selectedAgentId = claw.selectedAgentId,
+                        haSummary = env.haSummary,
+                        openClawConnection = env.openClawConnection,
+                        tmuxConnection = env.tmuxConnection,
+                        tmuxWindows = env.tmuxWindows,
+                        updateState = env.updateState,
+                        isDemoMode = cfg.demoMode,
+                    ),
                 )
             }
                 .distinctUntilChanged()
-                .map { snapshot ->
-                    OpenClawSmartspaceMapper.map(snapshot).map { card ->
-                        toSmartspaceTarget(runtime, card, snapshot.updateState)
+                .map { cards ->
+                    cards.map { card ->
+                        toSmartspaceTarget(runtime, card)
                     }
                 },
         )
@@ -422,7 +424,6 @@ class OpenClawSmartspaceProvider(context: Context) :
     private fun toSmartspaceTarget(
         runtime: OpenClawRuntime,
         card: OpenClawSmartspaceCard,
-        updateState: UpdateState,
     ): SmartspaceTarget {
         val iconRes = when (card.kind) {
             OpenClawSmartspaceCardKind.PENDING_APPROVAL -> R.drawable.ic_warning
@@ -440,7 +441,7 @@ class OpenClawSmartspaceProvider(context: Context) :
             else -> SmartspaceTarget.FeatureType.FEATURE_TIPS
         }
         val clickHandler = if (card.kind == OpenClawSmartspaceCardKind.OTA_UPDATE) {
-            Runnable { handleUpdateTap(runtime, updateState) }
+            Runnable { handleUpdateTap(runtime) }
         } else {
             Runnable { openDeck(runtime, card.targetTab) }
         }
@@ -469,8 +470,8 @@ class OpenClawSmartspaceProvider(context: Context) :
         }
     }
 
-    private fun handleUpdateTap(runtime: OpenClawRuntime, state: UpdateState) {
-        when (state) {
+    private fun handleUpdateTap(runtime: OpenClawRuntime) {
+        when (val state = runtime.updateState.value) {
             is UpdateState.Available -> runtime.downloadAndInstallUpdate(context, state.manifest)
             is UpdateState.ReadyToInstall -> runtime.installDownloadedUpdate(context, state.apkFile)
             else -> openDeck(runtime, OpenClawDeckTab.OPENCLAW)

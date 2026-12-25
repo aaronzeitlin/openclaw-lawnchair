@@ -321,6 +321,7 @@ fun OpenClawSettingsContent(
                                     )
                                 }
                                 OutlinedButton(
+                                    enabled = updateState !is UpdateState.Checking && updateState !is UpdateState.Downloading,
                                     onClick = {
                                         when (updateState) {
                                             is UpdateState.Available, is UpdateState.ReadyToInstall -> triggerInstallUpdate()

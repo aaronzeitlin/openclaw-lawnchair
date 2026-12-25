@@ -149,8 +149,37 @@ object OtaSignatureVerifier {
     }
 
     fun verifyApkSignature(context: Context, apkFile: File): Boolean {
+        if (!apkFile.exists() || !apkFile.isFile) return false
+        val pkgInfo = runCatching {
+            val pm = context.packageManager
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                    pm.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.PackageInfoFlags.of(
+                            PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+                        )
+                    )
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.GET_SIGNING_CERTIFICATES
+                    )
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.GET_SIGNATURES
+                    )
+                }
+            }
+        }.getOrNull() ?: return false
+        if (pkgInfo.packageName != context.packageName) return false
         val installedDigests = getInstalledSigningDigests(context)
-        val candidateDigests = getApkSigningDigests(context, apkFile)
+        val candidateDigests = extractSigningCertDigests(pkgInfo)
         return hasMatchingSigner(installedDigests, candidateDigests)
     }
 }
