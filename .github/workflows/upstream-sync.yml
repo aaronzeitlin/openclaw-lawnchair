@@ -1,0 +1,121 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    # Weekly on Mondays at 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      upstream_branch:
+        description: 'Upstream Lawnchair branch to sync from'
+        required: false
+        default: '16-dev'
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Upstream Lawnchair
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: openclaw-main
+          fetch-depth: 0
+          submodules: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch upstream Lawnchair
+        id: fetch
+        env:
+          UPSTREAM_BRANCH: ${{ inputs.upstream_branch || '16-dev' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/LawnchairLauncher/lawnchair.git || \
+            git remote set-url upstream https://github.com/LawnchairLauncher/lawnchair.git
+          git fetch upstream "${UPSTREAM_BRANCH}"
+
+          UPSTREAM_SHA="$(git rev-parse "upstream/${UPSTREAM_BRANCH}")"
+          UPSTREAM_SHORT="$(git rev-parse --short=7 "upstream/${UPSTREAM_BRANCH}")"
+          AHEAD_COUNT="$(git rev-list --count "HEAD..upstream/${UPSTREAM_BRANCH}")"
+
+          echo "upstream_branch=${UPSTREAM_BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "upstream_short=${UPSTREAM_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "ahead_count=${AHEAD_COUNT}" >> "$GITHUB_OUTPUT"
+
+          if [ "${AHEAD_COUNT}" -eq 0 ]; then
+            echo "openclaw-main is already up to date with upstream/${UPSTREAM_BRANCH} (${UPSTREAM_SHORT})."
+          else
+            echo "Found ${AHEAD_COUNT} new upstream commit(s) up to ${UPSTREAM_SHORT}."
+          fi
+
+      - name: Merge upstream and update submodules
+        id: merge
+        if: steps.fetch.outputs.ahead_count != '0'
+        env:
+          UPSTREAM_BRANCH: ${{ steps.fetch.outputs.upstream_branch }}
+          UPSTREAM_SHORT: ${{ steps.fetch.outputs.upstream_short }}
+        run: |
+          SYNC_BRANCH="sync/upstream-${UPSTREAM_BRANCH}-$(date -u +%Y%m%d)"
+          echo "sync_branch=${SYNC_BRANCH}" >> "$GITHUB_OUTPUT"
+
+          git checkout -B "${SYNC_BRANCH}"
+
+          if ! git merge --no-edit "upstream/${UPSTREAM_BRANCH}"; then
+            echo "::error::Merge conflicts detected while syncing upstream/${UPSTREAM_BRANCH} (${UPSTREAM_SHORT})."
+            git diff --name-only --diff-filter=U
+            git merge --abort
+            exit 1
+          fi
+
+          # Ensure platform_frameworks_libs_systemui submodule matches the merged tree
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+          if ! git diff --quiet -- platform_frameworks_libs_systemui; then
+            git add platform_frameworks_libs_systemui
+            git commit --amend --no-edit
+          fi
+
+          git push --force-with-lease origin "${SYNC_BRANCH}"
+
+      - name: Open or update sync PR
+        if: steps.fetch.outputs.ahead_count != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_BRANCH: ${{ steps.merge.outputs.sync_branch }}
+          UPSTREAM_BRANCH: ${{ steps.fetch.outputs.upstream_branch }}
+          UPSTREAM_SHORT: ${{ steps.fetch.outputs.upstream_short }}
+          AHEAD_COUNT: ${{ steps.fetch.outputs.ahead_count }}
+        run: |
+          PR_TITLE="chore(sync): merge upstream Lawnchair ${UPSTREAM_BRANCH} (${UPSTREAM_SHORT})"
+          PR_BODY="$(cat <<EOF
+          Automated weekly sync with [LawnchairLauncher/lawnchair](https://github.com/LawnchairLauncher/lawnchair) (\`${UPSTREAM_BRANCH}\` @ \`${UPSTREAM_SHORT}\`).
+
+          - Upstream commits included: **${AHEAD_COUNT}**
+          - Submodule \`platform_frameworks_libs_systemui\` verified and updated if changed
+
+          Please review CI checks before merging into \`openclaw-main\`.
+          EOF
+          )"
+
+          EXISTING_PR="$(gh pr list --base openclaw-main --head "${SYNC_BRANCH}" --json number --jq '.[0].number // empty')"
+          if [ -n "${EXISTING_PR}" ]; then
+            gh pr edit "${EXISTING_PR}" --title "${PR_TITLE}" --body "${PR_BODY}"
+          else
+            gh pr create \
+              --base openclaw-main \
+              --head "${SYNC_BRANCH}" \
+              --title "${PR_TITLE}" \
+              --body "${PR_BODY}"
+          fi

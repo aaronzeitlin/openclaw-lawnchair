@@ -97,6 +97,25 @@ data object CalculationSectionBuilder : SectionBuilder {
     }
 }
 
+data object OpenClawSectionBuilder : SectionBuilder {
+    override fun build(
+        context: Context,
+        factory: SearchTargetFactory,
+        results: List<SearchResult>,
+    ): List<SearchTargetCompat> {
+        val openClawResults = results.filterIsInstance<SearchResult.OpenClaw>()
+        if (openClawResults.isEmpty()) {
+            return emptyList()
+        }
+
+        val targets = mutableListOf<SearchTargetCompat>()
+        targets.add(factory.createHeaderTarget(context.getString(R.string.openclaw_label)))
+        targets.addAll(openClawResults.map { factory.createOpenClawTarget(it.data) })
+        targets.add(factory.createHeaderTarget(SPACE))
+        return targets
+    }
+}
+
 data object WebSuggestionsSectionBuilder : SectionBuilder {
     override fun build(
         context: Context,

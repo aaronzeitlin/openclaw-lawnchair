@@ -81,6 +81,7 @@ import app.lawnchair.ui.preferences.navigation.Folders
 import app.lawnchair.ui.preferences.navigation.General
 import app.lawnchair.ui.preferences.navigation.Gestures
 import app.lawnchair.ui.preferences.navigation.HomeScreen
+import app.lawnchair.ui.preferences.navigation.OpenClaw
 import app.lawnchair.ui.preferences.navigation.PreferenceRootRoute
 import app.lawnchair.ui.preferences.navigation.Quickstep
 import app.lawnchair.ui.preferences.navigation.Search
@@ -154,6 +155,14 @@ fun PreferencesDashboard(
                 iconResource = if (isSmartspaceEnabled) R.drawable.ic_smartspace else R.drawable.ic_smartspace_off,
                 onNavigate = { onNavigate(Smartspace) },
                 isSelected = currentRoute is Smartspace,
+            )
+
+            PreferenceCategory(
+                label = stringResource(R.string.openclaw_label),
+                description = stringResource(R.string.openclaw_description),
+                iconResource = R.drawable.ic_smartspace,
+                onNavigate = { onNavigate(OpenClaw) },
+                isSelected = currentRoute is OpenClaw,
             )
 
             PreferenceCategory(

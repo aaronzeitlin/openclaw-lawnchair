@@ -1,23 +1,31 @@
 package app.lawnchair.allapps.views
 
 import android.content.Context
+import android.content.Intent
 import android.util.AttributeSet
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
+import app.lawnchair.LawnchairLauncher
 import app.lawnchair.allapps.views.SearchResultView.Companion.FLAG_HIDE_SUBTITLE
 import app.lawnchair.font.FontManager
+import app.lawnchair.launcherNullable
 import app.lawnchair.search.adapter.CALCULATOR
 import app.lawnchair.search.adapter.HISTORY
 import app.lawnchair.search.adapter.SETTINGS
 import app.lawnchair.search.adapter.SearchTargetCompat
+import app.lawnchair.search.adapter.SearchTargetFactory
 import app.lawnchair.search.adapter.WEB_SUGGESTION
 import app.lawnchair.util.copyToClipboard
 import com.android.app.search.LayoutType
+import com.android.launcher3.LauncherState
 import com.android.launcher3.R
 import com.android.launcher3.views.BubbleTextHolder
+import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
+import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 
 class SearchResultIconRow(context: Context, attrs: AttributeSet?) :
     LinearLayout(context, attrs),
@@ -132,6 +140,42 @@ class SearchResultIconRow(context: Context, attrs: AttributeSet?) :
                 )
             }
         }
+        if (target.packageName == SearchTargetFactory.OPENCLAW) {
+            setOnClickListener {
+                target.searchAction?.intent?.let { intent -> handleOpenClawClick(intent) }
+            }
+        }
+    }
+
+    private fun handleOpenClawClick(intent: Intent) {
+        val resultType = intent.getStringExtra(SearchTargetFactory.EXTRA_OPENCLAW_RESULT_TYPE) ?: return
+        val targetId = intent.getStringExtra(SearchTargetFactory.EXTRA_OPENCLAW_TARGET_ID) ?: return
+        val runtime = OpenClawRuntime.getInstance(context)
+        when (resultType) {
+            SearchTargetFactory.OPENCLAW_TYPE_HOME_ENTITY -> {
+                val entity = runtime.haEntities.value[targetId] ?: return
+                runtime.toggleHaEntity(entity)
+                Toast.makeText(context, "Toggled ${entity.friendlyName}", Toast.LENGTH_SHORT).show()
+            }
+
+            SearchTargetFactory.OPENCLAW_TYPE_AGENT -> {
+                runtime.selectAgent(targetId)
+                runtime.selectDeckTab(OpenClawDeckTab.OPENCLAW)
+                openOpenClawOverlay()
+            }
+
+            SearchTargetFactory.OPENCLAW_TYPE_TMUX -> {
+                runtime.selectTmuxWindow(targetId)
+                runtime.selectDeckTab(OpenClawDeckTab.TMUX)
+                openOpenClawOverlay()
+            }
+        }
+    }
+
+    private fun openOpenClawOverlay() {
+        val launcher = context.launcherNullable ?: LawnchairLauncher.instance ?: return
+        launcher.stateManager.goToState(LauncherState.NORMAL, false)
+        launcher.overlayManager.openOverlay()
     }
 
     private fun setSubtitleText(subtitleText: CharSequence?, showDelimiter: Boolean) {

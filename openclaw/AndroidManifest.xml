@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <package android:name="com.termux" />
+        <package android:name="com.termux.styling" />
+        <package android:name="com.server.auditor.ssh.client" />
+        <package android:name="com.sonelli.juicessh" />
+        <package android:name="org.connectbot" />
+        <package android:name="com.offsec.nethunter" />
+    </queries>
+
+    <application>
+        <activity android:name="app.lawnchair.LawnchairLauncher">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="ha-auth"
+                    android:scheme="openclawlauncher" />
+                <data
+                    android:host="claw-auth"
+                    android:scheme="openclawlauncher" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

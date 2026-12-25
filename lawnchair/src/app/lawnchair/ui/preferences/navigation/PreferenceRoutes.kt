@@ -93,6 +93,11 @@ data object Smartspace : PreferenceRootRoute, PreferenceDeepLink {
 }
 
 @Serializable
+data object OpenClaw : PreferenceRootRoute, PreferenceDeepLink {
+    override val deepLink = "$URI/openclaw"
+}
+
+@Serializable
 data object About : PreferenceRootRoute, PreferenceDeepLink {
     override val deepLink = "$URI/about"
 }

@@ -44,6 +44,7 @@ import app.lawnchair.ui.preferences.destinations.HomeScreenGridPreferences
 import app.lawnchair.ui.preferences.destinations.HomeScreenPreferences
 import app.lawnchair.ui.preferences.destinations.IconPickerPreference
 import app.lawnchair.ui.preferences.destinations.LauncherPopupPreference
+import app.lawnchair.ui.preferences.destinations.OpenClawPreferences
 import app.lawnchair.ui.preferences.destinations.PickAppForGesture
 import app.lawnchair.ui.preferences.destinations.PredictionsPreferences
 import app.lawnchair.ui.preferences.destinations.PreferencesDashboard
@@ -161,6 +162,10 @@ fun PreferenceNavigation(
             deepLinks = getDeepLink(Smartspace),
         ) { SmartspacePreferences(fromWidget = false) }
         composable<SmartspaceWidget> { SmartspacePreferences(fromWidget = true) }
+
+        composable<OpenClaw>(
+            deepLinks = getDeepLink(OpenClaw),
+        ) { OpenClawPreferences() }
 
         composable<AppDrawer>(
             deepLinks = getDeepLink(AppDrawer),

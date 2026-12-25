@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FileProvider for ${applicationId}.fileprovider is intentionally NOT re-declared here:
+    lawnchair/AndroidManifest.xml already registers app.lawnchair.bugreport.FileProvider
+    under ${applicationId}.fileprovider with <cache-path name="nightly_updates" path="updates" />,
+    which matches AppUpdateManager's cacheDir/updates/ APK location without manifest-merger conflict.
+    res/xml/openclaw_file_paths.xml is provided for standalone hosts that do not declare a FileProvider.
+-->
+<manifest />

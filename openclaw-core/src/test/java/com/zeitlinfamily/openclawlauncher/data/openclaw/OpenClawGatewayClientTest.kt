@@ -1,0 +1,128 @@
+package com.zeitlinfamily.openclawlauncher.data.openclaw
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OpenClawGatewayClientTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun normalizesWebSocketUrls() {
+        assertEquals(
+            "wss://claw.zeitlinfamily.com",
+            OpenClawGatewayClient.normalizeWebSocketUrl("https://claw.zeitlinfamily.com/")
+        )
+        assertEquals(
+            "ws://192.168.1.50:18789",
+            OpenClawGatewayClient.normalizeWebSocketUrl("http://192.168.1.50:18789")
+        )
+        assertEquals(
+            "wss://claw.zeitlinfamily.com",
+            OpenClawGatewayClient.normalizeWebSocketUrl("claw.zeitlinfamily.com")
+        )
+    }
+
+    @Test
+    fun matchesHouseholdRosterHandles() {
+        val agents = HouseholdRoster.defaultAgents
+        assertEquals("owner", HouseholdRoster.matchByHandleOrId("@ghost", agents)?.id)
+        assertEquals("household-group", HouseholdRoster.matchByHandleOrId("@rosie", agents)?.id)
+        assertEquals("resident-owner-forge", HouseholdRoster.matchByHandleOrId("moltar", agents)?.id)
+        assertEquals("resident-owner-advisor", HouseholdRoster.matchByHandleOrId("@burns", agents)?.id)
+    }
+
+    @Test
+    fun handshakeAgentsListAndChatStreamingWorkOverMockWebSocket() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"event","event":"connect.challenge","payload":{"nonce":"test-nonce"}}""")
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val frame = json.parseToJsonElement(text).jsonObject
+                    val id = frame["id"]?.jsonPrimitive?.content ?: return
+                    when (frame["method"]?.jsonPrimitive?.content) {
+                        "connect" -> webSocket.send(
+                            """{"type":"res","id":"$id","ok":true,"payload":{"protocol":4}}"""
+                        )
+                        "agents.list" -> webSocket.send(
+                            """{"type":"res","id":"$id","ok":true,"payload":{"agents":[{"id":"owner","name":"Space Ghost"},{"id":"household-group","name":"Rosie"}]}}"""
+                        )
+                        "sessions.list" -> webSocket.send(
+                            """{"type":"res","id":"$id","ok":true,"payload":{"sessions":[{"key":"agent:owner:main","agentId":"owner","label":"Main"}]}}"""
+                        )
+                        "exec.approval.list" -> webSocket.send(
+                            """{"type":"res","id":"$id","ok":true,"payload":{"approvals":[]}}"""
+                        )
+                        "exec.approval.resolve" -> {
+                            val params = frame["params"]?.jsonObject
+                            val apprId = params?.get("id")?.jsonPrimitive?.content.orEmpty()
+                            webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"status":"resolved"}}""")
+                            webSocket.send("""{"type":"event","event":"exec.approval.resolved","payload":{"id":"$apprId"}}""")
+                        }
+                        "chat.send" -> {
+                            webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"status":"started"}}""")
+                            webSocket.send("""{"type":"event","event":"exec.approval.requested","payload":{"id":"appr-1","request":{"command":"openclaw-tmux-agent launch codex /home/az/Dev/lab fix","agentId":"owner","nodeId":"nacho-idea","cwd":"/home/az/Dev/lab"}}}""")
+                            webSocket.send("""{"type":"event","event":"chat","payload":{"sessionKey":"agent:owner:main","state":"delta","delta":"Hello "}}""")
+                            webSocket.send("""{"type":"event","event":"chat","payload":{"sessionKey":"agent:owner:main","state":"final","text":"Hello from Space Ghost"}}""")
+                        }
+                    }
+                }
+            })
+        )
+        server.start()
+        try {
+            val client = OpenClawGatewayClient()
+            val url = server.url("/").toString()
+            client.connect(url, OpenClawAuthMode.TOKEN, "test-token")
+
+            var waited = 0
+            while (client.connectionState.value.status != GatewayConnectionStatus.CONNECTED && waited < 40) {
+                delay(50)
+                waited++
+            }
+            assertEquals(GatewayConnectionStatus.CONNECTED, client.connectionState.value.status)
+
+            delay(150)
+            assertEquals(listOf("owner", "household-group"), client.agents.value.map { it.id })
+
+            val sendResult = client.sendMessage("owner", "agent:owner:main", "Hi")
+            assertTrue(sendResult.isSuccess)
+            delay(150)
+
+            val msgs = client.messagesBySession.value["agent:owner:main"].orEmpty()
+            assertEquals(2, msgs.size)
+            assertEquals("Hello from Space Ghost", msgs.last().text)
+
+            val pending = client.pendingApprovals.value
+            assertEquals(1, pending.size)
+            assertEquals("appr-1", pending.first().id)
+            assertEquals("nacho-idea", pending.first().nodeId)
+
+            val resolveResult = client.resolveApproval(pending.first(), ExecApprovalDecision.ALLOW_ALWAYS)
+            assertTrue(resolveResult.isSuccess)
+            delay(100)
+            assertTrue(client.pendingApprovals.value.isEmpty())
+            client.disconnect()
+        } finally {
+            server.shutdown()
+        }
+    }
+}

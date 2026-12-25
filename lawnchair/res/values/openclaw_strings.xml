@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="openclaw_label">OpenClaw</string>
+    <string name="openclaw_description">Gateway, Home Assistant &amp; tmux settings</string>
+    <string name="openclaw_smartspace_provider">OpenClaw &amp; Home</string>
+</resources>

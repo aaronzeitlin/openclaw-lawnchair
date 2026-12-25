@@ -207,12 +207,17 @@ android {
 
     def releaseSigning
     try {
+        def keystoreFile = rootProject.file("keystore.properties")
+        if (!keystoreFile.exists()) {
+            keystoreFile = new File("${System.getProperty("user.home")}/.config/openclaw-launcher/signing.properties")
+        }
         def keystoreProperties = new Properties()
-        keystoreProperties.load(rootProject.file("keystore.properties").newInputStream())
+        keystoreProperties.load(keystoreFile.newInputStream())
+        def storeFilePath = keystoreProperties['storeFile']
         releaseSigning = signingConfigs.create("release") {
             keyAlias keystoreProperties['keyAlias']
             keyPassword keystoreProperties['keyPassword']
-            storeFile rootProject.file(keystoreProperties['storeFile'])
+            storeFile storeFilePath.startsWith("/") ? new File(storeFilePath) : rootProject.file(storeFilePath)
             storePassword keystoreProperties['storePassword']
         }
     } catch (Exception ignored) {
@@ -282,6 +287,12 @@ android {
             isDefault true
         }
 
+        openclaw {
+            applicationId "com.zeitlinfamily.openclawlauncher"
+            dimension "channel"
+            resValue("string", "derived_app_name", "OpenClaw")
+        }
+
         configureEach {
             resValue("string", "launcher_component", "${applicationId}/app.lawnchair.LawnchairLauncher")
         }
@@ -336,6 +347,14 @@ android {
             manifest.srcFile "quickstep/AndroidManifest-launcher.xml"
         }
 
+        openclaw {
+            manifest.srcFile "openclaw/AndroidManifest.xml"
+        }
+
+        lawnWithQuickstepOpenclaw {
+            manifest.srcFile "quickstep/AndroidManifest-launcher.xml"
+        }
+
         withQuickstep {
             res.srcDirs = ['quickstep/res', 'quickstep/recents_ui_overrides/res']
             java.srcDirs = ['quickstep/src', 'quickstep/dagger', 'quickstep/recents_ui_overrides/src', 'quickstep/src_protolog']
@@ -386,6 +405,7 @@ dependencies {
     implementation projects.viewcapturelib
     implementation projects.displaylib
     implementation projects.mechanics
+    implementation projects.openclawCore
 
     // Recents lib dependency
     withQuickstepCompileOnly projects.hiddenApi
@@ -535,6 +555,9 @@ licensee {
     allowUrl("https://github.com/patrykmichalik/opto/blob/master/LICENSE")
     allowUrl("https://github.com/RikkaApps/HiddenApiRefinePlugin/blob/main/LICENSE")
     allowUrl("https://opensource.org/licenses/mit-license.php")
+    allowUrl("https://github.com/mwiede/jsch/blob/master/LICENSE.txt")
+    allowUrl("https://github.com/mwiede/jsch/blob/master/LICENSE.JZlib.txt")
+    allowUrl("https://github.com/mwiede/jsch/blob/master/LICENSE.jBCrypt.txt")
 
     bundleAndroidAsset = true
     androidAssetReportPath = 'licenses.json'

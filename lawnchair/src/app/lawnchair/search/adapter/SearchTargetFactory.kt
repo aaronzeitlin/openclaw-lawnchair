@@ -41,6 +41,7 @@ import com.android.launcher3.R
 import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.util.ComponentKey
 import com.android.launcher3.util.PackageManagerHelper
+import com.zeitlinfamily.openclawlauncher.search.SearchResult as OpenClawSearchResult
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -366,7 +367,79 @@ class SearchTargetFactory(
         }.build()
     }
 
+    fun createOpenClawTarget(result: OpenClawSearchResult): SearchTargetCompat {
+        val id = "openclaw:${result.id}"
+        val title: String
+        val subtitle: String?
+        val iconRes: Int
+        val resultTypeExtra: String
+        val targetId: String
+
+        when (result) {
+            is OpenClawSearchResult.HomeEntity -> {
+                title = result.entity.friendlyName
+                subtitle = listOfNotNull(
+                    result.entity.displayState.takeIf { it.isNotBlank() },
+                    result.entity.areaName?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifBlank { null }
+                iconRes = R.drawable.ic_lightbulb
+                resultTypeExtra = OPENCLAW_TYPE_HOME_ENTITY
+                targetId = result.entity.entityId
+            }
+
+            is OpenClawSearchResult.Agent -> {
+                title = "@${result.agent.displayName}"
+                subtitle = result.agent.roleSummary.ifBlank { result.agent.destination }
+                iconRes = R.drawable.ic_smartspace
+                resultTypeExtra = OPENCLAW_TYPE_AGENT
+                targetId = result.agent.id
+            }
+
+            is OpenClawSearchResult.Tmux -> {
+                title = result.window.label
+                subtitle = result.window.command.ifBlank { result.window.target }
+                iconRes = R.drawable.ic_search
+                resultTypeExtra = OPENCLAW_TYPE_TMUX
+                targetId = result.window.target
+            }
+
+            is OpenClawSearchResult.App -> {
+                title = result.label
+                subtitle = null
+                iconRes = R.drawable.ic_launcher_home
+                resultTypeExtra = ""
+                targetId = result.id
+            }
+        }
+
+        val intent = Intent().apply {
+            putExtra(EXTRA_OPENCLAW_RESULT_TYPE, resultTypeExtra)
+            putExtra(EXTRA_OPENCLAW_TARGET_ID, targetId)
+        }
+        val bitmap = createSmallSearchResultBitmap(context, iconRes)
+        val action = SearchActionCompat.Builder(id, title)
+            .setIcon(Icon.createWithAdaptiveBitmap(bitmap))
+            .setSubtitle(subtitle)
+            .setIntent(intent)
+            .build()
+
+        return createSearchTarget(
+            id = id,
+            action = action,
+            layoutType = LayoutType.ICON_HORIZONTAL_TEXT,
+            targetCompat = SearchTargetCompat.RESULT_TYPE_REDIRECTION,
+            pkg = OPENCLAW,
+        )
+    }
+
     companion object {
+        const val OPENCLAW = "openclaw"
+        const val EXTRA_OPENCLAW_RESULT_TYPE = "openclaw_result_type"
+        const val EXTRA_OPENCLAW_TARGET_ID = "openclaw_target_id"
+        const val OPENCLAW_TYPE_HOME_ENTITY = "ha_entity"
+        const val OPENCLAW_TYPE_AGENT = "agent"
+        const val OPENCLAW_TYPE_TMUX = "tmux"
+
         private const val HASH_ALGORITHM = "SHA-256"
 
         // TODO find a way to properly provide tag/provide ids to search target
@@ -563,3 +636,4 @@ const val HISTORY = "recent_keyword"
 const val CALCULATOR = "calculator"
 const val EMPTY_STATE = "empty_state"
 const val SEARCH_SETTINGS = "search_settings"
+const val OPENCLAW = "openclaw"

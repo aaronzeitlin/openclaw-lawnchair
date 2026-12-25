@@ -1,0 +1,602 @@
+package com.zeitlinfamily.openclawlauncher.data.homeassistant
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
+
+/**
+ * Native Home Assistant WebSocket API client (/api/websocket).
+ *
+ * Maintains live entity state via state_changed subscriptions, area mapping,
+ * domain-aware service calls, todo/grocery lists, and HA Assist conversation/process.
+ */
+class HomeAssistantClient(
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .pingInterval(25, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build(),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val msgCounter = AtomicInteger(0)
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<JsonObject>>()
+
+    private var socket: WebSocket? = null
+    private var reconnectJob: Job? = null
+    private var currentBaseUrl: String = ""
+    private var currentToken: String = ""
+    private var shouldReconnect: Boolean = false
+    private var reconnectAttempt: Int = 0
+
+    private var areaById: Map<String, String> = emptyMap()
+    private var areaByEntityId: Map<String, String> = emptyMap()
+
+    private val _connectionState = MutableStateFlow(HaConnectionState())
+    val connectionState: StateFlow<HaConnectionState> = _connectionState.asStateFlow()
+
+    private val _entities = MutableStateFlow<Map<String, HaEntity>>(emptyMap())
+    val entities: StateFlow<Map<String, HaEntity>> = _entities.asStateFlow()
+
+    private val _summary = MutableStateFlow(HomeSummary())
+    val summary: StateFlow<HomeSummary> = _summary.asStateFlow()
+
+    private val _todoItems = MutableStateFlow<Map<String, List<HaTodoItem>>>(emptyMap())
+    val todoItems: StateFlow<Map<String, List<HaTodoItem>>> = _todoItems.asStateFlow()
+
+    private val _lastAssistResult = MutableStateFlow<HaAssistResult?>(null)
+    val lastAssistResult: StateFlow<HaAssistResult?> = _lastAssistResult.asStateFlow()
+
+    fun enableDemoMode() {
+        disconnect(clearState = false)
+        val demoEntities = listOf(
+            HaEntity("light.landscape", "on", "Landscape Lights", areaName = "Exterior", brightnessPct = 80),
+            HaEntity("light.driveway", "off", "Driveway", areaName = "Exterior"),
+            HaEntity("light.back_patio_string_lights", "on", "Back Patio Strings", areaName = "Patio", brightnessPct = 65),
+            HaEntity("light.living_room", "on", "Living Room", areaName = "Living Room", brightnessPct = 55),
+            HaEntity("light.kitchen", "off", "Kitchen", areaName = "Kitchen"),
+            HaEntity("climate.main_floor", "heat", "Main Floor Thermostat", areaName = "Living Room", currentTemp = 69.0, targetTemp = 70.0, hvacAction = "idle"),
+            HaEntity("lock.front_door", "locked", "Front Door", areaName = "Entry"),
+            HaEntity("binary_sensor.back_door", "off", "Back Door", areaName = "Kitchen", deviceClass = "door"),
+            HaEntity("binary_sensor.patio_door", "off", "Patio Door", areaName = "Patio", deviceClass = "door"),
+            HaEntity("binary_sensor.garage_door", "off", "Garage Door", areaName = "Garage", deviceClass = "garage_door"),
+            HaEntity(
+                "group.exterior_doors", "off", "Exterior Doors",
+                groupMembers = listOf("binary_sensor.back_door", "binary_sensor.patio_door", "binary_sensor.garage_door")
+            ),
+            HaEntity("vacuum.roborock_qrevo_curv", "docked", "Roborock", areaName = "Main Floor", batteryLevel = 100),
+            HaEntity("media_player.living_room_tv", "off", "Living Room TV", areaName = "Living Room"),
+            HaEntity("sensor.washing_machine_status", "Idle", "Washing Machine", areaName = "Laundry"),
+            HaEntity("sensor.tonights_dinner", "Tacos & Elote", "Tonight's Dinner", areaName = "Kitchen"),
+            HaEntity("script.morning_lights", "off", "Morning Lights", areaName = "Main Floor"),
+            HaEntity("script.bedtime_house_check", "off", "Goodnight Check", areaName = "Main Floor"),
+            HaEntity("todo.groceries", "3", "Groceries", areaName = "Kitchen")
+        ).associateBy { it.entityId }
+
+        _entities.value = demoEntities
+        _summary.value = computeSummary(demoEntities)
+        _todoItems.value = mapOf(
+            "todo.groceries" to listOf(
+                HaTodoItem("1", "Whole milk", "needs_action"),
+                HaTodoItem("2", "Sourdough bread", "needs_action"),
+                HaTodoItem("3", "Avocados", "needs_action")
+            )
+        )
+        _connectionState.value = HaConnectionState(
+            status = HaConnectionStatus.CONNECTED,
+            detail = "Demo preview",
+            haVersion = "2026.12",
+            isDemoMode = true
+        )
+    }
+
+    fun connect(baseUrl: String, accessToken: String) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank() || accessToken.isBlank()) {
+            _connectionState.value = HaConnectionState(
+                status = HaConnectionStatus.DISCONNECTED,
+                detail = if (cleanUrl.isBlank()) "HA URL not set" else "Access token not set"
+            )
+            return
+        }
+        currentBaseUrl = cleanUrl
+        currentToken = accessToken.trim()
+        shouldReconnect = true
+        reconnectAttempt = 0
+        openSocket()
+    }
+
+    fun disconnect(clearState: Boolean = false) {
+        shouldReconnect = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        socket?.close(1000, "Client disconnect")
+        socket = null
+        failPending("Disconnected")
+        if (clearState) {
+            _connectionState.value = HaConnectionState(
+                status = HaConnectionStatus.DISCONNECTED,
+                detail = "Disconnected"
+            )
+        }
+    }
+
+    private fun openSocket() {
+        socket?.cancel()
+        reconnectJob?.cancel()
+        val wsUrl = toWebSocketEndpoint(currentBaseUrl)
+        _connectionState.value = HaConnectionState(
+            status = HaConnectionStatus.CONNECTING,
+            detail = "Connecting to $wsUrl"
+        )
+
+        val request = Request.Builder().url(wsUrl).build()
+        socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleMessage(webSocket, text)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val msg = response?.code?.let { "HTTP $it" } ?: (t.message ?: "Connection failed")
+                failPending(msg)
+                _connectionState.value = HaConnectionState(
+                    status = HaConnectionStatus.ERROR,
+                    detail = msg
+                )
+                scheduleReconnect()
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                failPending("Closed: $reason")
+                if (shouldReconnect) {
+                    _connectionState.value = HaConnectionState(
+                        status = HaConnectionStatus.DISCONNECTED,
+                        detail = reason.ifBlank { "Closed" }
+                    )
+                    scheduleReconnect()
+                }
+            }
+        })
+    }
+
+    private fun scheduleReconnect() {
+        if (!shouldReconnect) return
+        reconnectJob?.cancel()
+        val backoffMs = minOf(30_000L, 1_500L * (1L shl minOf(reconnectAttempt, 4)))
+        reconnectAttempt++
+        reconnectJob = scope.launch {
+            delay(backoffMs)
+            if (shouldReconnect) openSocket()
+        }
+    }
+
+    private fun handleMessage(webSocket: WebSocket, raw: String) {
+        val frame = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        when (frame["type"]?.jsonPrimitive?.contentOrNull) {
+            "auth_required" -> {
+                val auth = buildJsonObject {
+                    put("type", "auth")
+                    put("access_token", currentToken)
+                }
+                webSocket.send(auth.toString())
+            }
+            "auth_ok" -> {
+                reconnectAttempt = 0
+                val version = frame["ha_version"]?.jsonPrimitive?.contentOrNull
+                _connectionState.value = HaConnectionState(
+                    status = HaConnectionStatus.CONNECTED,
+                    detail = "Connected",
+                    haVersion = version,
+                    isDemoMode = false
+                )
+                scope.launch {
+                    loadRegistriesAndStates()
+                }
+            }
+            "auth_invalid" -> {
+                shouldReconnect = false
+                val msg = frame["message"]?.jsonPrimitive?.contentOrNull ?: "Invalid Home Assistant token"
+                _connectionState.value = HaConnectionState(
+                    status = HaConnectionStatus.ERROR,
+                    detail = msg
+                )
+            }
+            "result" -> {
+                val id = frame["id"]?.jsonPrimitive?.intOrNull ?: return
+                pending.remove(id)?.complete(frame)
+            }
+            "event" -> {
+                val eventObj = frame["event"]?.jsonObject ?: return
+                if (eventObj["event_type"]?.jsonPrimitive?.contentOrNull == "state_changed") {
+                    val newState = eventObj["data"]?.jsonObject?.get("new_state") as? JsonObject ?: return
+                    val parsed = parseEntity(newState, areaByEntityId) ?: return
+                    _entities.update { map ->
+                        val next = map + (parsed.entityId to parsed)
+                        _summary.value = computeSummary(next)
+                        next
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun sendCommand(type: String, extras: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap()): Result<JsonObject> {
+        val activeSocket = socket ?: return Result.failure(IllegalStateException("Home Assistant not connected"))
+        val id = msgCounter.incrementAndGet()
+        val deferred = CompletableDeferred<JsonObject>()
+        pending[id] = deferred
+
+        val payload = buildJsonObject {
+            put("id", id)
+            put("type", type)
+            extras.forEach { (k, v) -> put(k, v) }
+        }
+        if (!activeSocket.send(payload.toString())) {
+            pending.remove(id)
+            return Result.failure(IllegalStateException("WebSocket send failed"))
+        }
+
+        return try {
+            val res = withTimeout(15_000L) { deferred.await() }
+            if (res["success"]?.jsonPrimitive?.booleanOrNull == true) {
+                Result.success(res)
+            } else {
+                val err = res["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                    ?: "HA command $type failed"
+                Result.failure(IllegalStateException(err))
+            }
+        } catch (t: Throwable) {
+            pending.remove(id)
+            Result.failure(t)
+        }
+    }
+
+    suspend fun loadRegistriesAndStates() {
+        // Load areas & entity-area map (best-effort)
+        sendCommand("config/area_registry/list").onSuccess { res ->
+            val arr = res["result"] as? JsonArray ?: return@onSuccess
+            areaById = arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val id = obj["area_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                id to name
+            }.toMap()
+        }
+        sendCommand("config/entity_registry/list").onSuccess { res ->
+            val arr = res["result"] as? JsonArray ?: return@onSuccess
+            areaByEntityId = arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val entityId = obj["entity_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val areaId = obj["area_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val areaName = areaById[areaId] ?: return@mapNotNull null
+                entityId to areaName
+            }.toMap()
+        }
+
+        // Load all states
+        sendCommand("get_states").onSuccess { res ->
+            val arr = res["result"] as? JsonArray ?: return@onSuccess
+            val map = arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                parseEntity(obj, areaByEntityId)
+            }.associateBy { it.entityId }
+            _entities.value = map
+            _summary.value = computeSummary(map)
+
+            // Preload any todo lists (e.g. groceries, chores)
+            map.keys.filter { it.startsWith("todo.") }.take(4).forEach { todoId ->
+                scope.launch { refreshTodoList(todoId) }
+            }
+        }
+
+        // Subscribe to real-time state changes
+        sendCommand(
+            "subscribe_events",
+            mapOf("event_type" to JsonPrimitive("state_changed"))
+        )
+    }
+
+    suspend fun toggleEntity(entity: HaEntity): Result<Unit> {
+        if (_connectionState.value.isDemoMode) {
+            val nextState = when (entity.domain) {
+                "light", "switch", "fan", "input_boolean" -> if (entity.isActive) "off" else "on"
+                "lock" -> if (entity.state == "locked") "unlocked" else "locked"
+                "cover" -> if (entity.isActive) "closed" else "open"
+                "vacuum" -> if (entity.isActive) "docked" else "cleaning"
+                "media_player" -> if (entity.isActive) "off" else "playing"
+                else -> entity.state
+            }
+            _entities.update { map ->
+                val updated = entity.copy(
+                    state = nextState,
+                    brightnessPct = if (entity.domain == "light" && nextState == "on") (entity.brightnessPct ?: 80) else entity.brightnessPct
+                )
+                val next = map + (entity.entityId to updated)
+                _summary.value = computeSummary(next)
+                next
+            }
+            return Result.success(Unit)
+        }
+
+        val (domain, service) = when (entity.domain) {
+            "light", "switch", "fan", "input_boolean", "humidifier" -> entity.domain to "toggle"
+            "lock" -> "lock" to if (entity.state.equals("locked", ignoreCase = true)) "unlock" else "lock"
+            "cover" -> "cover" to if (entity.isActive) "close_cover" else "open_cover"
+            "vacuum" -> "vacuum" to if (entity.isActive) "return_to_base" else "start"
+            "media_player" -> "media_player" to if (entity.state.equals("off", ignoreCase = true)) "turn_on" else "media_play_pause"
+            "scene" -> "scene" to "turn_on"
+            "script" -> "script" to "turn_on"
+            else -> "homeassistant" to "toggle"
+        }
+
+        return callService(
+            domain = domain,
+            service = service,
+            serviceData = buildJsonObject { put("entity_id", entity.entityId) }
+        )
+    }
+
+    suspend fun setLightBrightness(entityId: String, brightnessPct: Int): Result<Unit> {
+        val clamped = brightnessPct.coerceIn(1, 100)
+        if (_connectionState.value.isDemoMode) {
+            _entities.update { map ->
+                val cur = map[entityId] ?: return@update map
+                val next = map + (entityId to cur.copy(state = "on", brightnessPct = clamped))
+                _summary.value = computeSummary(next)
+                next
+            }
+            return Result.success(Unit)
+        }
+        return callService(
+            domain = "light",
+            service = "turn_on",
+            serviceData = buildJsonObject {
+                put("entity_id", entityId)
+                put("brightness_pct", clamped)
+            }
+        )
+    }
+
+    suspend fun setClimateTemperature(entityId: String, targetTemp: Double): Result<Unit> {
+        if (_connectionState.value.isDemoMode) {
+            _entities.update { map ->
+                val cur = map[entityId] ?: return@update map
+                val next = map + (entityId to cur.copy(targetTemp = targetTemp))
+                _summary.value = computeSummary(next)
+                next
+            }
+            return Result.success(Unit)
+        }
+        return callService(
+            domain = "climate",
+            service = "set_temperature",
+            serviceData = buildJsonObject {
+                put("entity_id", entityId)
+                put("temperature", targetTemp)
+            }
+        )
+    }
+
+    suspend fun callService(
+        domain: String,
+        service: String,
+        serviceData: JsonObject = buildJsonObject {}
+    ): Result<Unit> {
+        return sendCommand(
+            "call_service",
+            mapOf(
+                "domain" to JsonPrimitive(domain),
+                "service" to JsonPrimitive(service),
+                "service_data" to serviceData
+            )
+        ).map { Unit }
+    }
+
+    suspend fun refreshTodoList(entityId: String): Result<List<HaTodoItem>> {
+        if (_connectionState.value.isDemoMode) {
+            return Result.success(_todoItems.value[entityId].orEmpty())
+        }
+        return sendCommand(
+            "call_service",
+            mapOf(
+                "domain" to JsonPrimitive("todo"),
+                "service" to JsonPrimitive("get_items"),
+                "target" to buildJsonObject { put("entity_id", entityId) },
+                "return_response" to JsonPrimitive(true)
+            )
+        ).map { res ->
+            val itemsArr = res["result"]?.jsonObject
+                ?.get("response")?.jsonObject
+                ?.get(entityId)?.jsonObject
+                ?.get("items") as? JsonArray ?: JsonArray(emptyList())
+            val items = itemsArr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val summary = obj["summary"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                HaTodoItem(
+                    uid = obj["uid"]?.jsonPrimitive?.contentOrNull ?: summary,
+                    summary = summary,
+                    status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "needs_action"
+                )
+            }
+            _todoItems.update { it + (entityId to items) }
+            items
+        }
+    }
+
+    suspend fun addTodoItem(entityId: String, summary: String): Result<Unit> {
+        val clean = summary.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty item"))
+        if (_connectionState.value.isDemoMode) {
+            _todoItems.update { map ->
+                val cur = map[entityId].orEmpty()
+                map + (entityId to (cur + HaTodoItem(System.currentTimeMillis().toString(), clean, "needs_action")))
+            }
+            return Result.success(Unit)
+        }
+        return callService(
+            domain = "todo",
+            service = "add_item",
+            serviceData = buildJsonObject {
+                put("entity_id", entityId)
+                put("item", clean)
+            }
+        ).onSuccess {
+            scope.launch { refreshTodoList(entityId) }
+        }
+    }
+
+    suspend fun sendAssistCommand(text: String): Result<HaAssistResult> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty Assist command"))
+
+        if (_connectionState.value.isDemoMode) {
+            val result = HaAssistResult(
+                prompt = clean,
+                speech = "Assist (Demo): Executed \"$clean\"."
+            )
+            _lastAssistResult.value = result
+            return Result.success(result)
+        }
+
+        return sendCommand(
+            "conversation/process",
+            mapOf("text" to JsonPrimitive(clean))
+        ).map { res ->
+            val speech = res["result"]?.jsonObject
+                ?.get("response")?.jsonObject
+                ?.get("speech")?.jsonObject
+                ?.get("plain")?.jsonObject
+                ?.get("speech")?.jsonPrimitive?.contentOrNull
+                ?: "Done."
+            val result = HaAssistResult(prompt = clean, speech = speech)
+            _lastAssistResult.value = result
+            result
+        }
+    }
+
+    private fun failPending(reason: String) {
+        val err = IllegalStateException(reason)
+        pending.values.forEach { it.completeExceptionally(err) }
+        pending.clear()
+    }
+
+    companion object {
+        fun toWebSocketEndpoint(baseUrl: String): String {
+            val clean = baseUrl.trim().trimEnd('/')
+            val wsBase = when {
+                clean.startsWith("wss://", ignoreCase = true) -> clean
+                clean.startsWith("ws://", ignoreCase = true) -> clean
+                clean.startsWith("https://", ignoreCase = true) -> "wss://" + clean.removePrefix("https://")
+                clean.startsWith("http://", ignoreCase = true) -> "ws://" + clean.removePrefix("http://")
+                else -> "wss://$clean"
+            }
+            return if (wsBase.endsWith("/api/websocket")) wsBase else "$wsBase/api/websocket"
+        }
+
+        fun parseEntity(obj: JsonObject, areaByEntityId: Map<String, String> = emptyMap()): HaEntity? {
+            val entityId = obj["entity_id"]?.jsonPrimitive?.contentOrNull ?: return null
+            val state = obj["state"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+            val attrs = obj["attributes"] as? JsonObject ?: buildJsonObject {}
+            val friendlyName = attrs["friendly_name"]?.jsonPrimitive?.contentOrNull
+                ?: entityId.substringAfter('.').replace('_', ' ').replaceFirstChar { it.uppercase() }
+            val brightnessRaw = attrs["brightness"]?.jsonPrimitive?.intOrNull
+            val brightnessPct = brightnessRaw?.let { ((it / 255.0) * 100.0).roundToInt().coerceIn(1, 100) }
+            val members = (attrs["entity_id"] as? JsonArray)
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                ?: emptyList()
+
+            return HaEntity(
+                entityId = entityId,
+                state = state,
+                friendlyName = friendlyName,
+                areaName = areaByEntityId[entityId],
+                unitOfMeasurement = attrs["unit_of_measurement"]?.jsonPrimitive?.contentOrNull,
+                deviceClass = attrs["device_class"]?.jsonPrimitive?.contentOrNull,
+                brightnessPct = brightnessPct,
+                currentTemp = attrs["current_temperature"]?.jsonPrimitive?.doubleOrNull,
+                targetTemp = attrs["temperature"]?.jsonPrimitive?.doubleOrNull,
+                hvacAction = attrs["hvac_action"]?.jsonPrimitive?.contentOrNull,
+                mediaTitle = attrs["media_title"]?.jsonPrimitive?.contentOrNull,
+                batteryLevel = attrs["battery_level"]?.jsonPrimitive?.intOrNull,
+                groupMembers = members,
+                lastChanged = obj["last_changed"]?.jsonPrimitive?.contentOrNull
+            )
+        }
+
+        fun computeSummary(entities: Map<String, HaEntity>): HomeSummary {
+            val lights = entities.values.filter { it.domain == "light" && it.state != "unavailable" }
+            val lightsOn = lights.count { it.isActive }
+
+            val exteriorGroup = entities["group.exterior_doors"]
+            val doorCandidates = if (exteriorGroup != null && exteriorGroup.groupMembers.isNotEmpty()) {
+                exteriorGroup.groupMembers.mapNotNull { entities[it] }
+            } else {
+                entities.values.filter {
+                    it.domain == "binary_sensor" &&
+                        (it.deviceClass in setOf("door", "garage_door", "opening") || it.entityId.contains("door"))
+                }
+            }
+            val openDoors = doorCandidates.filter { it.state.equals("on", ignoreCase = true) }
+
+            val unlockedLocks = entities.values.filter {
+                it.domain == "lock" && it.state.equals("unlocked", ignoreCase = true)
+            }
+
+            val lowBatteries = entities.values.filter {
+                it.domain == "binary_sensor" &&
+                    it.deviceClass == "battery" &&
+                    it.state.equals("on", ignoreCase = true)
+            }
+
+            val climate = entities.values.firstOrNull { it.domain == "climate" && it.state != "unavailable" }
+            val vacuum = entities.values.firstOrNull { it.domain == "vacuum" }
+            val dinner = entities.values.firstOrNull {
+                (it.entityId.contains("dinner", ignoreCase = true) || it.entityId.contains("menu", ignoreCase = true)) &&
+                    it.domain in setOf("sensor", "input_text") &&
+                    it.state.isNotBlank() && it.state !in setOf("unknown", "unavailable")
+            }?.state
+
+            return HomeSummary(
+                lightsOnCount = lightsOn,
+                lightsTotalCount = lights.size,
+                openDoors = openDoors,
+                unlockedLocks = unlockedLocks,
+                lowBatteries = lowBatteries,
+                primaryClimate = climate,
+                vacuum = vacuum,
+                dinnerSummary = dinner
+            )
+        }
+    }
+}

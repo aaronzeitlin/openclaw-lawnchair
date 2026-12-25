@@ -50,3 +50,33 @@
 # This shouldn't concern us much
 -dontwarn androidx.window.extensions.**
 -dontwarn androidx.window.sidecar.**
+
+# OpenClaw: Keep kotlinx.serialization & reflection metadata for JSON models
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.zeitlinfamily.openclawlauncher.**$$serializer { *; }
+-keepclassmembers class com.zeitlinfamily.openclawlauncher.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.zeitlinfamily.openclawlauncher.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# OpenClaw: JSch optional crypto/GSSAPI providers not present on Android
+-dontwarn com.jcraft.jsch.**
+-dontwarn org.ietf.jgss.**
+-dontwarn javax.naming.**
+-dontwarn java.lang.management.**
+-dontwarn org.bouncycastle.**
+
+# OpenClaw: OkHttp optional platform warnings
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

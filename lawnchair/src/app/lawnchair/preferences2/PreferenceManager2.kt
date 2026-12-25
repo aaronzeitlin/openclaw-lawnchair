@@ -772,6 +772,11 @@ class PreferenceManager2 @Inject constructor(
         defaultValue = true,
     )
 
+    val enableSmartspaceOpenClaw = preference(
+        key = booleanPreferencesKey("enable_smartspace_openclaw"),
+        defaultValue = true,
+    )
+
     val smartspaceTorch = preference(
         key = booleanPreferencesKey("enable_smartspace_torch"),
         defaultValue = true,

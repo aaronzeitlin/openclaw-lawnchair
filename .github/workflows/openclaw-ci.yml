@@ -1,0 +1,85 @@
+name: OpenClaw CI
+
+on:
+  push:
+    branches:
+      - openclaw-main
+    paths-ignore:
+      - '.idea/**'
+      - '.gitattributes'
+      - '.github/**.json'
+      - '.gitignore'
+      - '.gitmodules'
+      - '**.md'
+      - 'LICENSE'
+      - 'NOTICE'
+  pull_request:
+    branches:
+      - openclaw-main
+    paths-ignore:
+      - '.idea/**'
+      - '.gitattributes'
+      - '.github/**.json'
+      - '.gitignore'
+      - '.gitmodules'
+      - '**.md'
+      - 'LICENSE'
+      - 'NOTICE'
+  workflow_dispatch:
+
+concurrency:
+  group: openclaw-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  openclaw-core-tests:
+    name: OpenClaw Core Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Run openclaw-core unit tests
+        run: ./gradlew :openclaw-core:testDebugUnitTest
+
+  checks:
+    name: Spotless & Licensee Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Run Spotless check
+        run: ./gradlew spotlessCheck
+      - name: Run Licensee check
+        run: ./gradlew licensee
+
+  build-openclaw-debug:
+    name: Build OpenClaw Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Assemble OpenClaw Debug APK
+        run: ./gradlew assembleLawnWithQuickstepOpenclawDebug
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: assembleLawnWithQuickstepOpenclawDebug
+          path: build/outputs/apk/lawnWithQuickstepOpenclaw/debug/*.apk
