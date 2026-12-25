@@ -501,6 +501,31 @@ class HomeAssistantClient(
         }
     }
 
+    suspend fun completeTodoItem(entityId: String, itemSummary: String): Result<Unit> {
+        val clean = itemSummary.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty item"))
+        if (_connectionState.value.isDemoMode) {
+            _todoItems.update { map ->
+                val updated = map[entityId].orEmpty().map { item ->
+                    if (item.summary == clean) item.copy(status = "completed") else item
+                }
+                map + (entityId to updated)
+            }
+            return Result.success(Unit)
+        }
+        return callService(
+            domain = "todo",
+            service = "update_item",
+            serviceData = buildJsonObject {
+                put("entity_id", entityId)
+                put("item", clean)
+                put("status", "completed")
+            }
+        ).onSuccess {
+            scope.launch { refreshTodoList(entityId) }
+        }
+    }
+
     suspend fun sendAssistCommand(text: String): Result<HaAssistResult> {
         val clean = text.trim()
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Empty Assist command"))

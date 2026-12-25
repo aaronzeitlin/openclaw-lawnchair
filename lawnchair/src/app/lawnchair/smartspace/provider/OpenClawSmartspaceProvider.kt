@@ -7,6 +7,7 @@ import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceTarget
 import com.android.launcher3.R
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
+import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
@@ -27,8 +28,12 @@ class OpenClawSmartspaceProvider(context: Context) :
     override val internalTargets: Flow<List<SmartspaceTarget>> = flow {
         val runtime = OpenClawRuntime.getInstance(context)
         emitAll(
-            combine(runtime.haSummary, runtime.updateState) { haSummary, updateState ->
-                buildTargets(runtime, haSummary, updateState)
+            combine(
+                runtime.haSummary,
+                runtime.updateState,
+                runtime.pendingApprovals,
+            ) { haSummary, updateState, pendingApprovals ->
+                buildTargets(runtime, haSummary, updateState, pendingApprovals)
             },
         )
     }.catch {
@@ -39,6 +44,7 @@ class OpenClawSmartspaceProvider(context: Context) :
         runtime: OpenClawRuntime,
         haSummary: HomeSummary,
         updateState: UpdateState,
+        pendingApprovals: List<ExecApprovalRequest>,
     ): List<SmartspaceTarget> {
         val model = runtime.smartspaceEngine.evaluate(
             SmartspaceContext(
@@ -48,6 +54,34 @@ class OpenClawSmartspaceProvider(context: Context) :
             ),
         )
         val targets = mutableListOf<SmartspaceTarget>()
+
+        if (pendingApprovals.isNotEmpty()) {
+            val first = pendingApprovals.first()
+            val title = if (pendingApprovals.size > 1) {
+                "Exec approvals (${pendingApprovals.size})"
+            } else {
+                "Exec approval needed"
+            }
+            val subtitle = listOfNotNull(
+                first.agentId.takeIf { it.isNotBlank() },
+                first.command.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { "Tap to review in OpenClaw" }
+
+            targets.add(
+                SmartspaceTarget(
+                    id = "openclaw_exec_approval_${first.id}",
+                    headerAction = SmartspaceAction(
+                        id = "openclaw_exec_approval_action",
+                        icon = Icon.createWithResource(context, R.drawable.ic_warning),
+                        title = title,
+                        subtitle = subtitle,
+                        onClick = Runnable { openDeck(runtime, OpenClawDeckTab.OPENCLAW) },
+                    ),
+                    score = SCORE_EXEC_APPROVAL,
+                    featureType = SmartspaceTarget.FeatureType.FEATURE_SAFETY_CHECK,
+                ),
+            )
+        }
 
         val primary = model.primaryTarget
         if (primary.isAlert) {
@@ -106,7 +140,7 @@ class OpenClawSmartspaceProvider(context: Context) :
 
     private fun openDeck(runtime: OpenClawRuntime, tab: OpenClawDeckTab) {
         runtime.selectDeckTab(tab)
-        LawnchairLauncher.instance?.overlayManager?.openOverlay()
+        LawnchairLauncher.instance?.openOpenClawDeck(tab)
     }
 
     private fun handleUpdateTap(runtime: OpenClawRuntime, state: UpdateState) {
@@ -118,6 +152,7 @@ class OpenClawSmartspaceProvider(context: Context) :
     }
 
     companion object {
+        private const val SCORE_EXEC_APPROVAL = 14f
         private const val SCORE_SECURITY_ALERT = 12f
         private const val SCORE_OTA_UPDATE = 9f
         private const val SCORE_HOUSEHOLD_GLANCE = 2.5f
