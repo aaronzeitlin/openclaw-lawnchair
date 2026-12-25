@@ -18,6 +18,9 @@ import com.zeitlinfamily.openclawlauncher.preferences.SecretStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * Uses the exact DataStore file name ("openclaw_launcher_settings") and preference/secret keys
@@ -111,7 +114,18 @@ class OpenClawConfigRepository(
         const val HA_REFRESH = "ha_refresh_token"
         const val SSH_PASSWORD = "ssh_password"
         const val SSH_PRIVATE_KEY = "ssh_private_key"
+        const val PENDING_PKCE_SESSION = "pending_pkce_session"
     }
+
+    @Serializable
+    data class PendingPkceSession(
+        val verifier: String,
+        val state: String,
+        val issuerUrl: String,
+        val clientId: String
+    )
+
+    private val pkceJson = Json { ignoreUnknownKeys = true }
 
     private val appContext = context.applicationContext
     private val secretRevision = MutableStateFlow(0)
@@ -260,10 +274,50 @@ class OpenClawConfigRepository(
 
     suspend fun saveOpenClawCookie(cookie: String) {
         secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, cookie)
+        secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
         appContext.openClawDataStore.edit { prefs ->
             prefs[Keys.OPENCLAW_AUTH_MODE] = OpenClawAuthMode.COOKIE.name
             prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
+            prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
+            prefs.remove(Keys.OPENCLAW_TOKEN_EXPIRES_AT)
             prefs[Keys.DEMO_MODE] = false
+        }
+        secretRevision.value++
+    }
+
+    fun savePendingPkceSync(session: PendingPkceSession) {
+        secrets.put(SecretKeys.PENDING_PKCE_SESSION, pkceJson.encodeToString(session))
+    }
+
+    fun peekPendingPkce(): PendingPkceSession? {
+        val raw = secrets.get(SecretKeys.PENDING_PKCE_SESSION)
+        if (raw.isBlank()) return null
+        return runCatching { pkceJson.decodeFromString<PendingPkceSession>(raw) }.getOrNull()
+    }
+
+    fun clearPendingPkce() {
+        secrets.put(SecretKeys.PENDING_PKCE_SESSION, "")
+    }
+
+    suspend fun clearOpenClawAuth() {
+        secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, "")
+        secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
+        secrets.put(SecretKeys.PENDING_PKCE_SESSION, "")
+        appContext.openClawDataStore.edit { prefs ->
+            prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
+            prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
+            prefs.remove(Keys.OPENCLAW_TOKEN_EXPIRES_AT)
+        }
+        secretRevision.value++
+    }
+
+    suspend fun clearHomeAssistantAuth() {
+        secrets.put(SecretKeys.HA_TOKEN, "")
+        secrets.put(SecretKeys.HA_REFRESH, "")
+        appContext.openClawDataStore.edit { prefs ->
+            prefs.remove(Keys.HA_TOKEN_LEGACY)
+            prefs.remove(Keys.HA_REFRESH_LEGACY)
+            prefs.remove(Keys.HA_TOKEN_EXPIRES_AT)
         }
         secretRevision.value++
     }

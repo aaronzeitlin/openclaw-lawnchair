@@ -138,13 +138,17 @@ fun OpenClawDeckScreen(
         showOpenClawSignIn = true
     }
 
-    val needsOpenClawSignIn = !config.demoMode &&
-        activeTab == OpenClawDeckTab.OPENCLAW &&
-        (openClawConnection.status == GatewayConnectionStatus.ERROR || openClawConnection.status == GatewayConnectionStatus.DISCONNECTED)
+    val needsOpenClawSignIn = activeTab == OpenClawDeckTab.OPENCLAW && (
+        config.demoMode ||
+            openClawConnection.status == GatewayConnectionStatus.ERROR ||
+            openClawConnection.status == GatewayConnectionStatus.DISCONNECTED
+        )
 
-    val needsHaSignIn = !config.demoMode &&
-        activeTab == OpenClawDeckTab.HOME_ASSISTANT &&
-        (haConnection.status == HaConnectionStatus.ERROR || haConnection.status == HaConnectionStatus.DISCONNECTED)
+    val needsHaSignIn = activeTab == OpenClawDeckTab.HOME_ASSISTANT && (
+        config.demoMode ||
+            haConnection.status == HaConnectionStatus.ERROR ||
+            haConnection.status == HaConnectionStatus.DISCONNECTED
+        )
 
     OpenClawLauncherTheme {
         Box(
@@ -236,13 +240,14 @@ fun OpenClawDeckScreen(
                     onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
                 )
 
-                // Quick Sign-In Prompt when disconnected in live mode
+                // Quick Sign-In Prompt in demo mode or when disconnected
                 if (needsOpenClawSignIn || needsHaSignIn) {
                     val accent = if (needsOpenClawSignIn) LauncherColors.OpenClawCyan else LauncherColors.HomeEmerald
-                    val label = if (needsOpenClawSignIn) {
-                        "Sign in to OpenClaw"
-                    } else {
-                        "Sign in to Home Assistant"
+                    val label = when {
+                        config.demoMode && needsOpenClawSignIn -> "Preview mode · Sign in to OpenClaw"
+                        config.demoMode && needsHaSignIn -> "Preview mode · Sign in to Home Assistant"
+                        needsOpenClawSignIn -> "Sign in to OpenClaw"
+                        else -> "Sign in to Home Assistant"
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),

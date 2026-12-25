@@ -55,13 +55,18 @@ class OpenClawGatewayClient(
     private val reqCounter = AtomicInteger(0)
     private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
 
+    @Volatile
     private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var currentUrl: String = ""
     private var currentAuthMode: OpenClawAuthMode = OpenClawAuthMode.TOKEN
     private var currentCredential: String = ""
+    @Volatile
     private var shouldReconnect: Boolean = false
     private var reconnectAttempt: Int = 0
+
+    @Volatile
+    var onAuthFailure: ((httpCode: Int) -> Unit)? = null
 
     private val _connectionState = MutableStateFlow(GatewayConnectionState())
     val connectionState: StateFlow<GatewayConnectionState> = _connectionState.asStateFlow()
@@ -139,17 +144,19 @@ class OpenClawGatewayClient(
         credential: String
     ) {
         val wsUrl = normalizeWebSocketUrl(rawUrl)
-        if (wsUrl.isBlank()) {
+        val trimmedCred = credential.trim()
+        if (wsUrl.isBlank() || (authMode != OpenClawAuthMode.NONE && trimmedCred.isBlank())) {
+            disconnect(clearState = false)
             _connectionState.value = GatewayConnectionState(
                 status = GatewayConnectionStatus.DISCONNECTED,
-                detail = "Gateway URL not set"
+                detail = if (wsUrl.isBlank()) "Gateway URL not set" else "Sign-in required"
             )
             return
         }
 
         currentUrl = wsUrl
         currentAuthMode = authMode
-        currentCredential = credential.trim()
+        currentCredential = trimmedCred
         shouldReconnect = true
         reconnectAttempt = 0
         openSocket()
@@ -159,10 +166,16 @@ class OpenClawGatewayClient(
         shouldReconnect = false
         reconnectJob?.cancel()
         reconnectJob = null
-        socket?.close(1000, "Client disconnect")
+        val oldSocket = socket
         socket = null
+        oldSocket?.close(1000, "Client disconnect")
         failPending("Disconnected")
         if (clearState) {
+            currentCredential = ""
+            _sessions.value = emptyList()
+            _messagesBySession.value = emptyMap()
+            _streamingBySession.value = emptyMap()
+            _pendingApprovals.value = emptyList()
             _connectionState.value = GatewayConnectionState(
                 status = GatewayConnectionStatus.DISCONNECTED,
                 detail = "Disconnected"
@@ -171,7 +184,9 @@ class OpenClawGatewayClient(
     }
 
     private fun openSocket() {
-        socket?.cancel()
+        val previous = socket
+        socket = null
+        previous?.cancel()
         reconnectJob?.cancel()
 
         _connectionState.value = GatewayConnectionState(
@@ -198,6 +213,7 @@ class OpenClawGatewayClient(
 
         socket = httpClient.newWebSocket(requestBuilder.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (socket !== webSocket) return
                 // Wait for connect.challenge; some older gateways accept immediate connect if no challenge arrives.
                 scope.launch {
                     delay(1200)
@@ -208,10 +224,12 @@ class OpenClawGatewayClient(
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket) return
                 handleIncomingFrame(webSocket, text)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket !== webSocket) return
                 val code = response?.code
                 val msg = when (code) {
                     401, 403 -> "Authentication required (HTTP $code)"
@@ -222,10 +240,17 @@ class OpenClawGatewayClient(
                     status = GatewayConnectionStatus.ERROR,
                     detail = msg
                 )
-                scheduleReconnect()
+                if (code == 401 || code == 403) {
+                    shouldReconnect = false
+                    reconnectJob?.cancel()
+                    onAuthFailure?.invoke(code)
+                } else {
+                    scheduleReconnect()
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket !== webSocket) return
                 failPending("Socket closed: $reason")
                 if (shouldReconnect) {
                     _connectionState.value = GatewayConnectionState(

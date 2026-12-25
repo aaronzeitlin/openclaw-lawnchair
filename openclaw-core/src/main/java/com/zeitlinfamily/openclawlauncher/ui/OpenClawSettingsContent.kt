@@ -50,12 +50,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawConfigPatch
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
+import androidx.compose.material3.TextButton
 
 /**
  * Clean, ViewModel-free Compose settings surface for OpenClaw Gateway, Pocket ID Passkey
@@ -76,6 +79,8 @@ fun OpenClawSettingsContent(
 ) {
     val context = LocalContext.current
     val config by runtime.config.collectAsState()
+    val openClawConnection by runtime.openClawConnection.collectAsState()
+    val haConnection by runtime.haConnection.collectAsState()
     val updateState by runtime.updateState.collectAsState()
 
     var openClawUrl by rememberSaveable(config) { mutableStateOf(config.openClawUrl) }
@@ -99,6 +104,13 @@ fun OpenClawSettingsContent(
     var showHaWebSignIn by remember { mutableStateOf(false) }
 
     fun triggerOpenClawSignIn() {
+        runtime.saveConfigPatch(
+            OpenClawConfigPatch(
+                openClawUrl = openClawUrl,
+                openClawOidcIssuer = openClawOidcIssuer,
+                openClawOidcClientId = openClawOidcClientId
+            )
+        )
         if (onSignInOpenClaw != null) {
             onSignInOpenClaw(openClawOidcIssuer, openClawOidcClientId)
             return
@@ -121,6 +133,7 @@ fun OpenClawSettingsContent(
     }
 
     fun triggerHaSignIn() {
+        runtime.saveConfigPatch(OpenClawConfigPatch(homeAssistantUrl = haUrl))
         if (onSignInHomeAssistant != null) {
             onSignInHomeAssistant(haUrl)
         } else {
@@ -215,32 +228,48 @@ fun OpenClawSettingsContent(
                     ) {
                         SectionHeading("ACCOUNTS & SIGN-IN", LauncherColors.OpenClawCyan)
 
-                        Button(
-                            onClick = ::triggerOpenClawSignIn,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LauncherColors.OpenClawCyan,
-                                contentColor = LauncherColors.SolidObsidian
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                if (openClawOidcClientId.isNotBlank()) "Sign in to OpenClaw (Pocket ID Passkey)"
-                                else "Sign in to OpenClaw (Pocket ID)"
-                            )
+                        val clawHasAuth = config.openClawCredential.isNotBlank() || config.openClawRefreshToken.isNotBlank()
+                        val clawStatusLabel = when {
+                            config.demoMode -> "Demo preview"
+                            openClawConnection.status == GatewayConnectionStatus.CONNECTED ->
+                                if (config.openClawAuthMode == OpenClawAuthMode.OIDC_BEARER && config.openClawRefreshToken.isNotBlank()) {
+                                    "Connected · auto-refresh active"
+                                } else {
+                                    "Connected (${config.openClawAuthMode.name.lowercase()})"
+                                }
+                            openClawConnection.status == GatewayConnectionStatus.CONNECTING -> "Connecting…"
+                            else -> openClawConnection.detail.ifBlank { "Sign-in required" }
                         }
+                        AccountStatusCard(
+                            title = "OpenClaw Gateway",
+                            status = clawStatusLabel,
+                            isConnected = !config.demoMode && openClawConnection.status == GatewayConnectionStatus.CONNECTED,
+                            accent = LauncherColors.OpenClawCyan,
+                            signInLabel = if (openClawOidcClientId.isNotBlank()) "Sign in (Passkey)" else "Sign in",
+                            showSignOut = clawHasAuth,
+                            onSignIn = ::triggerOpenClawSignIn,
+                            onSignOut = runtime::clearOpenClawAuth
+                        )
 
-                        Button(
-                            onClick = ::triggerHaSignIn,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LauncherColors.HomeEmerald,
-                                contentColor = LauncherColors.SolidObsidian
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Sign in to Home Assistant")
+                        val haHasAuth = config.homeAssistantToken.isNotBlank() || config.homeAssistantRefreshToken.isNotBlank()
+                        val haStatusLabel = when {
+                            config.demoMode -> "Demo preview"
+                            haConnection.status == HaConnectionStatus.CONNECTED ->
+                                if (config.homeAssistantRefreshToken.isNotBlank()) "Connected · auto-refresh active"
+                                else "Connected (access token)"
+                            haConnection.status == HaConnectionStatus.CONNECTING -> "Connecting…"
+                            else -> haConnection.detail.ifBlank { "Sign-in required" }
                         }
+                        AccountStatusCard(
+                            title = "Home Assistant",
+                            status = haStatusLabel,
+                            isConnected = !config.demoMode && haConnection.status == HaConnectionStatus.CONNECTED,
+                            accent = LauncherColors.HomeEmerald,
+                            signInLabel = "Sign in",
+                            showSignOut = haHasAuth,
+                            onSignIn = ::triggerHaSignIn,
+                            onSignOut = runtime::clearHomeAssistantAuth
+                        )
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -267,7 +296,10 @@ fun OpenClawSettingsContent(
                                 }
                                 Switch(
                                     checked = demoMode,
-                                    onCheckedChange = { demoMode = it },
+                                    onCheckedChange = { enabled ->
+                                        demoMode = enabled
+                                        runtime.setDemoMode(enabled)
+                                    },
                                     colors = SwitchDefaults.colors(checkedTrackColor = LauncherColors.OpenClawCyan)
                                 )
                             }
@@ -497,7 +529,7 @@ fun OpenClawSettingsContent(
                     openClawUrl = openClawUrl,
                     onSignedIn = { cookie ->
                         showOpenClawWebSignIn = false
-                        runtime.onOpenClawSignedIn(cookie)
+                        runtime.onOpenClawSignedIn(cookie, overrideUrl = openClawUrl)
                     },
                     onDismiss = { showOpenClawWebSignIn = false }
                 )
@@ -508,10 +540,72 @@ fun OpenClawSettingsContent(
                     authorizeUrl = runtime.buildHomeAssistantAuthorizeUrl(haUrl),
                     onAuthCode = { code ->
                         showHaWebSignIn = false
-                        runtime.handleHomeAssistantAuthCode(code)
+                        runtime.handleHomeAssistantAuthCode(code, overrideUrl = haUrl)
                     },
                     onDismiss = { showHaWebSignIn = false }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountStatusCard(
+    title: String,
+    status: String,
+    isConnected: Boolean,
+    accent: Color,
+    signInLabel: String,
+    showSignOut: Boolean,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = LauncherColors.Surface,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = if (isConnected) accent.copy(alpha = 0.55f) else LauncherColors.Border
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LauncherColors.TextPrimary
+                )
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isConnected) accent else LauncherColors.TextSecondary
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onSignIn,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = LauncherColors.SolidObsidian
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(signInLabel)
+                }
+                if (showSignOut) {
+                    TextButton(onClick = onSignOut) {
+                        Text("Sign out", color = LauncherColors.AlertCoral)
+                    }
+                }
             }
         }
     }

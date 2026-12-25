@@ -118,4 +118,44 @@ class HomeAssistantClientTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun invokesOnAuthInvalidWhenTokenRejected() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"auth_required","ha_version":"2026.12.1"}""")
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    webSocket.send("""{"type":"auth_invalid","message":"Expired token"}""")
+                    webSocket.close(1000, null)
+                }
+            })
+        )
+        server.start()
+        try {
+            var authInvalidCount = 0
+            val client = HomeAssistantClient().apply {
+                onAuthInvalid = { authInvalidCount++ }
+            }
+            client.connect(server.url("/").toString(), "expired-token")
+
+            var waited = 0
+            while (authInvalidCount == 0 && waited < 40) {
+                delay(50)
+                waited++
+            }
+            assertEquals(1, authInvalidCount)
+            assertEquals(HaConnectionStatus.ERROR, client.connectionState.value.status)
+            client.disconnect()
+        } finally {
+            server.shutdown()
+        }
+    }
 }

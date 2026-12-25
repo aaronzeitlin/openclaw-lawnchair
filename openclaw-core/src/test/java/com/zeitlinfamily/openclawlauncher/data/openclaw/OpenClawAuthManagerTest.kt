@@ -60,4 +60,66 @@ class OpenClawAuthManagerTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun exchangesPkceWithPersistedVerifierAcrossFreshManagerInstance() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"id_token":"jwt-restarted","refresh_token":"ref-restarted","expires_in":3600}""")
+        )
+        server.start()
+        try {
+            val issuer = server.url("/").toString().trimEnd('/')
+            val initial = OpenClawAuthManager()
+            val pkce = initial.createPkceRequest(issuer, "launcher-client")
+
+            // Simulate Android process death: fresh OpenClawAuthManager with no in-memory state
+            val restarted = OpenClawAuthManager()
+            val tokens = restarted.exchangeCodeForTokens(
+                issuerUrl = issuer,
+                clientId = "launcher-client",
+                code = "code-xyz",
+                returnedState = pkce.state,
+                explicitVerifier = pkce.codeVerifier,
+                expectedState = pkce.state
+            ).getOrThrow()
+
+            assertEquals("jwt-restarted", tokens.idToken)
+            assertEquals("ref-restarted", tokens.refreshToken)
+
+            // State mismatch must fail closed
+            val mismatch = restarted.exchangeCodeForTokens(
+                issuerUrl = issuer,
+                clientId = "launcher-client",
+                code = "code-xyz",
+                returnedState = "wrong-state",
+                explicitVerifier = pkce.codeVerifier,
+                expectedState = pkce.state
+            )
+            assertTrue(mismatch.isFailure)
+
+            // Blank expected state must also fail closed
+            val blankState = restarted.exchangeCodeForTokens(
+                issuerUrl = issuer,
+                clientId = "launcher-client",
+                code = "code-xyz",
+                returnedState = pkce.state,
+                explicitVerifier = pkce.codeVerifier,
+                expectedState = ""
+            )
+            assertTrue(blankState.isFailure)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun oauth2ProxyCookieParserRejectsCsrfAndAcceptsSessionCookies() {
+        assertTrue(com.zeitlinfamily.openclawlauncher.ui.hasValidOAuth2ProxySessionCookie("_oauth2_proxy=abc123"))
+        assertTrue(com.zeitlinfamily.openclawlauncher.ui.hasValidOAuth2ProxySessionCookie("foo=bar; _oauth2_proxy_0=chunk1"))
+        assertTrue(!com.zeitlinfamily.openclawlauncher.ui.hasValidOAuth2ProxySessionCookie("_oauth2_proxy_csrf=nonce123"))
+        assertTrue(!com.zeitlinfamily.openclawlauncher.ui.hasValidOAuth2ProxySessionCookie("_oauth2_proxy="))
+    }
 }

@@ -12,6 +12,8 @@ import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 data class HaOAuthTokens(
@@ -32,24 +34,47 @@ class HomeAssistantAuthManager(
         .build()
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val random = SecureRandom()
+
+    @Volatile
+    private var pendingState: String? = null
 
     fun clientIdFor(baseUrl: String): String = "${normalizeHttpBaseUrl(baseUrl)}/"
 
     fun redirectUriFor(baseUrl: String): String = "${normalizeHttpBaseUrl(baseUrl)}/?auth_callback=1"
 
+    fun clearPending() {
+        pendingState = null
+    }
+
     fun buildAuthorizeUrl(baseUrl: String): String {
         val clean = normalizeHttpBaseUrl(baseUrl)
         val clientId = URLEncoder.encode(clientIdFor(clean), "UTF-8")
         val redirectUri = URLEncoder.encode(redirectUriFor(clean), "UTF-8")
-        return "$clean/auth/authorize?client_id=$clientId&redirect_uri=$redirectUri"
+        val stateBytes = ByteArray(24).also { random.nextBytes(it) }
+        val state = Base64.getUrlEncoder().withoutPadding().encodeToString(stateBytes)
+        pendingState = state
+        return "$clean/auth/authorize?client_id=$clientId&redirect_uri=$redirectUri&state=${URLEncoder.encode(state, "UTF-8")}"
+    }
+
+    fun validateAndConsumeState(returnedState: String?): Boolean {
+        val expected = pendingState ?: return false
+        if (returnedState.isNullOrBlank() || returnedState != expected) return false
+        pendingState = null
+        return true
     }
 
     fun extractAuthCode(uri: Uri?): String? {
         if (uri == null) return null
         if (uri.scheme == "openclawlauncher" && uri.host == "ha-auth") {
+            if (!validateAndConsumeState(uri.getQueryParameter("state"))) return null
             return uri.getQueryParameter("code")?.takeIf { it.isNotBlank() }
         }
         if (uri.getQueryParameter("auth_callback") == "1") {
+            val expected = pendingState
+            if (!expected.isNullOrBlank() && !validateAndConsumeState(uri.getQueryParameter("state"))) {
+                return null
+            }
             return uri.getQueryParameter("code")?.takeIf { it.isNotBlank() }
         }
         return null

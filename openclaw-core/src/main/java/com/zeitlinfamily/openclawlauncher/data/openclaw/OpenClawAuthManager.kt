@@ -85,6 +85,11 @@ class OpenClawAuthManager(
         return code to state
     }
 
+    fun clearPending() {
+        pendingVerifier = null
+        pendingState = null
+    }
+
     suspend fun exchangeCodeForTokens(
         issuerUrl: String,
         clientId: String,
@@ -93,10 +98,10 @@ class OpenClawAuthManager(
         explicitVerifier: String? = null,
         expectedState: String? = null
     ): Result<PocketIdTokens> = withContext(Dispatchers.IO) {
-        val verifier = explicitVerifier ?: pendingVerifier
+        val verifier = explicitVerifier?.takeIf { it.isNotBlank() } ?: pendingVerifier
             ?: return@withContext Result.failure(IllegalStateException("Missing PKCE verifier — start sign-in again"))
-        val stateToMatch = expectedState ?: pendingState
-        if (!stateToMatch.isNullOrBlank() && returnedState != stateToMatch) {
+        val stateToMatch = expectedState?.takeIf { it.isNotBlank() } ?: pendingState
+        if (stateToMatch.isNullOrBlank() || returnedState.isBlank() || returnedState != stateToMatch) {
             return@withContext Result.failure(SecurityException("OIDC state mismatch"))
         }
         pendingVerifier = null

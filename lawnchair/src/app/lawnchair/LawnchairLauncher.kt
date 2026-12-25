@@ -164,7 +164,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         super.onCreate(savedInstanceState)
 
         prefs.launcherTheme.subscribeChanges(this, ::updateTheme)
-        OpenClawRuntime.getInstance(this).handleAuthCallbackUri(intent?.data)
+        handleOpenClawAuthIntent(intent)
         launcher.stateManager.addStateListener(clearSearchStateListener)
 
         if (prefs.autoLaunchRoot.get()) {
@@ -254,7 +254,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onNewIntent(intent: Intent?) {
-        OpenClawRuntime.getInstance(this).handleAuthCallbackUri(intent?.data)
+        handleOpenClawAuthIntent(intent)
         if (intent != null && intent.action == LawnchairShortcutActivity.START_ACTION) {
             val handlerString = intent.getStringExtra(LawnchairShortcutActivity.EXTRA_HANDLER)
             val config = handlerString?.let { GestureHandlerConfig.fromString(it) }
@@ -513,6 +513,32 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     fun openOpenClawDeck(tab: OpenClawDeckTab? = null) {
         defaultOverlay.openOverlay(tab)
+    }
+
+    private fun handleOpenClawAuthIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action != Intent.ACTION_VIEW) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        val uri = intent.data ?: return
+        if (uri.scheme != "openclawlauncher") return
+        val hasCode = !uri.getQueryParameter("code").isNullOrBlank()
+        // Clear data immediately so configuration changes / recreate() never replay stale OAuth callbacks
+        intent.data = null
+        if (!hasCode) return
+        val runtime = OpenClawRuntime.getInstance(this)
+        runtime.handleAuthCallbackUri(uri)
+        val tab = when (uri.host) {
+            "claw-auth" -> OpenClawDeckTab.OPENCLAW
+            "ha-auth" -> OpenClawDeckTab.HOME_ASSISTANT
+            else -> null
+        }
+        if (tab != null) {
+            rootView?.post {
+                if (!isDestroyed && !isFinishing) {
+                    openOpenClawDeck(tab)
+                }
+            }
+        }
     }
 
     fun recreateIfNotScheduled() {

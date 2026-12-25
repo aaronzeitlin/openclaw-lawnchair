@@ -1,6 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,15 +47,21 @@ fun OpenClawSignInOverlay(
     val httpsOrigin = remember(openClawUrl) {
         HomeAssistantAuthManager.normalizeHttpBaseUrl(openClawUrl)
     }
+    val expectedOriginUri = remember(httpsOrigin) { android.net.Uri.parse(httpsOrigin) }
     var captured by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
 
-    fun tryCaptureCookie(force: Boolean = false) {
+    fun tryCaptureCookie(url: String? = null, force: Boolean = false) {
         if (captured) return
         val cm = CookieManager.getInstance()
         cm.flush()
         val cookie = cm.getCookie(httpsOrigin).orEmpty()
-        val hasOAuthCookie = cookie.contains("_oauth2_proxy=", ignoreCase = true)
-        if (hasOAuthCookie || (force && cookie.isNotBlank())) {
+        val hasSessionCookie = hasValidOAuth2ProxySessionCookie(cookie)
+        val parsed = url?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+        val landedOnApp = parsed != null &&
+            sameOrigin(parsed, expectedOriginUri) &&
+            !(parsed.path.orEmpty().startsWith("/oauth2/", ignoreCase = true))
+        if ((hasSessionCookie && (landedOnApp || force)) || (force && cookie.isNotBlank())) {
             captured = true
             onSignedIn(cookie)
         }
@@ -100,6 +108,14 @@ fun OpenClawSignInOverlay(
                 }
             }
 
+            if (isLoading) {
+                LinearProgressIndicator(
+                    color = LauncherColors.OpenClawCyan,
+                    trackColor = LauncherColors.Surface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -111,6 +127,8 @@ fun OpenClawSignInOverlay(
                         cm.setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                             WebSettingsCompat.setWebAuthenticationSupport(
                                 settings,
@@ -121,13 +139,21 @@ fun OpenClawSignInOverlay(
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
-                            ): Boolean = false
+                            ): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase()
+                                return scheme != "http" && scheme != "https"
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                isLoading = true
+                                tryCaptureCookie(url = url, force = false)
+                            }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                if (url != null && url.startsWith(httpsOrigin, ignoreCase = true)) {
-                                    tryCaptureCookie(force = false)
-                                }
+                                isLoading = false
+                                tryCaptureCookie(url = url, force = false)
                             }
                         }
                         loadUrl("$httpsOrigin/")
@@ -145,12 +171,25 @@ fun HomeAssistantSignInOverlay(
     onAuthCode: (code: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val expectedRedirectUri = remember(authorizeUrl) {
+        runCatching {
+            val authUri = android.net.Uri.parse(authorizeUrl)
+            authUri.getQueryParameter("redirect_uri")?.let { android.net.Uri.parse(it) } ?: authUri
+        }.getOrNull()
+    }
+    val expectedState = remember(authorizeUrl) {
+        runCatching { android.net.Uri.parse(authorizeUrl).getQueryParameter("state") }.getOrNull()
+    }
     var handled by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
 
     fun maybeCaptureCode(uri: android.net.Uri?): Boolean {
         if (handled || uri == null) return false
+        if (expectedRedirectUri != null && !sameOrigin(uri, expectedRedirectUri)) return false
+        if (uri.getQueryParameter("auth_callback") != "1") return false
+        if (!expectedState.isNullOrBlank() && uri.getQueryParameter("state") != expectedState) return false
         val code = uri.getQueryParameter("code")
-        if (uri.getQueryParameter("auth_callback") == "1" && !code.isNullOrBlank()) {
+        if (!code.isNullOrBlank()) {
             handled = true
             onAuthCode(code)
             return true
@@ -196,6 +235,14 @@ fun HomeAssistantSignInOverlay(
                 }
             }
 
+            if (isLoading) {
+                LinearProgressIndicator(
+                    color = LauncherColors.HomeEmerald,
+                    trackColor = LauncherColors.Surface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -207,6 +254,8 @@ fun HomeAssistantSignInOverlay(
                         cm.setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
                             WebSettingsCompat.setWebAuthenticationSupport(
                                 settings,
@@ -217,10 +266,24 @@ fun HomeAssistantSignInOverlay(
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
-                            ): Boolean = maybeCaptureCode(request?.url)
+                            ): Boolean {
+                                val target = request?.url ?: return true
+                                if (maybeCaptureCode(target)) return true
+                                val scheme = target.scheme?.lowercase()
+                                return scheme != "http" && scheme != "https"
+                            }
+
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                isLoading = true
+                                if (url != null && maybeCaptureCode(android.net.Uri.parse(url))) {
+                                    view?.stopLoading()
+                                }
+                            }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                isLoading = false
                                 if (url != null) {
                                     maybeCaptureCode(android.net.Uri.parse(url))
                                 }
@@ -231,5 +294,29 @@ fun HomeAssistantSignInOverlay(
                 }
             )
         }
+    }
+}
+
+private fun sameOrigin(a: android.net.Uri, b: android.net.Uri): Boolean {
+    val schemeA = a.scheme?.lowercase() ?: return false
+    val schemeB = b.scheme?.lowercase() ?: return false
+    val hostA = a.host?.lowercase() ?: return false
+    val hostB = b.host?.lowercase() ?: return false
+    if (schemeA != schemeB || hostA != hostB) return false
+    val portA = if (a.port != -1) a.port else if (schemeA == "https") 443 else 80
+    val portB = if (b.port != -1) b.port else if (schemeB == "https") 443 else 80
+    return portA == portB
+}
+
+private val OAuth2ProxySessionCookieRegex = Regex("^_oauth2_proxy(_\\d+)?$", RegexOption.IGNORE_CASE)
+
+internal fun hasValidOAuth2ProxySessionCookie(cookieHeader: String): Boolean {
+    if (cookieHeader.isBlank()) return false
+    return cookieHeader.split(';').any { part ->
+        val eq = part.indexOf('=')
+        if (eq <= 0) return@any false
+        val name = part.substring(0, eq).trim()
+        val value = part.substring(eq + 1).trim()
+        value.isNotEmpty() && OAuth2ProxySessionCookieRegex.matches(name)
     }
 }

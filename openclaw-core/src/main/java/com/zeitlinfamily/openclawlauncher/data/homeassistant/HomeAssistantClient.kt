@@ -53,12 +53,17 @@ class HomeAssistantClient(
     private val msgCounter = AtomicInteger(0)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<JsonObject>>()
 
+    @Volatile
     private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var currentBaseUrl: String = ""
     private var currentToken: String = ""
+    @Volatile
     private var shouldReconnect: Boolean = false
     private var reconnectAttempt: Int = 0
+
+    @Volatile
+    var onAuthInvalid: (() -> Unit)? = null
 
     private var areaById: Map<String, String> = emptyMap()
     private var areaByEntityId: Map<String, String> = emptyMap()
@@ -141,10 +146,16 @@ class HomeAssistantClient(
         shouldReconnect = false
         reconnectJob?.cancel()
         reconnectJob = null
-        socket?.close(1000, "Client disconnect")
+        val oldSocket = socket
         socket = null
+        oldSocket?.close(1000, "Client disconnect")
         failPending("Disconnected")
         if (clearState) {
+            currentToken = ""
+            _entities.value = emptyMap()
+            _summary.value = HomeSummary()
+            _todoItems.value = emptyMap()
+            _lastAssistResult.value = null
             _connectionState.value = HaConnectionState(
                 status = HaConnectionStatus.DISCONNECTED,
                 detail = "Disconnected"
@@ -153,7 +164,9 @@ class HomeAssistantClient(
     }
 
     private fun openSocket() {
-        socket?.cancel()
+        val previous = socket
+        socket = null
+        previous?.cancel()
         reconnectJob?.cancel()
         val wsUrl = toWebSocketEndpoint(currentBaseUrl)
         _connectionState.value = HaConnectionState(
@@ -164,20 +177,30 @@ class HomeAssistantClient(
         val request = Request.Builder().url(wsUrl).build()
         socket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket) return
                 handleMessage(webSocket, text)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val msg = response?.code?.let { "HTTP $it" } ?: (t.message ?: "Connection failed")
+                if (socket !== webSocket) return
+                val code = response?.code
+                val msg = code?.let { "HTTP $it" } ?: (t.message ?: "Connection failed")
                 failPending(msg)
                 _connectionState.value = HaConnectionState(
                     status = HaConnectionStatus.ERROR,
                     detail = msg
                 )
-                scheduleReconnect()
+                if (code == 401 || code == 403) {
+                    shouldReconnect = false
+                    reconnectJob?.cancel()
+                    onAuthInvalid?.invoke()
+                } else {
+                    scheduleReconnect()
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket !== webSocket) return
                 failPending("Closed: $reason")
                 if (shouldReconnect) {
                     _connectionState.value = HaConnectionState(
@@ -226,11 +249,13 @@ class HomeAssistantClient(
             }
             "auth_invalid" -> {
                 shouldReconnect = false
+                reconnectJob?.cancel()
                 val msg = frame["message"]?.jsonPrimitive?.contentOrNull ?: "Invalid Home Assistant token"
                 _connectionState.value = HaConnectionState(
                     status = HaConnectionStatus.ERROR,
                     detail = msg
                 )
+                onAuthInvalid?.invoke()
             }
             "result" -> {
                 val id = frame["id"]?.jsonPrimitive?.intOrNull ?: return
