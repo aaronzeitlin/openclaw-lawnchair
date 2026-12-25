@@ -84,9 +84,60 @@ object NativeUtilityRegistry {
         smartspaceScore = 15.5f,
     )
 
+    val TAILSCALE = NativeUtilityApp(
+        id = "tailscale",
+        packageName = "com.tailscale.ipn",
+        displayName = "Tailscale",
+        quickAccessLabel = "Tailscale",
+        category = UtilityCategory.SYSTEM,
+        searchKeywords = setOf(
+            "tailscale",
+            "vpn",
+            "tailnet",
+            "mesh",
+            "exit node",
+        ),
+        surfaceNotificationsInSmartspace = false,
+    )
+
+    val TERMUX = NativeUtilityApp(
+        id = "termux",
+        packageName = "com.termux",
+        displayName = "Termux",
+        quickAccessLabel = "Termux",
+        category = UtilityCategory.DEVELOPER,
+        searchKeywords = setOf(
+            "termux",
+            "terminal",
+            "shell",
+            "ssh",
+            "bash",
+            "cli",
+        ),
+        surfaceNotificationsInSmartspace = false,
+    )
+
+    val HOME_ASSISTANT = NativeUtilityApp(
+        id = "home_assistant",
+        packageName = "io.homeassistant.companion.android",
+        displayName = "Home Assistant",
+        quickAccessLabel = "HA App",
+        category = UtilityCategory.SYSTEM,
+        searchKeywords = setOf(
+            "home assistant",
+            "hass",
+            "companion",
+            "smart home",
+        ),
+        surfaceNotificationsInSmartspace = false,
+    )
+
     val defaultUtilities: List<NativeUtilityApp> = listOf(
         BITWARDEN,
         MICROSOFT_AUTHENTICATOR,
+        TAILSCALE,
+        TERMUX,
+        HOME_ASSISTANT,
     )
 
     fun findByPackage(
@@ -135,8 +186,11 @@ object NativeUtilityRegistry {
 
     fun filterQuickAccessUtilities(
         installedPackages: Set<String>,
+        disabledQuickAccessIds: Set<String> = emptySet(),
         utilities: List<NativeUtilityApp> = defaultUtilities,
-    ): List<NativeUtilityApp> = utilities.filter { it.packageName in installedPackages }
+    ): List<NativeUtilityApp> = utilities.filter {
+        it.packageName in installedPackages && it.id !in disabledQuickAccessIds
+    }
 
     private fun scoreMatch(query: String, utility: NativeUtilityApp): Int {
         val nameLower = utility.displayName.lowercase()

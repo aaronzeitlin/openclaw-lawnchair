@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,10 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
@@ -114,7 +117,8 @@ fun OpenClawMinusOneScreen(
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
     onOpenSettings: () -> Unit,
-    onVoiceInput: (() -> Unit)? = null
+    onVoiceInput: (() -> Unit)? = null,
+    quickUtilities: List<QuickUtilityAction> = emptyList()
 ) {
     val context = LocalContext.current
     val config by runtime.config.collectAsState()
@@ -274,6 +278,48 @@ fun OpenClawMinusOneScreen(
                     onDownload = { manifest -> runtime.downloadAndInstallUpdate(context, manifest) },
                     onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
                 )
+
+                if (quickUtilities.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        quickUtilities.forEach { utility ->
+                            Surface(
+                                shape = CircleShape,
+                                color = LauncherColors.GlassPill,
+                                border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { utility.onClick() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Key,
+                                        contentDescription = null,
+                                        tint = LauncherColors.TextSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = utility.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = LauncherColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (config.demoMode) {
                     PreviewSignInPill(
@@ -778,22 +824,26 @@ private fun DeckUpdateBanner(
 ) {
     val bannerText: String
     val actionLabel: String
+    val notes: String
     val onClick: () -> Unit
 
     when (updateState) {
         is UpdateState.Available -> {
             bannerText = "OpenClaw update v${updateState.manifest.versionName} available"
             actionLabel = "Download"
+            notes = updateState.manifest.notes.trim()
             onClick = { onDownload(updateState.manifest) }
         }
         is UpdateState.Downloading -> {
             bannerText = "Downloading v${updateState.manifest.versionName}… ${updateState.progressPct}%"
             actionLabel = "${updateState.progressPct}%"
+            notes = updateState.manifest.notes.trim()
             onClick = {}
         }
         is UpdateState.ReadyToInstall -> {
             bannerText = "Update v${updateState.manifest.versionName} ready to install"
             actionLabel = "Install"
+            notes = updateState.manifest.notes.trim()
             onClick = { onInstall(updateState.apkFile) }
         }
         else -> return
@@ -806,32 +856,46 @@ private fun DeckUpdateBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = updateState !is UpdateState.Downloading, onClick = onClick)
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = null,
-                tint = LauncherColors.OpenClawCyan,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = bannerText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = LauncherColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = LauncherColors.OpenClawCyan
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = LauncherColors.OpenClawCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = bannerText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LauncherColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LauncherColors.OpenClawCyan
+                )
+            }
+            if (notes.isNotBlank()) {
+                Text(
+                    text = notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LauncherColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 28.dp)
+                )
+            }
         }
     }
 }

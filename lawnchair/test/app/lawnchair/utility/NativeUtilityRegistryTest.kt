@@ -12,6 +12,10 @@ class NativeUtilityRegistryTest {
         NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.packageName,
     )
 
+    private val allDefaultInstalled = NativeUtilityRegistry.defaultUtilities
+        .map { it.packageName }
+        .toSet()
+
     @Test
     fun matchUtilitiesForQuery_matchesBitwardenKeywords() {
         for (query in listOf("bw", "vault", "passkey", "bitwarden", "PASSWORD")) {
@@ -130,5 +134,99 @@ class NativeUtilityRegistryTest {
             ),
         )
         assertTrue(NativeUtilityRegistry.filterQuickAccessUtilities(emptySet()).isEmpty())
+    }
+
+    @Test
+    fun matchUtilitiesForQuery_matchesTailscaleKeywords() {
+        for (query in listOf("tailscale", "vpn", "tailnet", "mesh", "exit node", "VPN")) {
+            val matches = NativeUtilityRegistry.matchUtilitiesForQuery(query, allDefaultInstalled)
+            assertTrue(
+                "Expected Tailscale match for '$query'",
+                matches.any { it.id == NativeUtilityRegistry.TAILSCALE.id },
+            )
+        }
+    }
+
+    @Test
+    fun matchUtilitiesForQuery_matchesTermuxKeywords() {
+        for (query in listOf("termux", "terminal", "shell", "ssh", "bash", "cli", "SSH")) {
+            val matches = NativeUtilityRegistry.matchUtilitiesForQuery(query, allDefaultInstalled)
+            assertTrue(
+                "Expected Termux match for '$query'",
+                matches.any { it.id == NativeUtilityRegistry.TERMUX.id },
+            )
+        }
+    }
+
+    @Test
+    fun matchUtilitiesForQuery_matchesHomeAssistantKeywords() {
+        for (query in listOf("home assistant", "hass", "companion", "smart home", "HASS")) {
+            val matches = NativeUtilityRegistry.matchUtilitiesForQuery(query, allDefaultInstalled)
+            assertTrue(
+                "Expected Home Assistant match for '$query'",
+                matches.any { it.id == NativeUtilityRegistry.HOME_ASSISTANT.id },
+            )
+        }
+    }
+
+    @Test
+    fun defaultUtilities_registersTailscaleTermuxAndHomeAssistantWithExpectedMetadata() {
+        assertEquals("com.tailscale.ipn", NativeUtilityRegistry.TAILSCALE.packageName)
+        assertEquals(UtilityCategory.SYSTEM, NativeUtilityRegistry.TAILSCALE.category)
+        assertEquals("Tailscale", NativeUtilityRegistry.TAILSCALE.quickAccessLabel)
+
+        assertEquals("com.termux", NativeUtilityRegistry.TERMUX.packageName)
+        assertEquals(UtilityCategory.DEVELOPER, NativeUtilityRegistry.TERMUX.category)
+        assertEquals("Termux", NativeUtilityRegistry.TERMUX.quickAccessLabel)
+
+        assertEquals("io.homeassistant.companion.android", NativeUtilityRegistry.HOME_ASSISTANT.packageName)
+        assertEquals(UtilityCategory.SYSTEM, NativeUtilityRegistry.HOME_ASSISTANT.category)
+        assertEquals("HA App", NativeUtilityRegistry.HOME_ASSISTANT.quickAccessLabel)
+    }
+
+    @Test
+    fun matchNotificationUtility_neverSurfacesTailscaleTermuxOrHomeAssistantInSmartspace() {
+        val nonSmartspaceUtilities = listOf(
+            NativeUtilityRegistry.TAILSCALE,
+            NativeUtilityRegistry.TERMUX,
+            NativeUtilityRegistry.HOME_ASSISTANT,
+        )
+        for (utility in nonSmartspaceUtilities) {
+            assertEquals(false, utility.surfaceNotificationsInSmartspace)
+            assertNull(
+                "Expected ${utility.displayName} notifications not to surface in Smartspace",
+                NativeUtilityRegistry.matchNotificationUtility(
+                    packageName = utility.packageName,
+                    isOngoing = false,
+                    isGroupSummary = false,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun filterQuickAccessUtilities_excludesDisabledQuickAccessIds() {
+        val filtered = NativeUtilityRegistry.filterQuickAccessUtilities(
+            installedPackages = allDefaultInstalled,
+            disabledQuickAccessIds = setOf(
+                NativeUtilityRegistry.TAILSCALE.id,
+                NativeUtilityRegistry.HOME_ASSISTANT.id,
+                "nonexistent_id",
+            ),
+        )
+        assertEquals(
+            listOf(
+                NativeUtilityRegistry.BITWARDEN,
+                NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR,
+                NativeUtilityRegistry.TERMUX,
+            ),
+            filtered,
+        )
+
+        val allDisabled = NativeUtilityRegistry.filterQuickAccessUtilities(
+            installedPackages = allDefaultInstalled,
+            disabledQuickAccessIds = NativeUtilityRegistry.defaultUtilities.map { it.id }.toSet(),
+        )
+        assertTrue(allDisabled.isEmpty())
     }
 }

@@ -703,16 +703,14 @@ class OpenClawRuntime private constructor(
     }
 
     fun downloadAndInstallUpdate(context: Context = appContext, manifest: UpdateManifest) {
+        if (_updateState.value is UpdateState.Downloading) return
         scope.launch {
             _updateState.value = UpdateState.Downloading(manifest, 0)
-            updateManager.downloadUpdate(manifest, context.cacheDir) { pct ->
+            updateManager.downloadUpdate(context, manifest) { pct ->
                 _updateState.value = UpdateState.Downloading(manifest, pct)
             }.onSuccess { apkFile ->
                 _updateState.value = UpdateState.ReadyToInstall(manifest, apkFile)
-                val launched = updateManager.launchInstaller(context, apkFile)
-                if (!launched) {
-                    showBanner("Allow \"Install unknown apps\" for OpenClaw, then tap Install again")
-                }
+                handleInstallLaunchResult(updateManager.verifyAndLaunchInstaller(context, apkFile))
             }.onFailure { err ->
                 val msg = err.message ?: "Download failed"
                 _updateState.value = UpdateState.Error(msg)
@@ -722,9 +720,25 @@ class OpenClawRuntime private constructor(
     }
 
     fun installDownloadedUpdate(context: Context = appContext, apkFile: File) {
-        val launched = updateManager.launchInstaller(context, apkFile)
-        if (!launched) {
-            showBanner("Allow \"Install unknown apps\" for OpenClaw, then tap Install again")
+        scope.launch {
+            handleInstallLaunchResult(updateManager.verifyAndLaunchInstaller(context, apkFile))
+        }
+    }
+
+    private fun handleInstallLaunchResult(result: AppUpdateManager.InstallLaunchResult) {
+        when (result) {
+            AppUpdateManager.InstallLaunchResult.LAUNCHED -> Unit
+            AppUpdateManager.InstallLaunchResult.PERMISSION_REQUIRED -> {
+                showBanner("Allow \"Install unknown apps\" for OpenClaw, then tap Install again")
+            }
+            AppUpdateManager.InstallLaunchResult.SIGNATURE_MISMATCH -> {
+                val msg = com.zeitlinfamily.openclawlauncher.data.update.OtaSignatureVerifier.SIGNATURE_MISMATCH_MESSAGE
+                _updateState.value = UpdateState.Error(msg)
+                showBanner(msg)
+            }
+            AppUpdateManager.InstallLaunchResult.FAILED -> {
+                showBanner("Unable to launch Android installer")
+            }
         }
     }
 
