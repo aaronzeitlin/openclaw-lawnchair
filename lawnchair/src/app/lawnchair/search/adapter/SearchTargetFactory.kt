@@ -11,6 +11,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
+import android.os.UserHandle
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.util.Log
@@ -28,6 +29,7 @@ import app.lawnchair.search.algorithms.data.FolderInfo
 import app.lawnchair.search.algorithms.data.IFileInfo
 import app.lawnchair.search.algorithms.data.RecentKeyword
 import app.lawnchair.search.algorithms.data.SettingInfo
+import app.lawnchair.search.algorithms.engine.provider.NativeUtilitySearchItem
 import app.lawnchair.search.algorithms.engine.provider.web.WebSearchProvider
 import app.lawnchair.theme.color.tokens.ColorTokens
 import app.lawnchair.util.calculateInSampleSize
@@ -36,6 +38,7 @@ import app.lawnchair.util.createSmallSearchResultBitmap
 import app.lawnchair.util.createTextBitmap
 import app.lawnchair.util.file2Uri
 import app.lawnchair.util.mimeCompat
+import app.lawnchair.utility.NativeUtilityPlatformBridge
 import com.android.app.search.LayoutType
 import com.android.launcher3.R
 import com.android.launcher3.model.data.AppInfo
@@ -432,13 +435,67 @@ class SearchTargetFactory(
         )
     }
 
+    fun createNativeUtilityTarget(item: NativeUtilitySearchItem): SearchTargetCompat {
+        val id = "native_utility:${item.id}"
+        val title: String
+        val subtitle: String
+        val shortcutId: String?
+        val userHandle: UserHandle? = when (item) {
+            is NativeUtilitySearchItem.LaunchApp -> null
+            is NativeUtilitySearchItem.PublishedShortcut -> item.entry.userHandle
+        }
+
+        when (item) {
+            is NativeUtilitySearchItem.LaunchApp -> {
+                title = item.utility.displayName
+                subtitle = "Open ${item.utility.displayName}"
+                shortcutId = null
+            }
+
+            is NativeUtilitySearchItem.PublishedShortcut -> {
+                title = item.entry.label
+                subtitle = item.utility.displayName
+                shortcutId = item.entry.shortcutId
+            }
+        }
+
+        val intent = Intent().apply {
+            putExtra(EXTRA_UTILITY_PACKAGE, item.utility.packageName)
+            if (shortcutId != null) {
+                putExtra(EXTRA_UTILITY_SHORTCUT_ID, shortcutId)
+            }
+            if (userHandle != null) {
+                putExtra(Intent.EXTRA_USER, userHandle)
+            }
+        }
+        val icon = NativeUtilityPlatformBridge.resolveAppIcon(context, item.utility.packageName)
+            ?: Icon.createWithAdaptiveBitmap(createSmallSearchResultBitmap(context, R.drawable.ic_search))
+        val action = SearchActionCompat.Builder(id, title)
+            .setIcon(icon)
+            .setSubtitle(subtitle)
+            .setIntent(intent)
+            .build()
+
+        return createSearchTarget(
+            id = id,
+            action = action,
+            layoutType = LayoutType.ICON_HORIZONTAL_TEXT,
+            targetCompat = SearchTargetCompat.RESULT_TYPE_REDIRECTION,
+            pkg = NATIVE_UTILITY,
+            userHandle = userHandle ?: Process.myUserHandle(),
+        )
+    }
+
     companion object {
         const val OPENCLAW = "openclaw"
+        const val NATIVE_UTILITY = "native_utility"
         const val EXTRA_OPENCLAW_RESULT_TYPE = "openclaw_result_type"
         const val EXTRA_OPENCLAW_TARGET_ID = "openclaw_target_id"
         const val OPENCLAW_TYPE_HOME_ENTITY = "ha_entity"
         const val OPENCLAW_TYPE_AGENT = "agent"
         const val OPENCLAW_TYPE_TMUX = "tmux"
+        const val EXTRA_UTILITY_PACKAGE = "utility_package"
+        const val EXTRA_UTILITY_SHORTCUT_ID = "utility_shortcut_id"
 
         private const val HASH_ALGORITHM = "SHA-256"
 
@@ -454,6 +511,7 @@ class SearchTargetFactory(
             targetCompat: Int,
             pkg: String,
             extras: Bundle = Bundle(),
+            userHandle: UserHandle = Process.myUserHandle(),
         ): SearchTargetCompat {
             return SearchTargetCompat.Builder(
                 targetCompat,
@@ -461,7 +519,7 @@ class SearchTargetFactory(
                 generateHashKey(id),
             ).apply {
                 setPackageName(pkg)
-                setUserHandle(Process.myUserHandle())
+                setUserHandle(userHandle)
                 setSearchAction(action)
                 setExtras(extras)
             }.build()
@@ -637,3 +695,4 @@ const val CALCULATOR = "calculator"
 const val EMPTY_STATE = "empty_state"
 const val SEARCH_SETTINGS = "search_settings"
 const val OPENCLAW = "openclaw"
+const val NATIVE_UTILITY = "native_utility"

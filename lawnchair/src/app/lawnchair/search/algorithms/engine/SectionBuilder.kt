@@ -116,6 +116,25 @@ data object OpenClawSectionBuilder : SectionBuilder {
     }
 }
 
+data object NativeUtilitySectionBuilder : SectionBuilder {
+    override fun build(
+        context: Context,
+        factory: SearchTargetFactory,
+        results: List<SearchResult>,
+    ): List<SearchTargetCompat> {
+        val utilityResults = results.filterIsInstance<SearchResult.NativeUtility>()
+        if (utilityResults.isEmpty()) {
+            return emptyList()
+        }
+
+        val targets = mutableListOf<SearchTargetCompat>()
+        targets.add(factory.createHeaderTarget(context.getString(R.string.native_utility_search_section)))
+        targets.addAll(utilityResults.map { factory.createNativeUtilityTarget(it.data) })
+        targets.add(factory.createHeaderTarget(SPACE))
+        return targets
+    }
+}
+
 data object WebSuggestionsSectionBuilder : SectionBuilder {
     override fun build(
         context: Context,

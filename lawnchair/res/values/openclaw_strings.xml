@@ -3,4 +3,6 @@
     <string name="openclaw_label">OpenClaw</string>
     <string name="openclaw_description">Gateway, Home Assistant &amp; tmux settings</string>
     <string name="openclaw_smartspace_provider">OpenClaw &amp; Home</string>
+    <string name="native_utility_smartspace_provider">Auth &amp; Utility Alerts</string>
+    <string name="native_utility_search_section">Quick Utilities</string>
 </resources>
