@@ -349,6 +349,7 @@ android {
 
         openclaw {
             manifest.srcFile "openclaw/AndroidManifest.xml"
+            res.srcDirs = ["openclaw/res"]
         }
 
         lawnWithQuickstepOpenclaw {
@@ -367,8 +368,19 @@ android {
 androidComponents {
     onVariants(selector().all()) { variant ->
         def channel = variant.productFlavors.last().second
+        if (channel == "openclaw") {
+            def label = variant.buildType == "debug" ? "OpenClaw (Debug)" : "OpenClaw"
+            variant.resValues.put(
+                variant.makeResValueKey("string", "derived_app_name"),
+                new com.android.build.api.variant.ResValue(label)
+            )
+        }
         variant.outputs.forEach { output ->
-            output.outputFileName.set("Lawnchair.${output.versionName.get()}.$channel.${variant.buildType}.apk")
+            def prefix = channel == "openclaw" ? "OpenClaw" : "Lawnchair"
+            if (channel == "openclaw") {
+                output.versionCode.set(16_00_02_01_01)
+            }
+            output.outputFileName.set("${prefix}.${output.versionName.get()}.$channel.${variant.buildType}.apk")
         }
 
         // Lawnchair-TODO: A better way to sync proto file to the IDE preventing missing or outdated result. Please remove if this is the best solution we have right now

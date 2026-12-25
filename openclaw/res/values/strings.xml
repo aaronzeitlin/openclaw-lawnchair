@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="managed_by_lawnchair">Managed by OpenClaw</string>
+    <string name="debug_restart_launcher">Restart OpenClaw</string>
+    <string name="set_default_launcher_tip">To access shortcuts and additional features, set OpenClaw as your default launcher</string>
+    <string name="onboarding_open_settings_title">Set up OpenClaw</string>
+    <string name="onboarding_major_upgrade_title">Meet the new OpenClaw</string>
+    <string name="onboarding_welcome">Welcome to OpenClaw!</string>
+    <string name="smartspace_widget_toggle_description">At a Glance can be added to the home screen with the OpenClaw widget</string>
+    <string name="lawnchair_bug_report">OpenClaw bug report</string>
+    <string name="unfolded_grid_description">OpenClaw pairs two pages together to fill the larger display</string>
+    <string name="quickswitch_ignored_warning">These settings will be ignored because OpenClaw isn\'t set as the Recents screen provider</string>
+</resources>
