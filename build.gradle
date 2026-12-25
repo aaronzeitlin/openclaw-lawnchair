@@ -571,6 +571,11 @@ licensee {
     allow(SpdxId.GPL_20_or_later)
     allowDependency(libs.libsu.core)
     allowDependency(libs.libsu.service)
+    // The published POMs omit license metadata for these two terminal libraries.
+    // See the Apache 2.0 terminal-library exception in the pinned upstream release.
+    // https://github.com/termux/termux-app/blob/v0.118.1/LICENSE.md
+    allowDependency("com.github.Termux.termux-app", "terminal-emulator", "v0.118.1")
+    allowDependency("com.github.Termux.termux-app", "terminal-view", "v0.118.1")
     allowUrl("https://github.com/patrykmichalik/opto/blob/master/LICENSE")
     allowUrl("https://github.com/RikkaApps/HiddenApiRefinePlugin/blob/main/LICENSE")
     allowUrl("https://opensource.org/licenses/mit-license.php")
