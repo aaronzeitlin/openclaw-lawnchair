@@ -3,413 +3,516 @@ package com.zeitlinfamily.openclawlauncher.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
+import android.graphics.Typeface
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zeitlinfamily.openclawlauncher.data.tmux.TmuxWindow
-import com.zeitlinfamily.openclawlauncher.model.LauncherAppRef
+import androidx.compose.ui.viewinterop.AndroidView
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import com.termux.view.TerminalView
+import com.termux.view.TerminalViewClient
+import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalExtraKey
+import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalKeyEncoder
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
-
-private val KnownTerminalPackages = listOf(
-    "com.termux",
-    "com.server.auditor.ssh.client",
-    "com.sonelli.juicessh",
-    "org.connectbot",
-    "com.termux.styling",
-    "com.offsec.nethunter"
-)
-
-internal data class TmuxQuickTarget(
-    val title: String,
-    val subtitle: String,
-    val command: String
-)
-
-internal fun buildQuickTargets(
-    sshHost: String = "nacho-idea",
-    sshUser: String = "az"
-): List<TmuxQuickTarget> {
-    val cleanHost = sshHost.trim().ifBlank { "nacho-idea" }
-    val cleanUser = sshUser.trim()
-    val dest = if (cleanUser.isNotBlank()) "$cleanUser@$cleanHost" else cleanHost
-
-    return buildList {
-        add(
-            TmuxQuickTarget(
-                title = "$cleanHost · desk",
-                subtitle = "Attach to your main desk tmux session on $cleanHost",
-                command = "ssh -t $dest \"tmux new-session -A -s desk\""
-            )
-        )
-        add(
-            TmuxQuickTarget(
-                title = "$cleanHost · phone",
-                subtitle = "Open a clean standalone tmux session on $cleanHost",
-                command = "ssh -t $dest \"tmux new-session -A -s phone\""
-            )
-        )
-        if (cleanHost != "nacho-server") {
-            val serverDest = if (cleanUser.isNotBlank()) "$cleanUser@nacho-server" else "nacho-server"
-            add(
-                TmuxQuickTarget(
-                    title = "nacho-server",
-                    subtitle = "SSH directly into your home server",
-                    command = "ssh $serverDest"
-                )
-            )
-        }
-    }
-}
+import kotlin.math.roundToInt
 
 @Composable
 fun TmuxScreen(
-    installedApps: List<LauncherAppRef>,
-    onLaunchApp: (LauncherAppRef) -> Unit,
+    terminalSession: TerminalSession,
+    isRunning: Boolean,
+    isActivePage: Boolean = true,
+    onAttachSessionClient: (TerminalSessionClient?) -> Unit,
+    onRestartSession: (() -> Unit)?,
+    onSendBytes: (ByteArray) -> Unit,
     onShowToast: (String) -> Unit,
-    tmuxWindows: List<TmuxWindow> = emptyList(),
-    onSelectTmuxWindow: (String) -> Unit = {},
-    sshHost: String = "nacho-idea",
-    sshUser: String = "az"
+    switchLabel: String = "",
+    onSwitchTerminal: (() -> Unit)? = null,
+    terminalLabel: String? = null,
+    terminalDetail: String? = null,
+    onOpenSshSettings: (() -> Unit)? = null,
+    onResize: ((Int, Int) -> Unit)? = null,
+    onTrustHost: (() -> Unit)? = null,
+    sshCommand: String = "",
+    onSshCommandChange: (String) -> Unit = {},
+    defaultSshUser: String = "",
+    onConnectSsh: ((String, String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
 
-    val displayHost = remember(sshHost) { sshHost.trim().ifBlank { "nacho-idea" } }
-    val cleanUser = remember(sshUser) { sshUser.trim() }
-    val sshDest = remember(displayHost, cleanUser) {
-        if (cleanUser.isNotBlank()) "$cleanUser@$displayHost" else displayHost
-    }
-    val quickTargets = remember(sshHost, sshUser) { buildQuickTargets(sshHost, sshUser) }
+    var ctrlArmed by remember { mutableStateOf(false) }
+    var altArmed by remember { mutableStateOf(false) }
+    var fontSizePx by remember { mutableIntStateOf(30) }
+    val terminalViewHolder = remember { object { var view: TerminalView? = null } }
 
-    val terminalApps = remember(installedApps) {
-        val byPkg = installedApps.associateBy { it.packageName }
-        val prioritized = KnownTerminalPackages.mapNotNull { byPkg[it] }
-        val extras = installedApps.filter { app ->
-            app.packageName !in KnownTerminalPackages &&
-                (app.label.contains("term", ignoreCase = true) ||
-                    app.label.contains("ssh", ignoreCase = true) ||
-                    app.label.contains("tmux", ignoreCase = true) ||
-                    app.label.contains("shell", ignoreCase = true))
-        }
-        (prioritized + extras).distinctBy { it.packageName }
-    }
-
-    val primaryTerminal = terminalApps.firstOrNull()
-
-    fun copyToClipboard(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
-
-    fun launchWithCommand(label: String, command: String) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        copyToClipboard(label, command)
-
-        val termux = terminalApps.firstOrNull { it.packageName == "com.termux" }
-        if (termux != null) {
-            val runIntent = Intent("com.termux.RUN_COMMAND").apply {
-                setClassName("com.termux", "com.termux.app.RunCommandService")
-                putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", command))
-                putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
-            }
-            val started = runCatching { context.startService(runIntent) != null }.getOrDefault(false)
-            if (started) {
-                onShowToast("Launching in Termux…")
-                onLaunchApp(termux)
-                return
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage) {
+            terminalViewHolder.view?.let { tv ->
+                tv.clearFocus()
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(tv.windowToken, 0)
             }
         }
+    }
 
-        if (primaryTerminal != null) {
-            onShowToast("Copied command — opening ${primaryTerminal.label}")
-            onLaunchApp(primaryTerminal)
-        } else {
-            onShowToast("Copied: $command")
+    val latestCtrl by rememberUpdatedState(ctrlArmed)
+    val latestAlt by rememberUpdatedState(altArmed)
+    val latestToast by rememberUpdatedState(onShowToast)
+
+    val sessionClient = remember(context) {
+        object : TerminalSessionClient {
+            override fun onTextChanged(changedSession: TerminalSession) {
+                terminalViewHolder.view?.onScreenUpdated()
+            }
+
+            override fun onTitleChanged(changedSession: TerminalSession) = Unit
+
+            override fun onSessionFinished(finishedSession: TerminalSession) {
+                terminalViewHolder.view?.onScreenUpdated()
+            }
+
+            override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
+                if (text.isNullOrEmpty()) return
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Terminal", text))
+                latestToast("Copied selection")
+            }
+
+            override fun onPasteTextFromClipboard(session: TerminalSession?) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                if (!clip.isNullOrEmpty()) {
+                    session?.emulator?.paste(clip)
+                }
+            }
+
+            override fun onBell(session: TerminalSession) = Unit
+
+            override fun onColorsChanged(session: TerminalSession) {
+                terminalViewHolder.view?.onScreenUpdated()
+            }
+
+            override fun onTerminalCursorStateChange(state: Boolean) {
+                terminalViewHolder.view?.setTerminalCursorBlinkerState(state, true)
+            }
+
+            override fun getTerminalCursorStyle(): Int = 0
+            override fun logError(tag: String?, message: String?) = Unit
+            override fun logWarn(tag: String?, message: String?) = Unit
+            override fun logInfo(tag: String?, message: String?) = Unit
+            override fun logDebug(tag: String?, message: String?) = Unit
+            override fun logVerbose(tag: String?, message: String?) = Unit
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) = Unit
+            override fun logStackTrace(tag: String?, e: Exception?) = Unit
+        }
+    }
+
+    DisposableEffect(sessionClient, terminalLabel != null) {
+        onAttachSessionClient(sessionClient)
+        onDispose {
+            onAttachSessionClient(null)
+        }
+    }
+
+    val viewClient = remember(context) {
+        object : TerminalViewClient {
+            override fun onScale(scale: Float): Float {
+                if (scale < 0.9f || scale > 1.1f) {
+                    val next = (fontSizePx * scale).roundToInt().coerceIn(20, 60)
+                    if (next != fontSizePx) {
+                        fontSizePx = next
+                        terminalViewHolder.view?.setTextSize(next)
+                    }
+                    return 1.0f
+                }
+                return scale
+            }
+
+            override fun onSingleTapUp(e: MotionEvent) {
+                val view = terminalViewHolder.view ?: return
+                view.requestFocus()
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            }
+
+            override fun shouldBackButtonBeMappedToEscape(): Boolean = false
+            override fun shouldEnforceCharBasedInput(): Boolean = true
+            override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
+            override fun isTerminalViewSelected(): Boolean = true
+            override fun copyModeChanged(copyMode: Boolean) = Unit
+
+            override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean = false
+            override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
+
+            override fun onLongPress(event: MotionEvent): Boolean {
+                terminalViewHolder.view?.parent?.requestDisallowInterceptTouchEvent(true)
+                terminalViewHolder.view?.startTextSelectionMode(event)
+                return true
+            }
+
+            override fun readControlKey(): Boolean {
+                val armed = latestCtrl
+                if (armed) ctrlArmed = false
+                return armed
+            }
+
+            override fun readAltKey(): Boolean {
+                val armed = latestAlt
+                if (armed) altArmed = false
+                return armed
+            }
+
+            override fun readShiftKey(): Boolean = false
+            override fun readFnKey(): Boolean = false
+
+            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = false
+
+            override fun onEmulatorSet() = Unit
+
+            override fun logError(tag: String?, message: String?) = Unit
+            override fun logWarn(tag: String?, message: String?) = Unit
+            override fun logInfo(tag: String?, message: String?) = Unit
+            override fun logDebug(tag: String?, message: String?) = Unit
+            override fun logVerbose(tag: String?, message: String?) = Unit
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) = Unit
+            override fun logStackTrace(tag: String?, e: Exception?) = Unit
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(LauncherColors.SolidObsidian)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .imePadding()
     ) {
+        // Minimal top bar: status dot + shell label + restart shell button
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LauncherColors.Surface)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "tmux & SSH",
-                style = MaterialTheme.typography.titleMedium,
-                color = LauncherColors.TextPrimary
-            )
-            Text(
-                text = primaryTerminal?.label ?: "No terminal app found",
-                style = MaterialTheme.typography.labelSmall,
-                color = LauncherColors.WarmAmber
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
-        ) {
-            if (tmuxWindows.isNotEmpty()) {
-                item(key = "live_windows_header") {
-                    Text(
-                        text = "LIVE WINDOWS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LauncherColors.TextMuted
-                    )
-                }
-
-                items(tmuxWindows, key = { it.target }) { win ->
-                    val attachCmd = "ssh -t $sshDest \"tmux select-window -t '${win.target}' && tmux attach -t '${win.sessionName}'\""
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (win.active) LauncherColors.WarmAmber.copy(alpha = 0.14f) else LauncherColors.Surface,
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (win.active) LauncherColors.WarmAmber.copy(alpha = 0.6f) else LauncherColors.BorderSubtle
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onSelectTmuxWindow(win.target)
-                                launchWithCommand(win.windowName, attachCmd)
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "${win.target} · ${win.windowName}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = LauncherColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (win.command.isNotBlank()) {
-                                    Text(
-                                        text = win.command,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = LauncherColors.WarmAmber.copy(alpha = 0.85f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Attach",
-                                tint = LauncherColors.WarmAmber
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "sessions_header") {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (isRunning) LauncherColors.HomeEmerald else LauncherColors.TextMuted)
+                )
                 Text(
-                    text = "QUICK SESSIONS",
+                    text = terminalLabel ?: if (isRunning) "Local shell" else "Local shell (exited)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = LauncherColors.TextMuted
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LauncherColors.TextPrimary
                 )
             }
 
-            items(quickTargets, key = { it.title }) { target ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = LauncherColors.Surface,
-                    border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { launchWithCommand(target.title, target.command) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = target.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LauncherColors.TextPrimary
-                            )
-                            Text(
-                                text = target.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = LauncherColors.TextSecondary
-                            )
-                            Text(
-                                text = target.command,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = LauncherColors.WarmAmber.copy(alpha = 0.85f)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                copyToClipboard(target.title, target.command)
-                                onShowToast("Copied command")
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy command",
-                                tint = LauncherColors.TextMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Launch",
-                            tint = LauncherColors.WarmAmber
-                        )
-                    }
-                }
+            if (onSwitchTerminal != null) {
+                TextButton(onClick = onSwitchTerminal) { Text(switchLabel) }
             }
-
-            if (terminalApps.isNotEmpty()) {
-                item(key = "apps_header") {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "TERMINAL & SSH APPS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LauncherColors.TextMuted
-                    )
-                }
-
-                items(terminalApps, key = { it.packageName }) { app ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = LauncherColors.Surface,
-                        border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onLaunchApp(app)
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (app.icon != null) {
-                                Image(
-                                    bitmap = app.icon,
-                                    contentDescription = app.label,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = LauncherColors.GlassPill,
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Terminal,
-                                            contentDescription = null,
-                                            tint = LauncherColors.WarmAmber,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = LauncherColors.TextPrimary
-                                )
-                                Text(
-                                    text = app.packageName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = LauncherColors.TextMuted
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom-anchored primary 1-tap launch button for right-thumb ergonomics
-        if (primaryTerminal != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
+            if (onRestartSession != null) IconButton(
                 onClick = {
-                    val primary = quickTargets.first()
-                    launchWithCommand(primary.title, primary.command)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onRestartSession()
                 },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LauncherColors.WarmAmber,
-                    contentColor = LauncherColors.SolidObsidian
-                ),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
+                modifier = Modifier.size(32.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = if (terminalLabel == null) "New shell session" else "Reconnect SSH",
+                    tint = LauncherColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("Open ${primaryTerminal.label} · $displayHost")
+            }
+        }
+
+        if (onConnectSsh != null) {
+            SshCommandPrompt(sshCommand, onSshCommandChange, defaultSshUser, onConnectSsh)
+        }
+
+        if (!isRunning && terminalDetail != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(terminalDetail, modifier = Modifier.weight(1f), color = LauncherColors.TextSecondary)
+                if (onTrustHost != null) {
+                    TextButton(onClick = onTrustHost) { Text("Trust fingerprint") }
+                } else if (onOpenSshSettings != null) {
+                    TextButton(onClick = onOpenSshSettings) { Text("SSH settings") }
+                }
+            }
+        }
+
+        // Embedded Termux TerminalView canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(LauncherColors.SolidObsidian)
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    TerminalView(ctx, null).apply {
+                        setBackgroundColor(LauncherColors.SolidObsidian.toArgb())
+                        setTextSize(fontSizePx)
+                        setTypeface(Typeface.MONOSPACE)
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        setTerminalViewClient(viewClient)
+                        attachSession(terminalSession)
+                        if (onResize != null) {
+                            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                                currentSession?.emulator?.let { onResize(it.mColumns, it.mRows) }
+                            }
+                        }
+                        setOnTouchListener { v, event ->
+                            val tv = v as? TerminalView
+                            if (tv != null && (tv.isSelectingText || event.pointerCount > 1)) {
+                                tv.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                            false
+                        }
+                        terminalViewHolder.view = this
+                    }
+                },
+                update = { view ->
+                    terminalViewHolder.view = view
+                    if (view.currentSession !== terminalSession) {
+                        view.attachSession(terminalSession)
+                    }
+                    view.onScreenUpdated()
+                },
+                onRelease = { view ->
+                    if (terminalViewHolder.view === view) {
+                        terminalViewHolder.view = null
+                    }
+                }
+            )
+        }
+
+        // Compact Termux-style Extra-Keys Bar pinned directly above the soft keyboard
+        TerminalExtraKeysBar(
+            ctrlArmed = ctrlArmed,
+            altArmed = altArmed,
+            onKeyPress = { key ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                when (key) {
+                    TerminalExtraKey.CTRL -> ctrlArmed = !ctrlArmed
+                    TerminalExtraKey.ALT -> altArmed = !altArmed
+                    else -> {
+                        val bytes = TerminalKeyEncoder.encode(
+                            key = key,
+                            ctrlActive = ctrlArmed,
+                            altActive = altArmed
+                        )
+                        if (bytes != null) {
+                            onSendBytes(bytes)
+                        }
+                        ctrlArmed = false
+                        altArmed = false
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SshCommandPrompt(
+    command: String,
+    onCommandChange: (String) -> Unit,
+    defaultUser: String,
+    onConnect: (String, String, String) -> Unit
+) {
+    var destination by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var invalidCommand by remember { mutableStateOf(false) }
+    val submitCommand = {
+        val parts = command.trim().split(Regex("""\s+"""))
+        val target = parts.getOrNull(1).orEmpty()
+        val user = target.substringBefore('@', defaultUser)
+        val host = target.substringAfter('@')
+        if (parts.size == 2 && parts.first() == "ssh" &&
+            user.matches(Regex("[A-Za-z0-9_.-]+")) &&
+            host.matches(Regex("[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?"))
+        ) {
+            destination = host to user
+            invalidCommand = false
+        } else {
+            invalidCommand = true
+        }
+    }
+
+    OutlinedTextField(
+        value = command,
+        onValueChange = {
+            onCommandChange(it)
+            invalidCommand = false
+        },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        label = { Text("SSH command") },
+        placeholder = { Text("ssh nacho-idea") },
+        singleLine = true,
+        isError = invalidCommand,
+        supportingText = if (invalidCommand) ({ Text("Enter ssh host or ssh user@host") }) else null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { submitCommand() }),
+        trailingIcon = { TextButton(onClick = submitCommand) { Text("Go") } }
+    )
+
+    destination?.let { (host, user) ->
+        var password by remember { mutableStateOf("") }
+        val passwordFocus = remember { FocusRequester() }
+        fun connect() {
+            if (password.isEmpty()) return
+            onConnect(host, user, password)
+            password = ""
+            destination = null
+        }
+
+        AlertDialog(
+            onDismissRequest = { destination = null },
+            title = { Text("Connect to $user@$host") },
+            text = {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    modifier = Modifier.focusRequester(passwordFocus),
+                    label = { Text("SSH password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { connect() })
+                )
+                LaunchedEffect(Unit) { passwordFocus.requestFocus() }
+            },
+            confirmButton = {
+                TextButton(enabled = password.isNotEmpty(), onClick = ::connect) { Text("Connect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { destination = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TerminalExtraKeysBar(
+    ctrlArmed: Boolean,
+    altArmed: Boolean,
+    onKeyPress: (TerminalExtraKey) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LauncherColors.Surface)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TerminalExtraKey.entries.forEach { key ->
+            val isArmed = (key == TerminalExtraKey.CTRL && ctrlArmed) ||
+                (key == TerminalExtraKey.ALT && altArmed)
+            val bgColor = when {
+                isArmed -> LauncherColors.OpenClawCyan.copy(alpha = 0.25f)
+                else -> LauncherColors.SurfaceElevated
+            }
+            val borderColor = when {
+                isArmed -> LauncherColors.OpenClawCyan
+                else -> LauncherColors.BorderSubtle
+            }
+            val textColor = when {
+                isArmed -> LauncherColors.OpenClawCyan
+                key.isModifier -> LauncherColors.WarmAmber
+                else -> LauncherColors.TextPrimary
+            }
+
+            Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = bgColor,
+                border = BorderStroke(0.75.dp, borderColor),
+                modifier = Modifier
+                    .height(34.dp)
+                    .clickable { onKeyPress(key) }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                ) {
+                    Text(
+                        text = key.label,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (isArmed) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = textColor
+                    )
+                }
             }
         }
     }

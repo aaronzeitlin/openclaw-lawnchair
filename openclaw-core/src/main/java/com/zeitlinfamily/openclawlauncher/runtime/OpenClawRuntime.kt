@@ -1,5 +1,10 @@
 package com.zeitlinfamily.openclawlauncher.runtime
 
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import com.zeitlinfamily.openclawlauncher.data.tmux.LocalTerminalManager
+import com.zeitlinfamily.openclawlauncher.data.tmux.SshTerminalManager
+import com.zeitlinfamily.openclawlauncher.preferences.KeystoreSecretStore
 import android.content.Context
 import android.net.Uri
 import android.webkit.CookieManager
@@ -101,6 +106,34 @@ class OpenClawRuntime private constructor(
     val tmuxSelectedTarget: StateFlow<String?> = tmux.selectedTarget
     val tmuxPaneOutput: StateFlow<String> = tmux.paneOutput
 
+    private val localTerminal: LocalTerminalManager? by lazy {
+        val ctx = appContext ?: return@lazy null
+        LocalTerminalManager(ctx)
+    }
+    internal val sshTerminal by lazy {
+        appContext?.let { SshTerminalManager(KeystoreSecretStore(it)) }
+    }
+    private val _showSshTerminal = MutableStateFlow(false)
+    internal val showSshTerminal = _showSshTerminal.asStateFlow()
+
+    internal fun connectTerminalSsh(host: String, user: String, password: String) {
+        val terminal = sshTerminal ?: return
+        _showSshTerminal.value = true
+        terminal.connectWithPassword(host, user, password)
+    }
+
+    internal fun returnToLocalShell() {
+        sshTerminal?.disconnect()
+        _showSshTerminal.value = false
+    }
+
+    private val fallbackTerminalRunning = MutableStateFlow(false)
+
+    val localTerminalSession: StateFlow<TerminalSession>?
+        get() = localTerminal?.session
+    val localTerminalRunning: StateFlow<Boolean>
+        get() = localTerminal?.isRunning ?: fallbackTerminalRunning
+
     private val _activeDeckTab = MutableStateFlow(OpenClawDeckTab.OPENCLAW)
     val activeDeckTab: StateFlow<OpenClawDeckTab> = _activeDeckTab.asStateFlow()
 
@@ -189,18 +222,11 @@ class OpenClawRuntime private constructor(
                     val haChanged = demoChanged ||
                         prev.homeAssistantUrl != cfg.homeAssistantUrl ||
                         prev.homeAssistantToken != cfg.homeAssistantToken
-                    val tmuxChanged = demoChanged ||
-                        prev.sshHost != cfg.sshHost ||
-                        prev.sshUser != cfg.sshUser ||
-                        prev.sshPassword != cfg.sshPassword ||
-                        prev.sshPrivateKey != cfg.sshPrivateKey
-
                     if (cfg.demoMode) {
                         if (demoChanged) applyConnections(cfg)
                     } else {
                         if (clawChanged) connectOpenClawWithRefresh(cfg)
                         if (haChanged) connectHomeAssistantWithRefresh(cfg)
-                        if (tmuxChanged) tmux.configure(cfg.sshHost, cfg.sshUser, cfg.sshPassword, cfg.sshPrivateKey)
                     }
                     if (!didAutoCheckUpdates && cfg.updateFeedUrl.isNotBlank()) {
                         didAutoCheckUpdates = true
@@ -221,7 +247,7 @@ class OpenClawRuntime private constructor(
         } else {
             connectOpenClawWithRefresh(cfg)
             connectHomeAssistantWithRefresh(cfg)
-            tmux.configure(cfg.sshHost, cfg.sshUser, cfg.sshPassword, cfg.sshPrivateKey)
+            if (tmux.connectionState.value.isDemoMode) tmux.disconnect()
         }
     }
 
@@ -744,6 +770,18 @@ class OpenClawRuntime private constructor(
 
     fun dismissBanner() {
         _statusBanner.value = null
+    }
+
+    fun attachTerminalUiClient(client: TerminalSessionClient?) {
+        localTerminal?.attachUiClient(client)
+    }
+
+    fun restartLocalTerminal() {
+        localTerminal?.restartSession()
+    }
+
+    fun sendTerminalBytes(bytes: ByteArray) {
+        localTerminal?.sendBytes(bytes)
     }
 
     fun showBanner(message: String) {

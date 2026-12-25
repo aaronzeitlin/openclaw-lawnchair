@@ -51,6 +51,8 @@ dependencies {
 
     implementation(libs.okhttp)
     implementation(libs.jsch)
+    implementation(libs.termux.terminal.view)
+    implementation(libs.termux.terminal.emulator)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

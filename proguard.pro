@@ -67,12 +67,22 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# OpenClaw: JSch optional crypto/GSSAPI providers not present on Android
+# OpenClaw: JSch dynamically loads KEX/cipher/MAC/UserAuth classes via Class.forName
+-keep class com.jcraft.jsch.** { *; }
 -dontwarn com.jcraft.jsch.**
 -dontwarn org.ietf.jgss.**
 -dontwarn javax.naming.**
 -dontwarn java.lang.management.**
 -dontwarn org.bouncycastle.**
+
+# OpenClaw: Keep Termux JNI native methods & TerminalSession fd field
+-keep class com.termux.terminal.JNI { *; }
+-keepclasseswithmembernames,includedescriptorclasses class com.termux.** {
+    native <methods>;
+}
+-keepclassmembers class com.termux.terminal.TerminalSession {
+    private int mTerminalFileDescriptor;
+}
 
 # OpenClaw: OkHttp optional platform warnings
 -dontwarn okhttp3.**

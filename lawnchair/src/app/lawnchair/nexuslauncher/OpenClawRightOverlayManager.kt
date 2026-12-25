@@ -66,14 +66,6 @@ class OpenClawRightOverlayManager(
             setContent {
                 OpenClawRightDeckScreen(
                     runtime = runtime,
-                    onLaunchPackage = { pkg ->
-                        val launchIntent = launcher.packageManager.getLaunchIntentForPackage(pkg)
-                        if (launchIntent != null) {
-                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { launcher.startActivity(launchIntent) }
-                            hideOverlay(false)
-                        }
-                    },
                     onCloseOverlay = { hideOverlay(true) },
                     onInteractiveDismissDrag = { deltaPx ->
                         // Positive deltaPx = dragging right (dismissing right overlay back to Home)
