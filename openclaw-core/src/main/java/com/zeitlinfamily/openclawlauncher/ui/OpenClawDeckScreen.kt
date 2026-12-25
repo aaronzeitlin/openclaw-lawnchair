@@ -529,22 +529,26 @@ private fun DeckUpdateBanner(
 ) {
     val bannerText: String
     val actionLabel: String
+    val notes: String
     val onClick: () -> Unit
 
     when (updateState) {
         is UpdateState.Available -> {
             bannerText = "OpenClaw update v${updateState.manifest.versionName} available"
             actionLabel = "Download"
+            notes = updateState.manifest.notes.trim()
             onClick = { onDownload(updateState.manifest) }
         }
         is UpdateState.Downloading -> {
             bannerText = "Downloading v${updateState.manifest.versionName}… ${updateState.progressPct}%"
             actionLabel = "${updateState.progressPct}%"
+            notes = updateState.manifest.notes.trim()
             onClick = {}
         }
         is UpdateState.ReadyToInstall -> {
             bannerText = "Update v${updateState.manifest.versionName} ready to install"
             actionLabel = "Install"
+            notes = updateState.manifest.notes.trim()
             onClick = { onInstall(updateState.apkFile) }
         }
         else -> return
@@ -559,30 +563,44 @@ private fun DeckUpdateBanner(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(onClick = onClick)
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = null,
-                tint = LauncherColors.OpenClawCyan,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = bannerText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = LauncherColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = LauncherColors.OpenClawCyan
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = LauncherColors.OpenClawCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = bannerText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LauncherColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LauncherColors.OpenClawCyan
+                )
+            }
+            if (notes.isNotBlank()) {
+                Text(
+                    text = notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LauncherColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 28.dp)
+                )
+            }
         }
     }
 }

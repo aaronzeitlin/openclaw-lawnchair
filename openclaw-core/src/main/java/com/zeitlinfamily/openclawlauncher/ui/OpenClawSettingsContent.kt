@@ -207,6 +207,20 @@ fun OpenClawSettingsContent(
         else -> "Not signed in"
     }
 
+    val updateNotes = when (val state = updateState) {
+        is UpdateState.Available -> state.manifest.notes.trim()
+        is UpdateState.Downloading -> state.manifest.notes.trim()
+        is UpdateState.ReadyToInstall -> state.manifest.notes.trim()
+        else -> ""
+    }
+
+    val updateVersionLabel = when (val state = updateState) {
+        is UpdateState.Available -> "v${runtime.appVersionName} → v${state.manifest.versionName}"
+        is UpdateState.Downloading -> "v${runtime.appVersionName} → v${state.manifest.versionName}"
+        is UpdateState.ReadyToInstall -> "v${runtime.appVersionName} → v${state.manifest.versionName}"
+        else -> "v${runtime.appVersionName}"
+    }
+
     val updateButtonLabel = when (val state = updateState) {
         is UpdateState.Checking -> "Checking…"
         is UpdateState.Available -> "Install v${state.manifest.versionName}"
@@ -283,37 +297,76 @@ fun OpenClawSettingsContent(
                         border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "App Updates",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = LauncherColors.TextPrimary
-                                )
-                                Text(
-                                    text = "v${runtime.appVersionName}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = LauncherColors.TextMuted
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    when (updateState) {
-                                        is UpdateState.Available, is UpdateState.ReadyToInstall -> triggerInstallUpdate()
-                                        is UpdateState.Checking, is UpdateState.Downloading -> Unit
-                                        else -> triggerCheckUpdates()
-                                    }
-                                },
-                                border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.55f)),
-                                shape = RoundedCornerShape(12.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(updateButtonLabel, color = LauncherColors.OpenClawCyan)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "App Updates",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = LauncherColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = updateVersionLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = LauncherColors.TextMuted
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        when (updateState) {
+                                            is UpdateState.Available, is UpdateState.ReadyToInstall -> triggerInstallUpdate()
+                                            is UpdateState.Checking, is UpdateState.Downloading -> Unit
+                                            else -> triggerCheckUpdates()
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.55f)),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(updateButtonLabel, color = LauncherColors.OpenClawCyan)
+                                }
+                            }
+
+                            if (updateNotes.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = LauncherColors.GlassPill,
+                                    border = BorderStroke(0.5.dp, LauncherColors.BorderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "What's new",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = LauncherColors.OpenClawCyan
+                                        )
+                                        Text(
+                                            text = updateNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = LauncherColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+
+                            val updateError = updateState as? UpdateState.Error
+                            if (updateError != null && updateError.message.isNotBlank()) {
+                                Text(
+                                    text = updateError.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LauncherColors.AlertCoral
+                                )
                             }
                         }
                     }

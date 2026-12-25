@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,6 +63,41 @@ class AppUpdateManagerTest {
             val badManifest = UpdateManifest(6, "0.6.0", apkUrl, "0000000000000000")
             val failed = manager.downloadUpdate(badManifest, tmpDir)
             assertTrue(failed.isFailure)
+        } finally {
+            tmpDir.deleteRecursively()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun rejectsAndDeletesApkWhenSignatureVerificationFails() = runBlocking {
+        val payload = "signed-apk-bytes".toByteArray()
+        val expectedSha = MessageDigest.getInstance("SHA-256")
+            .digest(payload)
+            .joinToString("") { "%02x".format(it) }
+
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(String(payload)))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(String(payload)))
+        server.start()
+        val tmpDir: File = Files.createTempDirectory("openclaw-sig-test").toFile()
+        try {
+            val apkUrl = server.url("/openclaw-launcher-debug.apk").toString()
+            val manifest = UpdateManifest(7, "0.7.0", apkUrl, expectedSha)
+
+            val rejectingManager = AppUpdateManager(signatureVerifier = { false })
+            val failed = rejectingManager.downloadUpdate(manifest, tmpDir)
+            assertTrue(failed.isFailure)
+            assertEquals(
+                OtaSignatureVerifier.SIGNATURE_MISMATCH_MESSAGE,
+                failed.exceptionOrNull()?.message
+            )
+            val expectedTarget = File(File(tmpDir, "updates"), "openclaw-launcher-7.apk")
+            assertFalse(expectedTarget.exists())
+
+            val acceptingManager = AppUpdateManager(signatureVerifier = { true })
+            val ok = acceptingManager.downloadUpdate(manifest, tmpDir).getOrThrow()
+            assertTrue(ok.exists())
         } finally {
             tmpDir.deleteRecursively()
             server.shutdown()

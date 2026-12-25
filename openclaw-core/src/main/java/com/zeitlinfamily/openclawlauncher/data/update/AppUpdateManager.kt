@@ -40,7 +40,8 @@ class AppUpdateManager(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
-        .build()
+        .build(),
+    private val signatureVerifier: ((File) -> Boolean)? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -68,10 +69,41 @@ class AppUpdateManager(
         }
     }
 
+    /**
+     * Downloads the update APK into [context.cacheDir], verifies its SHA-256 checksum (when
+     * present in [manifest]), and verifies that its signing certificate matches the currently
+     * installed app before returning success. Deletes the downloaded APK immediately if
+     * signature verification fails.
+     */
+    suspend fun downloadUpdate(
+        context: Context,
+        manifest: UpdateManifest,
+        onProgress: (Int) -> Unit = {}
+    ): Result<File> = downloadUpdateInternal(
+        manifest = manifest,
+        cacheDir = context.cacheDir,
+        onProgress = onProgress,
+        apkSignatureVerifier = signatureVerifier ?: { apk ->
+            OtaSignatureVerifier.verifyApkSignature(context, apk)
+        }
+    )
+
     suspend fun downloadUpdate(
         manifest: UpdateManifest,
         cacheDir: File,
         onProgress: (Int) -> Unit = {}
+    ): Result<File> = downloadUpdateInternal(
+        manifest = manifest,
+        cacheDir = cacheDir,
+        onProgress = onProgress,
+        apkSignatureVerifier = signatureVerifier
+    )
+
+    private suspend fun downloadUpdateInternal(
+        manifest: UpdateManifest,
+        cacheDir: File,
+        onProgress: (Int) -> Unit,
+        apkSignatureVerifier: ((File) -> Boolean)?
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
@@ -121,12 +153,25 @@ class AppUpdateManager(
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
+
+            if (apkSignatureVerifier != null && !apkSignatureVerifier(target)) {
+                target.delete()
+                throw SecurityException(OtaSignatureVerifier.SIGNATURE_MISMATCH_MESSAGE)
+            }
+
             onProgress(100)
             target
         }
     }
 
     fun launchInstaller(context: Context, apkFile: File): Boolean {
+        val signatureValid = signatureVerifier?.invoke(apkFile)
+            ?: OtaSignatureVerifier.verifyApkSignature(context, apkFile)
+        if (!signatureValid) {
+            apkFile.delete()
+            return false
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
