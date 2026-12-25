@@ -8,22 +8,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.unit.dp
 import app.lawnchair.LawnchairLauncher
 import app.lawnchair.ui.preferences.PreferenceActivity
 import app.lawnchair.ui.preferences.navigation.OpenClaw
-import app.lawnchair.utility.NativeUtilityPlatformBridge
-import app.lawnchair.utility.NativeUtilityRegistry
 import com.android.launcher3.InsettableFrameLayout
 import com.android.launcher3.Utilities
 import com.android.systemui.plugins.shared.LauncherOverlayManager
@@ -32,12 +20,11 @@ import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverla
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayTouchProxy
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
-import com.zeitlinfamily.openclawlauncher.ui.OpenClawDeckScreen
-import com.zeitlinfamily.openclawlauncher.ui.QuickUtilityAction
+import com.zeitlinfamily.openclawlauncher.ui.OpenClawMinusOneScreen
 import java.io.PrintWriter
 
 /**
- * Native in-process `-1` overlay hosting [OpenClawDeckScreen] directly inside
+ * Native in-process `-1` overlay hosting [OpenClawMinusOneScreen] (AI agents) directly inside
  * [LawnchairLauncher]'s root view (as a sibling of `DragLayer`).
  */
 class OpenClawOverlayManager(
@@ -52,7 +39,6 @@ class OpenClawOverlayManager(
     private var lastFlingVelocity: Float = 0f
     private var animator: ValueAnimator? = null
     private var isAttachedToLauncher: Boolean = false
-    private val quickUtilitiesState = mutableStateOf<List<QuickUtilityAction>>(emptyList())
 
     private val rootLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         applyProgress(currentProgress)
@@ -71,7 +57,6 @@ class OpenClawOverlayManager(
     private fun ensureOverlayView(): ComposeView {
         overlayView?.let { return it }
 
-        refreshQuickUtilityActions()
         val runtime = OpenClawRuntime.getInstance(launcher)
         val view = ComposeView(launcher).apply {
             visibility = View.GONE
@@ -79,50 +64,30 @@ class OpenClawOverlayManager(
             isFocusable = true
             translationX = (if (isRtl) 1f else -1f) * overlayWidthPx()
             setContent {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    OpenClawDeckScreen(
-                        runtime = runtime,
-                        onLaunchPackage = { pkg ->
-                            val launchIntent = launcher.packageManager.getLaunchIntentForPackage(pkg)
-                            if (launchIntent != null) {
-                                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                runCatching { launcher.startActivity(launchIntent) }
-                                hideOverlay(false)
-                            }
-                        },
-                        onCloseOverlay = { hideOverlay(true) },
-                        onOpenSettings = {
-                            hideOverlay(false)
-                            launcher.startActivity(PreferenceActivity.createIntent(launcher, OpenClaw))
-                        },
-                        quickUtilities = quickUtilitiesState.value,
-                    )
-
-                    // Trailing-edge swipe handle to dismiss back to home without stealing inner gestures.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
-                            .width(20.dp)
-                            .pointerInput(Unit) {
-                                var dragTotal = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { dragTotal = 0f },
-                                    onDragEnd = {
-                                        val dismissDelta = if (isRtl) dragTotal else -dragTotal
-                                        if (dismissDelta > DISMISS_SWIPE_THRESHOLD_PX) {
-                                            hideOverlay(true)
-                                        }
-                                        dragTotal = 0f
-                                    },
-                                    onDragCancel = { dragTotal = 0f },
-                                    onHorizontalDrag = { _, dragAmount ->
-                                        dragTotal += dragAmount
-                                    },
-                                )
-                            },
-                    )
-                }
+                OpenClawMinusOneScreen(
+                    runtime = runtime,
+                    onCloseOverlay = { hideOverlay(true) },
+                    onInteractiveDismissDrag = { deltaPx ->
+                        // Negative deltaPx = dragging left (dismissing -1 back to Home)
+                        val width = overlayWidthPx()
+                        val nextProgress = (currentProgress + deltaPx / width).coerceIn(0f, 1f)
+                        cancelAnimator()
+                        applyProgress(nextProgress)
+                    },
+                    onInteractiveDismissEnd = { velocityPxPerSec ->
+                        // Negative velocityPxPerSec = flinging left (dismiss)
+                        val shouldDismiss = velocityPxPerSec < -FLING_VELOCITY_THRESHOLD ||
+                            currentProgress < (1f - DISMISS_PROGRESS_THRESHOLD)
+                        animateTo(if (shouldDismiss) 0f else 1f, DEFAULT_ANIM_DURATION_MS)
+                    },
+                    onOpenSettings = {
+                        hideOverlay(false)
+                        launcher.startActivity(PreferenceActivity.createIntent(launcher, OpenClaw))
+                    },
+                    onVoiceInput = {
+                        launcher.startOpenClawVoiceInput(LawnchairLauncher.OpenClawVoiceTarget.OPENCLAW)
+                    },
+                )
             }
         }
 
@@ -136,25 +101,6 @@ class OpenClawOverlayManager(
         launcher.rootView.addOnLayoutChangeListener(rootLayoutListener)
         overlayView = view
         return view
-    }
-
-    private fun refreshQuickUtilityActions() {
-        quickUtilitiesState.value = buildQuickUtilityActions()
-    }
-
-    private fun buildQuickUtilityActions(): List<QuickUtilityAction> {
-        val installed = NativeUtilityPlatformBridge.getInstalledUtilityPackages(launcher)
-        return NativeUtilityRegistry.filterQuickAccessUtilities(installed).map { utility ->
-            QuickUtilityAction(
-                id = utility.id,
-                label = utility.quickAccessLabel,
-                onClick = {
-                    if (NativeUtilityPlatformBridge.launchUtilityApp(launcher, utility.packageName)) {
-                        hideOverlay(false)
-                    }
-                },
-            )
-        }
     }
 
     private fun detachOverlayView() {
@@ -182,8 +128,8 @@ class OpenClawOverlayManager(
             val sign = if (rtl) 1f else -1f
             view.translationX = sign * overlayWidthPx() * (1f - clamped)
         }
-        if (!wasVisible && isNowVisible) {
-            refreshQuickUtilityActions()
+        if (wasVisible != isNowVisible && isNowVisible) {
+            OpenClawRuntime.getInstance(launcher).selectDeckTab(OpenClawDeckTab.OPENCLAW)
         }
         callbacks?.onOverlayScrollChanged(clamped)
     }
@@ -259,7 +205,6 @@ class OpenClawOverlayManager(
     }
 
     override fun openOverlay() {
-        refreshQuickUtilityActions()
         ensureOverlayView()
         animateTo(1f, DEFAULT_ANIM_DURATION_MS)
     }
@@ -329,8 +274,8 @@ class OpenClawOverlayManager(
 
     companion object {
         private const val DEFAULT_ANIM_DURATION_MS = 240
-        private const val OPEN_PROGRESS_THRESHOLD = 0.35f
+        private const val OPEN_PROGRESS_THRESHOLD = 0.30f
+        private const val DISMISS_PROGRESS_THRESHOLD = 0.25f
         private const val FLING_VELOCITY_THRESHOLD = 400f
-        private const val DISMISS_SWIPE_THRESHOLD_PX = 96f
     }
 }

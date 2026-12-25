@@ -310,6 +310,11 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
     private float mOverlayProgress; // 1 -> overlay completely visible, 0 -> home visible
     private final List<LauncherOverlayCallbacks> mOverlayCallbacks = new ArrayList<>();
 
+    // State related to right-edge (+1 / +2) Launcher Overlay
+    private OverlayEdgeEffect mRightOverlayEdgeEffect;
+    private boolean mRightOverlayShown = false;
+    private float mRightOverlayProgress; // 1 -> right overlay visible, 0 -> home visible
+
     private boolean mForceDrawAdjacentPages = false;
 
     // Handles workspace state transitions
@@ -1496,10 +1501,47 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
         return mOverlayEdgeEffect != null;
     }
 
+    public void setRightLauncherOverlay(LauncherOverlayTouchProxy overlay) {
+        final EdgeEffectCompat newEffect;
+        if (overlay == null) {
+            newEffect = new EdgeEffectCompat(getContext());
+            mRightOverlayEdgeEffect = null;
+        } else {
+            newEffect = mRightOverlayEdgeEffect = new OverlayEdgeEffect(getContext(), overlay);
+            overlay.setOverlayCallbacks(this::onRightOverlayScrollChanged);
+        }
+
+        if (mIsRtl) {
+            mEdgeGlowLeft = newEffect;
+        } else {
+            mEdgeGlowRight = newEffect;
+        }
+        onRightOverlayScrollChanged(0);
+    }
+
+    public boolean hasRightOverlay() {
+        return mRightOverlayEdgeEffect != null;
+    }
+
+    public boolean isRightOverlayShown() {
+        return mRightOverlayShown;
+    }
+
+    private void onRightOverlayScrollChanged(float scroll) {
+        mRightOverlayProgress = Utilities.boundToRange(scroll, 0, 1);
+        if (Float.compare(mRightOverlayProgress, 1f) == 0) {
+            mRightOverlayShown = true;
+        } else if (Float.compare(mRightOverlayProgress, 0f) == 0) {
+            mRightOverlayShown = false;
+        }
+    }
+
     @Override
     protected void snapToDestination() {
         if (mOverlayEdgeEffect != null && !mOverlayEdgeEffect.isFinished()) {
             snapToPageImmediately(0);
+        } else if (mRightOverlayEdgeEffect != null && !mRightOverlayEdgeEffect.isFinished()) {
+            snapToPageImmediately(Math.max(0, getPageCount() - 1));
         } else {
             super.snapToDestination();
         }
@@ -1538,15 +1580,20 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
         if (!mPreferenceManger.getInfiniteScrolling().get()) {
             return false;
         }
+        int endPage = getPageAtEnd(maxEnd);
+        if (mRightOverlayEdgeEffect != null && endPage == Math.max(0, getPageCount() - 1)) {
+            return false;
+        }
         // LC-Note: The side before the first page belongs to the feed while it is on.
-        return getPageAtEnd(maxEnd) != 0
+        return endPage != 0
                 || !PreferenceCacheExtensionsKt.firstCached(mPreferenceManager2.getEnableFeed());
     }
 
     @Override
     protected boolean shouldFlingForVelocity(int velocityX) {
-        // When the overlay is moving, the fling or settle transition is controlled by the overlay.
+        // When either overlay is moving, the fling or settle transition is controlled by the overlay.
         return Float.compare(Math.abs(mOverlayProgress), 0) == 0
+                && Float.compare(Math.abs(mRightOverlayProgress), 0) == 0
                 && super.shouldFlingForVelocity(velocityX);
     }
 

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -77,7 +76,8 @@ fun OpenClawScreen(
     onNewSession: () -> Unit,
     onSendMessage: (String) -> Unit,
     onAbort: () -> Unit,
-    onVoiceInput: () -> Unit
+    onVoiceInput: (() -> Unit)? = null,
+    onShowToast: (String) -> Unit = {}
 ) {
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -115,131 +115,29 @@ fun OpenClawScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = currentAgent?.displayName ?: "OpenClaw",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = LauncherColors.TextPrimary
-                )
-                Text(
-                    text = "${currentAgent?.destination ?: "Gateway"} · ${connection.detail}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LauncherColors.OpenClawCyan,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onNewSession) {
-                Icon(
-                    imageVector = Icons.Rounded.AddComment,
-                    contentDescription = "New conversation",
-                    tint = LauncherColors.OpenClawCyan
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Resident Picker
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(end = 8.dp)
-        ) {
-            items(agents, key = { it.id }) { agent ->
-                val selected = agent.id == selectedAgentId
-                val accent = Color(agent.accentHex)
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) accent.copy(alpha = 0.2f) else LauncherColors.Surface,
-                    border = BorderStroke(1.dp, if (selected) accent else LauncherColors.Border),
-                    modifier = Modifier.clickable { onSelectAgent(agent.id) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                        )
-                        Text(
-                            text = agent.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) LauncherColors.TextPrimary else LauncherColors.TextSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        // Session switcher (if multiple sessions exist for this resident)
-        if (agentSessions.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(agentSessions, key = { it.key }) { session ->
-                    val active = session.key == activeSessionKey
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (active) LauncherColors.SurfaceElevated else Color.Transparent,
-                        border = BorderStroke(1.dp, if (active) LauncherColors.OpenClawCyan.copy(alpha = 0.5f) else LauncherColors.Border),
-                        modifier = Modifier.clickable { onSelectSession(session) }
-                    ) {
-                        Text(
-                            text = session.label.ifBlank { session.key.substringAfterLast(':') },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (active) LauncherColors.TextPrimary else LauncherColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (pendingApprovals.isNotEmpty()) {
-            ExecApprovalCard(
-                approval = pendingApprovals.first(),
-                queueSize = pendingApprovals.size,
-                onDecision = { decision -> onResolveApproval(pendingApprovals.first(), decision) }
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        // Messages List
+        // Messages List — bottom-anchored so starter prompts & recent turns sit in right-thumb reach
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 6.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+            contentPadding = PaddingValues(vertical = 8.dp)
         ) {
             if (messages.isEmpty() && streamingText.isNullOrBlank()) {
                 item(key = "empty_starters") {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 12.dp)
+                        modifier = Modifier.padding(bottom = 4.dp)
                     ) {
                         currentAgent?.roleSummary?.takeIf { it.isNotBlank() }?.let { summary ->
                             Text(
                                 text = summary,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = LauncherColors.TextSecondary
+                                color = LauncherColors.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
                         currentAgent?.recommendedPrompts.orEmpty().forEach { prompt ->
@@ -256,7 +154,7 @@ fun OpenClawScreen(
                                         text = prompt,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = LauncherColors.TextPrimary,
-                                        modifier = Modifier.padding(12.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                                     )
                                 }
                             }
@@ -276,18 +174,121 @@ fun OpenClawScreen(
             }
         }
 
+        // Bottom thumb-zone controls: Exec Approval, Session Switcher, Resident Picker, Composer
+        if (pendingApprovals.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            ExecApprovalCard(
+                approval = pendingApprovals.first(),
+                queueSize = pendingApprovals.size,
+                onDecision = { decision -> onResolveApproval(pendingApprovals.first(), decision) }
+            )
+        }
+
+        if (agentSessions.size > 1) {
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(end = 8.dp)
+            ) {
+                items(agentSessions, key = { it.key }) { session ->
+                    val active = session.key == activeSessionKey
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) LauncherColors.SurfaceElevated else Color.Transparent,
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) LauncherColors.OpenClawCyan.copy(alpha = 0.5f) else LauncherColors.Border
+                        ),
+                        modifier = Modifier.clickable { onSelectSession(session) }
+                    ) {
+                        Text(
+                            text = session.label.ifBlank { session.key.substringAfterLast(':') },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (active) LauncherColors.TextPrimary else LauncherColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Composer
+        // Resident Picker + New Chat button in bottom thumb arc
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                items(agents, key = { it.id }) { agent ->
+                    val selected = agent.id == selectedAgentId
+                    val accent = Color(agent.accentHex)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) accent.copy(alpha = 0.22f) else LauncherColors.Surface,
+                        border = BorderStroke(1.dp, if (selected) accent else LauncherColors.Border),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onSelectAgent(agent.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Text(
+                                text = agent.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) LauncherColors.TextPrimary else LauncherColors.TextSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = LauncherColors.Surface,
+                border = BorderStroke(1.dp, LauncherColors.Border),
+                modifier = Modifier.size(34.dp)
+            ) {
+                IconButton(onClick = onNewSession, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddComment,
+                        contentDescription = "New conversation",
+                        tint = LauncherColors.OpenClawCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Composer with right-side Mic + Send for right-handed thumb reach
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(20.dp),
             color = LauncherColors.SurfaceElevated,
-            border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp)
             ) {
                 OutlinedTextField(
                     value = draft,
@@ -295,7 +296,9 @@ fun OpenClawScreen(
                     placeholder = {
                         Text(
                             text = "Message ${currentAgent?.displayName ?: "OpenClaw"}…",
-                            color = LauncherColors.TextMuted
+                            color = LauncherColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     maxLines = 4,
@@ -325,23 +328,27 @@ fun OpenClawScreen(
                         )
                     }
                 } else {
-                    IconButton(onClick = onVoiceInput) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Voice",
-                            tint = LauncherColors.TextSecondary
-                        )
-                    }
-                    IconButton(onClick = {
-                        if (draft.isNotBlank()) {
-                            onSendMessage(draft)
-                            draft = ""
+                    if (onVoiceInput != null) {
+                        IconButton(onClick = onVoiceInput) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Voice input",
+                                tint = LauncherColors.OpenClawCyan
+                            )
                         }
-                    }) {
+                    }
+                    IconButton(
+                        onClick = {
+                            if (draft.isNotBlank()) {
+                                onSendMessage(draft)
+                                draft = ""
+                            }
+                        }
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Send",
-                            tint = LauncherColors.OpenClawCyan
+                            tint = if (draft.isNotBlank()) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
                         )
                     }
                 }

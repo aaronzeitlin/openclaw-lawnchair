@@ -190,22 +190,20 @@ class SearchResultIconRow(context: Context, attrs: AttributeSet?) :
 
             SearchTargetFactory.OPENCLAW_TYPE_AGENT -> {
                 runtime.selectAgent(targetId)
-                runtime.selectDeckTab(OpenClawDeckTab.OPENCLAW)
-                openOpenClawOverlay()
+                openOpenClawOverlay(OpenClawDeckTab.OPENCLAW)
             }
 
             SearchTargetFactory.OPENCLAW_TYPE_TMUX -> {
                 runtime.selectTmuxWindow(targetId)
-                runtime.selectDeckTab(OpenClawDeckTab.TMUX)
-                openOpenClawOverlay()
+                openOpenClawOverlay(OpenClawDeckTab.TMUX)
             }
         }
     }
 
-    private fun openOpenClawOverlay() {
+    private fun openOpenClawOverlay(tab: OpenClawDeckTab) {
         val launcher = context.launcherNullable ?: LawnchairLauncher.instance ?: return
         launcher.stateManager.goToState(LauncherState.NORMAL, false)
-        launcher.overlayManager.openOverlay()
+        launcher.openOpenClawDeck(tab)
     }
 
     private fun setSubtitleText(subtitleText: CharSequence?, showDelimiter: Boolean) {
