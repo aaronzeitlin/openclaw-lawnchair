@@ -118,6 +118,9 @@ class OpenClawRightOverlayManager(
             (view.parent as? ViewGroup)?.removeView(view)
         }
         overlayView = null
+        if (currentProgress > 0f) {
+            launcher.dragLayer?.translationX = 0f
+        }
         currentProgress = 0f
     }
 
@@ -127,15 +130,20 @@ class OpenClawRightOverlayManager(
     }
 
     private fun applyProgress(progress: Float, rtlOverride: Boolean? = null) {
+        val previousProgress = currentProgress
         val clamped = progress.coerceIn(0f, 1f)
-        val wasVisible = currentProgress > 0.05f
+        val wasVisible = previousProgress > 0.05f
         val isNowVisible = clamped > 0.05f
         currentProgress = clamped
+        val rtl = rtlOverride ?: isRtl
+        // Slides in from the right edge in LTR (+width -> 0), left edge in RTL (-width -> 0)
+        val sign = if (rtl) -1f else 1f
+        val width = overlayWidthPx()
         overlayView?.let { view ->
-            val rtl = rtlOverride ?: isRtl
-            // Slides in from the right edge in LTR (+width -> 0), left edge in RTL (-width -> 0)
-            val sign = if (rtl) -1f else 1f
-            view.translationX = sign * overlayWidthPx() * (1f - clamped)
+            view.translationX = sign * width * (1f - clamped)
+        }
+        if (clamped > 0f || previousProgress > 0f) {
+            launcher.dragLayer?.translationX = -sign * width * clamped
         }
         if (wasVisible != isNowVisible && isNowVisible) {
             val runtime = OpenClawRuntime.getInstance(launcher)
