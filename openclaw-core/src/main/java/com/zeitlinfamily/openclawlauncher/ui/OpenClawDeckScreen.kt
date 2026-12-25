@@ -179,7 +179,7 @@ fun OpenClawMinusOneScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(LauncherColors.SecondaryPageScrim)
+                .background(LauncherColors.SolidObsidian)
                 .pointerInput(onInteractiveDismissDrag, onInteractiveDismissEnd) {
                     val velocityTracker = VelocityTracker()
                     var trackingDismiss = false
@@ -518,7 +518,7 @@ fun OpenClawRightDeckScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(LauncherColors.SecondaryPageScrim)
+                .background(LauncherColors.SolidObsidian)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (config.demoMode && pagerState.currentPage == 0) {
