@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="onboarding_welcome">OpenClaw Home</string>
+    <string name="onboarding_swipe_up">Swipe up for apps</string>
+    <string name="onboarding_open_settings_title">Launcher settings</string>
+    <string name="onboarding_open_settings_subtitle">Tap to customize</string>
+    <string name="smartspace_requires_setup">Set up At a Glance</string>
+</resources>
