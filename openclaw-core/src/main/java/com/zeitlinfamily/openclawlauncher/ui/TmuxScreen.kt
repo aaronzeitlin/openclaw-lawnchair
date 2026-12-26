@@ -289,7 +289,11 @@ fun TmuxScreen(
             }
 
             IconButton(enabled = isRunning, onClick = { showLineInput = true }) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Type or paste a line")
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "Type or paste a line",
+                    tint = if (isRunning) LauncherColors.TextSecondary else LauncherColors.TextMuted
+                )
             }
             if (onSwitchTerminal != null) {
                 TextButton(onClick = onSwitchTerminal) { Text(switchLabel) }

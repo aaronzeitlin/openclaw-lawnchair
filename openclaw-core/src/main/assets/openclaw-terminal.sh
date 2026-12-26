@@ -1,8 +1,12 @@
+_openclaw_home=$(cd "$HOME" && pwd -P)
+
 _openclaw_prompt() {
-    case "$PWD" in
-        "$HOME") printf '~ $ ' ;;
-        "$HOME"/*) printf '~/%s $ ' "${PWD#"$HOME"/}" ;;
-        *) printf '%s $ ' "${PWD##*/}" ;;
+    typeset directory
+    directory=$(pwd -P)
+    case "$directory" in
+        "$_openclaw_home") printf '~ $ ' ;;
+        "$_openclaw_home"/*) printf '~/%s $ ' "${directory#"$_openclaw_home"/}" ;;
+        *) printf '%s $ ' "${directory##*/}" ;;
     esac
 }
 
