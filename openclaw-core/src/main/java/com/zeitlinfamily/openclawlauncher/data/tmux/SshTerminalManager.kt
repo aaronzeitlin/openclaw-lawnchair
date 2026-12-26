@@ -236,7 +236,9 @@ class SshTerminalManager(
             target = target
         )
         bridge.clearScreen()
-        bridge.appendLocalAnsi("\u001B[90m[ssh] Connecting to $hostLabel (${target.label})…\u001B[0m\n")
+        if (passwordOverride == null) {
+            bridge.appendLocalAnsi("\u001B[90m[ssh] Connecting to $hostLabel (${target.label})…\u001B[0m\n")
+        }
 
         val job = scope.launch {
             var attemptSession: Session? = null
@@ -249,7 +251,9 @@ class SshTerminalManager(
                 store = secretStore,
                 onFirstTrust = { h, fp ->
                     if (connectionGen.get() == myGen) {
-                        bridge.appendLocalAnsi("\u001B[90m[ssh] Trusted host key for $h ($fp)\u001B[0m\n")
+                        if (passwordOverride == null) {
+                            bridge.appendLocalAnsi("\u001B[90m[ssh] Trusted host key for $h ($fp)\u001B[0m\n")
+                        }
                     }
                 },
                 onKeyMismatch = { h, expectedFp, actualFp ->
@@ -360,7 +364,9 @@ class SshTerminalManager(
             } catch (err: Throwable) {
                 if (!isActive || connectionGen.get() != myGen) return@launch
                 val msg = err.message ?: "SSH connection failed"
-                bridge.appendLocalAnsi("\n\u001B[31m[ssh] Error: $msg\u001B[0m\n")
+                if (passwordOverride == null) {
+                    bridge.appendLocalAnsi("\n\u001B[31m[ssh] Error: $msg\u001B[0m\n")
+                }
                 _connectionState.value = TerminalConnectionState(
                     status = TerminalConnectionStatus.ERROR,
                     detail = msg,

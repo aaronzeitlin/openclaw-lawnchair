@@ -111,6 +111,16 @@ fun TmuxScreen(
         }
     }
 
+    LaunchedEffect(isRunning, terminalSession) {
+        if (terminalLabel != null && isActivePage && isRunning) {
+            terminalViewHolder.view?.let { view ->
+                view.requestFocus()
+                val keyboard = context.getSystemService(InputMethodManager::class.java)
+                keyboard?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
+
     val latestCtrl by rememberUpdatedState(ctrlArmed)
     val latestAlt by rememberUpdatedState(altArmed)
     val latestToast by rememberUpdatedState(onShowToast)
