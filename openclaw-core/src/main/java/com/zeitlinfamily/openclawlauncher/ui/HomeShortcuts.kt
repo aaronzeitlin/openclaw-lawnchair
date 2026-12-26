@@ -1,29 +1,38 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
@@ -74,6 +83,20 @@ fun HomeShortcuts(runtime: OpenClawRuntime, open: (OpenClawDeckTab) -> Unit) {
     }
 }
 
+internal object HomeShortcutLayout {
+    val targetSize = 48.dp
+    val iconSize = 22.dp
+    val badgeAlignment = Alignment.TopEnd
+    val badgeMaxHeight = 20.dp
+    val countedIconOffset = badgeMaxHeight - (targetSize - iconSize) / 2
+
+    fun badgeText(count: Int): String? = when {
+        count <= 0 -> null
+        count > 99 -> "99+"
+        else -> count.toString()
+    }
+}
+
 @Composable
 private fun Shortcut(
     icon: ImageVector,
@@ -84,22 +107,40 @@ private fun Shortcut(
     status: String? = null,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
-        BadgedBox(modifier = Modifier.clearAndSetSemantics {
-            contentDescription = label
-            if (status != null) stateDescription = status
-        }, badge = {
-            if (count > 0) {
-                Badge(
-                    modifier = Modifier.offset(x = 2.dp, y = (-4).dp),
-                    containerColor = if (attention) LauncherColors.AlertCoral else tint,
-                    contentColor = Color.Black
-                ) {
-                    Text(if (count > 99) "99+" else count.toString())
-                }
-            } else if (attention) Badge(containerColor = LauncherColors.AlertCoral)
-        }) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+    val text = HomeShortcutLayout.badgeText(count)
+    Box(Modifier.size(HomeShortcutLayout.targetSize)) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.matchParentSize().semantics {
+                contentDescription = label
+                if (status != null) stateDescription = status
+            }
+        ) {
+            Icon(
+                icon, contentDescription = null, tint = tint,
+                modifier = Modifier.size(HomeShortcutLayout.iconSize)
+                    .offset(y = if (text == null) 0.dp else HomeShortcutLayout.countedIconOffset)
+            )
+        }
+        // Grow inward from the target's end, outside IconButton's circular clip.
+        // Only the button announces the full count and its meaning.
+        val badge = Modifier.align(HomeShortcutLayout.badgeAlignment).clearAndSetSemantics {}
+        if (text != null) {
+            Badge(
+                modifier = badge.heightIn(max = HomeShortcutLayout.badgeMaxHeight),
+                containerColor = if (attention) LauncherColors.AlertCoral else tint,
+                contentColor = Color.Black
+            ) {
+                Text(
+                    text,
+                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                    maxLines = 1,
+                    lineHeight = 1.2.em,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 11.sp)
+                )
+            }
+        } else if (attention) {
+            Badge(modifier = badge.padding(top = 10.dp, end = 10.dp), containerColor = LauncherColors.AlertCoral)
         }
     }
 }
