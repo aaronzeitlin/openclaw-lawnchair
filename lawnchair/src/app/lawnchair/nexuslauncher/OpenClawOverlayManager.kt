@@ -10,23 +10,17 @@ import android.view.animation.DecelerateInterpolator
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import app.lawnchair.LawnchairLauncher
-import app.lawnchair.preferences2.PreferenceManager2
-import app.lawnchair.utility.NativeUtilityPlatformBridge
-import app.lawnchair.utility.NativeUtilityRegistry
 import com.android.launcher3.InsettableFrameLayout
 import com.android.launcher3.Utilities
-import com.android.launcher3.util.Executors
 import com.android.systemui.plugins.shared.LauncherOverlayManager
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlay
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayCallbacks
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayTouchProxy
-import com.patrykmichalik.opto.core.firstBlocking
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.DeckBackDispatcher
 import com.zeitlinfamily.openclawlauncher.ui.DeckMotion
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawMinusOneScreen
-import com.zeitlinfamily.openclawlauncher.ui.QuickUtilityAction
 import java.io.PrintWriter
 
 /**
@@ -50,8 +44,6 @@ class OpenClawOverlayManager(
     val isVisible: Boolean
         get() = contentVisible.value
 
-    private val quickUtilitiesState = mutableStateOf<List<QuickUtilityAction>>(emptyList())
-
     private val rootLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         applyProgress(currentProgress)
     }
@@ -73,7 +65,6 @@ class OpenClawOverlayManager(
     private fun ensureOverlayView(): ComposeView {
         overlayView?.let { return it }
 
-        refreshQuickUtilityActions()
         val runtime = OpenClawRuntime.getInstance(launcher)
         val view = ComposeView(launcher).apply {
             visibility = View.GONE
@@ -98,7 +89,6 @@ class OpenClawOverlayManager(
                         animateTo(if (dismiss) 0f else 1f, DEFAULT_ANIM_DURATION_MS, outwardVelocity)
                     },
                     onVoiceInput = launcher::startOpenClawVoiceInput,
-                    quickUtilities = quickUtilitiesState.value,
                 )
             }
         }
@@ -113,33 +103,6 @@ class OpenClawOverlayManager(
         launcher.rootView.addOnLayoutChangeListener(rootLayoutListener)
         overlayView = view
         return view
-    }
-
-    private fun refreshQuickUtilityActions() {
-        Executors.UI_HELPER_EXECUTOR.execute {
-            val actions = buildQuickUtilityActions()
-            Executors.MAIN_EXECUTOR.execute {
-                quickUtilitiesState.value = actions
-            }
-        }
-    }
-
-    private fun buildQuickUtilityActions(): List<QuickUtilityAction> {
-        val installed = NativeUtilityPlatformBridge.getInstalledUtilityPackages(launcher)
-        val disabledIds = runCatching {
-            PreferenceManager2.getInstance(launcher).disabledQuickAccessUtilityIds.firstBlocking()
-        }.getOrDefault(emptySet())
-        return NativeUtilityRegistry.filterQuickAccessUtilities(installed, disabledIds).map { utility ->
-            QuickUtilityAction(
-                id = utility.id,
-                label = utility.quickAccessLabel,
-                onClick = {
-                    if (NativeUtilityPlatformBridge.launchUtilityApp(launcher, utility.packageName)) {
-                        hideOverlay(false)
-                    }
-                },
-            )
-        }
     }
 
     private fun detachOverlayView() {
@@ -178,7 +141,6 @@ class OpenClawOverlayManager(
             launcher.dragLayer?.translationX = -sign * width * clamped
         }
         if (wasVisible != isNowVisible && isNowVisible) {
-            refreshQuickUtilityActions()
             OpenClawRuntime.getInstance(launcher).selectDeckTab(OpenClawDeckTab.OPENCLAW)
         }
         callbacks?.onOverlayScrollChanged(clamped)

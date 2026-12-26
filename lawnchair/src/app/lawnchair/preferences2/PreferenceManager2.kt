@@ -784,11 +784,6 @@ class PreferenceManager2 @Inject constructor(
         defaultValue = true,
     )
 
-    val disabledQuickAccessUtilityIds = preference(
-        key = stringSetPreferencesKey(name = "disabled_quick_access_utility_ids"),
-        defaultValue = emptySet(),
-    )
-
     val smartspaceTorch = preference(
         key = booleanPreferencesKey("enable_smartspace_torch"),
         defaultValue = true,

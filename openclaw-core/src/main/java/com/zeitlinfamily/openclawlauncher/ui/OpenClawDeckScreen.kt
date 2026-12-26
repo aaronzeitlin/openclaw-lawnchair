@@ -12,7 +12,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,11 +23,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -86,13 +82,6 @@ internal fun OpenClawDeckTab.toRightPagerIndex(): Int =
 internal fun Int.toRightDeckTab(): OpenClawDeckTab =
     RightDeckPagerOrder.getOrElse(this) { OpenClawDeckTab.HOME_ASSISTANT }
 
-@Immutable
-data class QuickUtilityAction(
-    val id: String,
-    val label: String,
-    val onClick: () -> Unit
-)
-
 /**
  * Dedicated `-1` overlay screen for OpenClaw (AI Agents).
  *
@@ -106,8 +95,7 @@ fun OpenClawMinusOneScreen(
     backDispatcher: DeckBackDispatcher,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
-    onVoiceInput: (() -> Unit)? = null,
-    quickUtilities: List<QuickUtilityAction> = emptyList()
+    onVoiceInput: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val config by runtime.config.collectAsState()
@@ -252,48 +240,6 @@ fun OpenClawMinusOneScreen(
                     onDownload = { manifest -> runtime.downloadAndInstallUpdate(context, manifest) },
                     onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
                 )
-
-                if (quickUtilities.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        quickUtilities.forEach { utility ->
-                            Surface(
-                                shape = CircleShape,
-                                color = LauncherColors.GlassPill,
-                                border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { utility.onClick() }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Key,
-                                        contentDescription = null,
-                                        tint = LauncherColors.TextSecondary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = utility.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = LauncherColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
 
                 if (config.demoMode) {
                     PreviewSignInPill(
