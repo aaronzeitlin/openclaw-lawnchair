@@ -58,6 +58,7 @@ class OpenClawGatewayClient(
     @Volatile
     private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
+    private var titleRefreshJob: Job? = null
     private var currentUrl: String = ""
     private var currentAuthMode: OpenClawAuthMode = OpenClawAuthMode.TOKEN
     private var currentCredential: String = ""
@@ -339,12 +340,12 @@ class OpenClawGatewayClient(
                         isDemoMode = false
                     )
                     scope.launch {
-                        refreshAgents()
-                        refreshSessions()
-                        refreshPendingApprovals()
-                        // Metadata only. Unsupported gateways still refresh via sessions.list.
+                        // Subscribe before fetching names so a rename during startup cannot get lost.
                         rpc("sessions.subscribe", buildJsonObject { put("includeMessageBodies", false) })
                     }
+                    scope.launch { refreshSessions() }
+                    scope.launch { refreshAgents() }
+                    scope.launch { refreshPendingApprovals() }
                 } else {
                     val error = frame["error"] as? JsonObject
                     val code = error?.get("code")?.jsonPrimitive?.contentOrNull
@@ -418,17 +419,20 @@ class OpenClawGatewayClient(
     private fun handleGatewayEvent(event: String, payload: JsonObject) {
         when (event) {
             "sessions.changed" -> {
-                if (payload.string("reason") != "chat.title") return
-                val snapshot = payload["session"] as? JsonObject
-                val key = payload.string("sessionKey") ?: snapshot?.string("key") ?: return
-                val id = payload.string("sessionId") ?: snapshot?.string("sessionId")
-                val name = snapshot?.string("displayName") ?: payload.string("displayName") ?: return
-                if (name.isBlank()) return
-                _sessions.update { rows ->
-                    rows.map { session ->
-                        if (session.key != key || (id != null && session.sessionId.isNotBlank() && id != session.sessionId) ||
-                            session.isBackgroundSession
-                        ) session else session.copy(topic = name.take(240))
+                val snapshot = payload["session"] as? JsonObject ?: payload
+                val key = payload.string("sessionKey") ?: snapshot.string("key") ?: return
+                val known = _sessions.value.any { it.key == key }
+                _sessions.update { rows -> rows.map { if (it.key == key) it.withTitleEvent(payload) else it } }
+                // New web threads and sparse patch events need the authorized list projection.
+                if (key.contains(":dashboard:") && payload.string("reason") in setOf("patch", "create", "new", "chat.title") &&
+                    (!known || ("label" !in snapshot && "displayName" !in snapshot))
+                ) {
+                    if (titleRefreshJob?.isActive != true) {
+                        val source = socket
+                        titleRefreshJob = scope.launch {
+                            delay(250)
+                            if (source === socket) refreshSessions()
+                        }
                     }
                 }
                 return
@@ -572,18 +576,20 @@ class OpenClawGatewayClient(
 
     suspend fun refreshSessions(includePreviews: Boolean = false): Result<List<OpenClawSession>> {
         if (_connectionState.value.isDemoMode) return Result.success(_sessions.value)
-        // Ask for summaries only when Activity opens. No per-session history requests.
+        val source = socket
+        val before = _sessions.value.associateBy { it.key }
+        // Include native titles on the first render. Only Activity needs message previews.
         val basic = buildJsonObject { put("limit", 40) }
-        val params = if (!includePreviews) basic else buildJsonObject {
+        val params = buildJsonObject {
             put("limit", 40)
             put("includeDerivedTitles", true)
-            put("includeLastMessage", true)
+            if (includePreviews) put("includeLastMessage", true)
         }
         val response = rpc("sessions.list", params)
         val error = response.exceptionOrNull()?.message.orEmpty()
         val unsupported = error.contains("invalid params", true) || error.contains("unexpected property", true) ||
             error.contains("invalid sessions.list params", true)
-        val sessions = if (includePreviews && unsupported) rpc("sessions.list", basic) else response
+        val sessions = if (unsupported) rpc("sessions.list", basic) else response
         return sessions.map { payload ->
             val arr = payload["sessions"]?.jsonArray ?: JsonArray(emptyList())
             val parsed = arr.mapNotNull { el ->
@@ -600,18 +606,51 @@ class OpenClawGatewayClient(
                         ?: obj["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
                     unread = obj["unread"]?.jsonPrimitive?.booleanOrNull == true,
                     pinned = obj["pinned"]?.jsonPrimitive?.booleanOrNull == true,
-                    topic = listOfNotNull(
-                        obj.string("autoLabel"),
-                        if (dashboard) obj.string("displayName") else null,
-                        obj.string("derivedTitle"),
-                        obj.string("title")
-                    ).firstOrNull { it.isNotBlank() }.orEmpty().take(240),
-                    preview = obj.string("lastMessagePreview").orEmpty().take(480)
+                    topic = obj.sessionTopic(dashboard).orEmpty(),
+                    preview = obj.string("lastMessagePreview")?.take(480)
+                        ?: before[key]?.takeIf { it.sessionId == obj.string("sessionId") }?.preview.orEmpty()
                 )
             }
-            _sessions.value = parsed
-            parsed
+            _sessions.update { current ->
+                if (source !== socket) return@update current
+                val latest = current.associateBy { it.key }
+                val added = current.filter { it.key !in before && parsed.none { row -> row.key == it.key } }
+                added + parsed.map { row ->
+                    val old = before[row.key]
+                    val now = latest[row.key]
+                    // A newer push or accepted rename beats an in-flight list snapshot.
+                    if (now != null && now.sessionId == row.sessionId &&
+                        (old?.topic != now.topic || old.label != now.label)
+                    ) row.copy(label = now.label, topic = now.topic) else row
+                }
+            }
+            _sessions.value
         }
+    }
+
+    suspend fun renameSession(session: OpenClawSession, title: String): Result<Unit> {
+        val label = title.trim()
+        val demo = _connectionState.value.isDemoMode && session.key.startsWith("demo:")
+        if ((!session.isDashboardChat && !demo) || session.sessionId.isBlank() || label.length !in 1..512 ||
+            label.any { it.isISOControl() } || _sessions.value.none {
+                it.key == session.key && it.sessionId == session.sessionId && it.label == session.label
+            }
+        ) return Result.failure(IllegalArgumentException("Conversation changed or title is invalid"))
+        val source = socket
+        if (!demo) {
+            rpc("sessions.patch", buildJsonObject {
+                put("key", session.key)
+                put("expectedSessionId", session.sessionId)
+                put("label", label)
+            }).getOrElse { return Result.failure(it) }
+        }
+        _sessions.update { rows ->
+            rows.map {
+                if (socket === source && it.key == session.key && it.sessionId == session.sessionId && it.label == session.label)
+                    it.copy(label = label) else it
+            }
+        }
+        return Result.success(Unit)
     }
 
     suspend fun createSession(agentId: String, label: String = ""): Result<OpenClawSession> {
@@ -631,15 +670,21 @@ class OpenClawGatewayClient(
             put("agentId", agentId)
             if (label.isNotBlank()) put("label", label)
         }
-        return rpc("sessions.create", params).map { payload ->
+        return rpc("sessions.create", params).mapCatching { payload ->
+            val entry = payload["entry"] as? JsonObject ?: payload
+            val key = requireNotNull(payload.string("key")?.takeIf { it.isNotBlank() }) { "Missing session key" }
             val session = OpenClawSession(
-                key = payload["key"]?.jsonPrimitive?.contentOrNull ?: "agent:$agentId:main",
-                sessionId = payload["sessionId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                key = key,
+                sessionId = payload.string("sessionId") ?: entry.string("sessionId").orEmpty(),
                 agentId = agentId,
-                label = label,
-                updatedAtMs = System.currentTimeMillis()
+                label = entry.string("label") ?: label,
+                topic = entry.sessionTopic(key.contains(":dashboard:")).orEmpty(),
+                updatedAtMs = (entry["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L
             )
-            _sessions.update { listOf(session) + it.filterNot { s -> s.key == session.key } }
+            _sessions.update { rows ->
+                val published = rows.firstOrNull { it.key == key && it.sessionId == session.sessionId }
+                listOf(published ?: session) + rows.filterNot { it.key == key }
+            }
             session
         }
     }

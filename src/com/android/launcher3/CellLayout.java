@@ -792,6 +792,7 @@ public class CellLayout extends ViewGroup {
             boolean enableLabel = mContainerType == HOTSEAT
                     ? PreferenceCacheExtensionsKt.firstCached(pref.getEnableLabelInDock())
                     : true;
+            bubbleChild.setInHotseat(mContainerType == HOTSEAT);
             bubbleChild.setTextVisibility(enableLabel);
         }
 

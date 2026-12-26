@@ -509,9 +509,11 @@ class PreferenceManager2 @Inject constructor(
         onSet = { reloadHelper.recreate() },
     )
 
+    val iconSizing = LauncherIconSizing(BuildConfig.FLAVOR_channel)
+
     val homeIconSizeFactor = preference(
         key = floatPreferencesKey(name = "home_icon_size_factor"),
-        defaultValue = resourceProvider.getFloat(R.dimen.config_default_home_icon_size_factor),
+        defaultValue = iconSizing.defaultFactor(resourceProvider.getFloat(R.dimen.config_default_home_icon_size_factor)),
         onSet = { reloadHelper.reloadGrid() },
     )
 
@@ -541,7 +543,7 @@ class PreferenceManager2 @Inject constructor(
 
     val drawerIconSizeFactor = preference(
         key = floatPreferencesKey(name = "drawer_icon_size_factor"),
-        defaultValue = resourceProvider.getFloat(R.dimen.config_default_drawer_icon_size_factor),
+        defaultValue = iconSizing.defaultFactor(resourceProvider.getFloat(R.dimen.config_default_drawer_icon_size_factor)),
         onSet = { reloadHelper.reloadGrid() },
     )
 

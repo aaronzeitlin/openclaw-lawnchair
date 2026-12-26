@@ -28,14 +28,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
@@ -104,10 +102,10 @@ data class QuickUtilityAction(
 @Composable
 fun OpenClawMinusOneScreen(
     runtime: OpenClawRuntime,
-    onCloseOverlay: () -> Unit,
+    isOverlayVisible: Boolean,
+    backDispatcher: DeckBackDispatcher,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
-    onOpenSettings: () -> Unit,
     onVoiceInput: (() -> Unit)? = null,
     quickUtilities: List<QuickUtilityAction> = emptyList()
 ) {
@@ -124,7 +122,12 @@ fun OpenClawMinusOneScreen(
     val statusBanner by runtime.statusBanner.collectAsState()
     val updateState by runtime.updateState.collectAsState()
 
-    var showOpenClawSignIn by remember(config.openClawUrl) { mutableStateOf(false) }
+    var showOpenClawSignIn by remember(config.openClawUrl, isOverlayVisible) { mutableStateOf(false) }
+    DeckBackHandler(backDispatcher) {
+        if (!showOpenClawSignIn) return@DeckBackHandler false
+        showOpenClawSignIn = false
+        true
+    }
 
     val currentAgent = remember(selectedAgentId, agents) {
         agents.firstOrNull { it.id == selectedAgentId }
@@ -157,6 +160,7 @@ fun OpenClawMinusOneScreen(
 
     val openClawSignedOut = !config.demoMode && openClawConnection.requiresSignIn
 
+    val currentSession = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }
     val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED
     val statusDotColor = when {
         pendingApprovals.isNotEmpty() -> LauncherColors.AlertCoral
@@ -203,33 +207,36 @@ fun OpenClawMinusOneScreen(
                 }
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Slim top header: status dot + agent name on left, Settings + Close on right
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                        Text(
-                            text = currentAgent?.displayName ?: "OpenClaw",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LauncherColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                    Text(
+                        text = currentAgent?.displayName ?: "OpenClaw",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = LauncherColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isConnected && currentSession != null) {
+                        key(currentSession.key, currentSession.sessionId, isOverlayVisible) {
+                            ChatTitle(
+                                session = currentSession,
+                                messages = messagesBySession[currentSession.key].orEmpty(),
+                                onRename = runtime::renameSession
+                            )
+                        }
+                    } else {
                         Text(
                             text = if (isConnected || openClawSignedOut) openClawConnection.detail else "Reconnecting…",
                             style = MaterialTheme.typography.labelSmall,
@@ -237,28 +244,6 @@ fun OpenClawMinusOneScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "OpenClaw Settings",
-                                tint = LauncherColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Return to Home",
-                                tint = LauncherColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
                     }
                 }
 
@@ -333,6 +318,8 @@ fun OpenClawMinusOneScreen(
                         val streaming = activeSessionKey?.let { streamingBySession[it] }
                         key(runtime.chatIdentity.collectAsState().value) {
                             OpenClawScreen(
+                                backDispatcher = backDispatcher,
+                                isActive = isOverlayVisible && !showOpenClawSignIn,
                                 connection = openClawConnection,
                                 agents = agents,
                                 selectedAgentId = selectedAgentId,
@@ -348,6 +335,7 @@ fun OpenClawMinusOneScreen(
                                 onResolveApproval = runtime::resolveApproval,
                                 onSelectAgent = runtime::selectAgent,
                                 onSelectSession = runtime::selectSession,
+                                onRestoreDraft = runtime::restoreDraft,
                                 onNewSession = { runtime.startNewSession() },
                                 onSendMessage = { prompt, complete ->
                                     if (runtime.selectedAgentId.value != selectedAgentId ||
@@ -396,13 +384,10 @@ fun OpenClawRightDeckScreen(
     runtime: OpenClawRuntime,
     isOverlayVisible: Boolean,
     canAcceptShellRequest: () -> Boolean,
-    onCloseOverlay: () -> Unit,
+    backDispatcher: DeckBackDispatcher,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
-    val context = LocalContext.current
-
     val config by runtime.config.collectAsState()
     val activeTab by runtime.activeDeckTab.collectAsState()
     val haConnection by runtime.haConnection.collectAsState()
@@ -416,7 +401,7 @@ fun OpenClawRightDeckScreen(
     val ssh = if (showSsh) runtime.sshTerminal else null
     val sshConnection = if (ssh == null) null else ssh.connectionState.collectAsState().value
 
-    var showHaSignIn by remember(config.homeAssistantUrl) { mutableStateOf(false) }
+    var showHaSignIn by remember(config.homeAssistantUrl, isOverlayVisible) { mutableStateOf(false) }
 
     var sshCommand by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(config.lastSshCommand) {
@@ -439,9 +424,20 @@ fun OpenClawRightDeckScreen(
         pageCount = { RightDeckPagerOrder.size }
     )
 
-    val terminalActive = isOverlayVisible && pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
+    val terminalActive = isOverlayVisible && !showHaSignIn && pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
     LaunchedEffect(terminalActive) {
         if (!terminalActive) sshPrompt = null
+    }
+
+    val haSignedOut = !config.demoMode && haConnection.requiresSignIn
+    DeckBackHandler(backDispatcher) {
+        when {
+            showHaSignIn -> showHaSignIn = false
+            terminalActive -> runtime.selectDeckTab(OpenClawDeckTab.HOME_ASSISTANT)
+            !haSignedOut && haFilter != HaFilterCategory.FAVORITES -> runtime.setHaFilter(HaFilterCategory.FAVORITES)
+            else -> return@DeckBackHandler false
+        }
+        true
     }
 
     // Sync programmatic tab changes (e.g., Smartspace / Search deep-link) -> pager
@@ -523,8 +519,6 @@ fun OpenClawRightDeckScreen(
         }
     }
 
-    val haSignedOut = !config.demoMode && haConnection.requiresSignIn
-
     OpenClawLauncherTheme {
         Box(
             modifier = Modifier
@@ -556,8 +550,7 @@ fun OpenClawRightDeckScreen(
                                 connection = haConnection,
                                 homeAssistantUrl = config.homeAssistantUrl,
                                 onLivingRoomTvPower = runtime::powerLivingRoomTv,
-                                onCloseOverlay = onCloseOverlay,
-                                onOpenSettings = onOpenSettings,
+                                isActive = isOverlayVisible && !terminalActive && !showHaSignIn,
                                 onPreviewSignIn = if (config.demoMode) ({ showHaSignIn = true }) else null,
                                 summary = haSummary,
                                 entities = haEntities,
@@ -603,6 +596,7 @@ fun OpenClawRightDeckScreen(
                                 requestSsh(sshCommand)
                             }
                             TmuxScreen(
+                                backDispatcher = backDispatcher,
                                 terminalSession = ssh?.terminalSession?.collectAsState()?.value ?: session,
                                 sshOutputRevision = ssh?.outputRevision,
                                 isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,

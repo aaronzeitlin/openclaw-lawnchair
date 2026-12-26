@@ -307,12 +307,12 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onStateBack() {
-        if (workspace.isOverlayShown) {
-            defaultOverlay.hideOverlay(true)
+        if (workspace.isOverlayShown || defaultOverlay.isVisible) {
+            defaultOverlay.onBack()
             return
         }
         if (workspace.isRightOverlayShown || rightOverlay.isVisible) {
-            rightOverlay.hideOverlay(true)
+            rightOverlay.onBack()
             return
         }
         val searchInput = mAppsView?.searchUiManager?.editText
@@ -331,6 +331,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun handleHomeTap() {
+        if (defaultOverlay.isVisible || rightOverlay.isVisible) return
         gestureController.onHomePressed()
     }
 

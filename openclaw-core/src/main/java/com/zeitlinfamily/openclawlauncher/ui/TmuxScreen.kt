@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun TmuxScreen(
+    backDispatcher: DeckBackDispatcher,
     terminalSession: TerminalSession,
     sshOutputRevision: StateFlow<Int>?,
     isRunning: Boolean,
@@ -123,6 +124,12 @@ internal fun TmuxScreen(
             confirmDisconnect -> confirmDisconnect = false
             else -> onSwitchTerminal?.invoke()
         }
+    }
+    // Only cancel inline editing. Back must never disconnect an active SSH session.
+    DeckBackHandler(backDispatcher) {
+        if (!isActivePage || !(sshPrompt != null || composing || confirmDisconnect)) return@DeckBackHandler false
+        cancelInput()
+        true
     }
     val activeInput by rememberUpdatedState(directInput)
     val keyboardOpen by rememberUpdatedState(imeVisible)
