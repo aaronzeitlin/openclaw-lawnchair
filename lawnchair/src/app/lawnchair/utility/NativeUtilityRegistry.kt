@@ -16,7 +16,6 @@ data class NativeUtilityApp(
     val id: String,
     val packageName: String,
     val displayName: String,
-    val quickAccessLabel: String,
     val category: UtilityCategory,
     val searchKeywords: Set<String>,
     val surfaceNotificationsInSmartspace: Boolean = false,
@@ -37,7 +36,6 @@ object NativeUtilityRegistry {
         id = "bitwarden",
         packageName = "com.x8bit.bitwarden",
         displayName = "Bitwarden",
-        quickAccessLabel = "Bitwarden",
         category = UtilityCategory.AUTHENTICATION,
         searchKeywords = setOf(
             "bitwarden",
@@ -63,7 +61,6 @@ object NativeUtilityRegistry {
         id = "ms_authenticator",
         packageName = "com.azure.authenticator",
         displayName = "Microsoft Authenticator",
-        quickAccessLabel = "MS Auth",
         category = UtilityCategory.AUTHENTICATION,
         searchKeywords = setOf(
             "authenticator",
@@ -88,7 +85,6 @@ object NativeUtilityRegistry {
         id = "tailscale",
         packageName = "com.tailscale.ipn",
         displayName = "Tailscale",
-        quickAccessLabel = "Tailscale",
         category = UtilityCategory.SYSTEM,
         searchKeywords = setOf(
             "tailscale",
@@ -104,7 +100,6 @@ object NativeUtilityRegistry {
         id = "termux",
         packageName = "com.termux",
         displayName = "Termux",
-        quickAccessLabel = "Termux",
         category = UtilityCategory.DEVELOPER,
         searchKeywords = setOf(
             "termux",
@@ -121,7 +116,6 @@ object NativeUtilityRegistry {
         id = "home_assistant",
         packageName = "io.homeassistant.companion.android",
         displayName = "Home Assistant",
-        quickAccessLabel = "HA App",
         category = UtilityCategory.SYSTEM,
         searchKeywords = setOf(
             "home assistant",
@@ -182,14 +176,6 @@ object NativeUtilityRegistry {
         if (isOngoing || isGroupSummary) return null
         val utility = findByPackage(packageName, utilities) ?: return null
         return if (utility.surfaceNotificationsInSmartspace) utility else null
-    }
-
-    fun filterQuickAccessUtilities(
-        installedPackages: Set<String>,
-        disabledQuickAccessIds: Set<String> = emptySet(),
-        utilities: List<NativeUtilityApp> = defaultUtilities,
-    ): List<NativeUtilityApp> = utilities.filter {
-        it.packageName in installedPackages && it.id !in disabledQuickAccessIds
     }
 
     private fun scoreMatch(query: String, utility: NativeUtilityApp): Int {

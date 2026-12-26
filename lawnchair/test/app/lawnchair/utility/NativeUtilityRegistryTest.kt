@@ -106,7 +106,6 @@ class NativeUtilityRegistryTest {
             id = "custom_dev_tool",
             packageName = "com.example.devtool",
             displayName = "Dev Tool",
-            quickAccessLabel = "Dev",
             category = UtilityCategory.DEVELOPER,
             searchKeywords = setOf("dev"),
             surfaceNotificationsInSmartspace = false,
@@ -119,21 +118,6 @@ class NativeUtilityRegistryTest {
                 utilities = listOf(nonAlertUtility),
             ),
         )
-    }
-
-    @Test
-    fun filterQuickAccessUtilities_preservesRegistryOrderAndInstalledFilter() {
-        assertEquals(
-            listOf(NativeUtilityRegistry.BITWARDEN, NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR),
-            NativeUtilityRegistry.filterQuickAccessUtilities(bothInstalled),
-        )
-        assertEquals(
-            listOf(NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR),
-            NativeUtilityRegistry.filterQuickAccessUtilities(
-                setOf(NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR.packageName),
-            ),
-        )
-        assertTrue(NativeUtilityRegistry.filterQuickAccessUtilities(emptySet()).isEmpty())
     }
 
     @Test
@@ -173,15 +157,12 @@ class NativeUtilityRegistryTest {
     fun defaultUtilities_registersTailscaleTermuxAndHomeAssistantWithExpectedMetadata() {
         assertEquals("com.tailscale.ipn", NativeUtilityRegistry.TAILSCALE.packageName)
         assertEquals(UtilityCategory.SYSTEM, NativeUtilityRegistry.TAILSCALE.category)
-        assertEquals("Tailscale", NativeUtilityRegistry.TAILSCALE.quickAccessLabel)
 
         assertEquals("com.termux", NativeUtilityRegistry.TERMUX.packageName)
         assertEquals(UtilityCategory.DEVELOPER, NativeUtilityRegistry.TERMUX.category)
-        assertEquals("Termux", NativeUtilityRegistry.TERMUX.quickAccessLabel)
 
         assertEquals("io.homeassistant.companion.android", NativeUtilityRegistry.HOME_ASSISTANT.packageName)
         assertEquals(UtilityCategory.SYSTEM, NativeUtilityRegistry.HOME_ASSISTANT.category)
-        assertEquals("HA App", NativeUtilityRegistry.HOME_ASSISTANT.quickAccessLabel)
     }
 
     @Test
@@ -202,31 +183,5 @@ class NativeUtilityRegistryTest {
                 ),
             )
         }
-    }
-
-    @Test
-    fun filterQuickAccessUtilities_excludesDisabledQuickAccessIds() {
-        val filtered = NativeUtilityRegistry.filterQuickAccessUtilities(
-            installedPackages = allDefaultInstalled,
-            disabledQuickAccessIds = setOf(
-                NativeUtilityRegistry.TAILSCALE.id,
-                NativeUtilityRegistry.HOME_ASSISTANT.id,
-                "nonexistent_id",
-            ),
-        )
-        assertEquals(
-            listOf(
-                NativeUtilityRegistry.BITWARDEN,
-                NativeUtilityRegistry.MICROSOFT_AUTHENTICATOR,
-                NativeUtilityRegistry.TERMUX,
-            ),
-            filtered,
-        )
-
-        val allDisabled = NativeUtilityRegistry.filterQuickAccessUtilities(
-            installedPackages = allDefaultInstalled,
-            disabledQuickAccessIds = NativeUtilityRegistry.defaultUtilities.map { it.id }.toSet(),
-        )
-        assertTrue(allDisabled.isEmpty())
     }
 }
