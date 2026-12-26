@@ -28,6 +28,7 @@ internal fun OpenClawSession.withTitleEvent(payload: JsonObject): OpenClawSessio
     val nextTitle = row.sessionTopic(isDashboardChat)
     if (nextLabel == label && nextTitle == null) return this
     return copy(
+        updatedAtMs = timestamp ?: updatedAtMs,
         label = nextLabel,
         topic = nextTitle ?: if (nextLabel.isBlank() && topic == label) "" else topic
     )

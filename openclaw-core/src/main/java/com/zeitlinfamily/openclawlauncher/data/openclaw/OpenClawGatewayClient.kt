@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,6 +60,7 @@ class OpenClawGatewayClient(
     private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var titleRefreshJob: Job? = null
+    @Volatile private var titleRefresh: Channel<Unit>? = null
     private var currentUrl: String = ""
     private var currentAuthMode: OpenClawAuthMode = OpenClawAuthMode.TOKEN
     private var currentCredential: String = ""
@@ -193,6 +195,8 @@ class OpenClawGatewayClient(
         shouldReconnect = false
         reconnectJob?.cancel()
         reconnectJob = null
+        titleRefreshJob?.cancel()
+        titleRefresh = null
         val oldSocket = socket
         socket = null
         oldSocket?.close(1000, "Client disconnect")
@@ -339,11 +343,21 @@ class OpenClawGatewayClient(
                         protocolVersion = proto,
                         isDemoMode = false
                     )
-                    scope.launch {
-                        // Subscribe before fetching names so a rename during startup cannot get lost.
+                    titleRefreshJob?.cancel()
+                    val updates = Channel<Unit>(Channel.CONFLATED)
+                    titleRefresh = updates
+                    titleRefreshJob = scope.launch {
+                        // Subscribe before reading the snapshot. Older gateways may reject this request.
                         rpc("sessions.subscribe", buildJsonObject { put("includeMessageBodies", false) })
+                        if (socket !== webSocket) return@launch
+                        refreshSessions()
+                        // Coalesce bursts, but keep a trailing request if a change arrives during the read.
+                        for (change in updates) {
+                            delay(250)
+                            if (socket !== webSocket) break
+                            refreshSessions()
+                        }
                     }
-                    scope.launch { refreshSessions() }
                     scope.launch { refreshAgents() }
                     scope.launch { refreshPendingApprovals() }
                 } else {
@@ -427,13 +441,7 @@ class OpenClawGatewayClient(
                 if (key.contains(":dashboard:") && payload.string("reason") in setOf("patch", "create", "new", "chat.title") &&
                     (!known || ("label" !in snapshot && "displayName" !in snapshot))
                 ) {
-                    if (titleRefreshJob?.isActive != true) {
-                        val source = socket
-                        titleRefreshJob = scope.launch {
-                            delay(250)
-                            if (source === socket) refreshSessions()
-                        }
-                    }
+                    titleRefresh?.trySend(Unit)
                 }
                 return
             }
@@ -620,8 +628,11 @@ class OpenClawGatewayClient(
                     val now = latest[row.key]
                     // A newer push or accepted rename beats an in-flight list snapshot.
                     if (now != null && now.sessionId == row.sessionId &&
-                        (old?.topic != now.topic || old.label != now.label)
-                    ) row.copy(label = now.label, topic = now.topic) else row
+                        (now.updatedAtMs > row.updatedAtMs || old?.topic != now.topic || old.label != now.label)
+                    ) row.copy(
+                        label = now.label, topic = now.topic,
+                        updatedAtMs = maxOf(now.updatedAtMs, row.updatedAtMs)
+                    ) else row
                 }
             }
             _sessions.value
@@ -714,12 +725,9 @@ class OpenClawGatewayClient(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("Empty message"))
 
-        val targetKey = sessionKey ?: run {
-            val existing = _sessions.value.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }
-            existing?.key ?: createSession(agentId).getOrElse {
-                return Result.failure(it)
-            }.key
-        }
+        // The router resolves explicit mentions. Never attach a blank draft to a
+        // different thread just because it appeared at the top of the list.
+        val targetKey = sessionKey ?: createSession(agentId).getOrElse { return Result.failure(it) }.key
 
         appendMessage(
             targetKey,

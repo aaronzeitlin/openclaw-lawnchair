@@ -29,7 +29,7 @@ class AgentPanelTest {
 
     @Test fun scheduledSessionsAreNeverChatRecipients() {
         val sessions = listOf(cron, regular)
-        assertEquals(regular.key, resolveChatTarget("hello", "owner", null, agents, sessions)?.sessionKey)
+        assertEquals(regular.key, resolveChatTarget("@ghost hello", "household-group", null, agents, sessions)?.sessionKey)
         assertNull(resolveChatTarget("hello", "owner", cron.key, agents, sessions))
         assertNull(resolveChatTarget("@owner-email hello", "owner", regular.key, agents, sessions))
     }

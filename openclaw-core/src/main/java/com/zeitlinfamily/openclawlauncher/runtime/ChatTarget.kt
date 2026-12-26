@@ -21,8 +21,12 @@ internal fun resolveChatTarget(
     } else null
     val agentId = mentioned?.id ?: selectedAgentId
     if (agents.none { it.id == agentId && !it.isWorker }) return null
-    val session = if (agentId == selectedAgentId && activeSessionKey != null) {
-        if (sessions.none { it.key == activeSessionKey && it.agentId == agentId && !it.isBackgroundSession }) return null
+    // A blank conversation is a fresh draft, even after Back or a web list update.
+    val session = if (agentId == selectedAgentId) {
+        if (activeSessionKey != null && sessions.none {
+                it.key == activeSessionKey && it.agentId == agentId && !it.isBackgroundSession
+            }
+        ) return null
         activeSessionKey
     } else {
         sessions.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }?.key
