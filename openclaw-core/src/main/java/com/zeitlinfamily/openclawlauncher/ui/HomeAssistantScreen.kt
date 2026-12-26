@@ -110,7 +110,7 @@ fun HomeAssistantScreen(
     onSetClimateTemp: (String, Double) -> Unit,
     onTogglePin: (String) -> Unit,
     onAddTodoItem: (String, String) -> Unit,
-    onCompleteTodoItem: (String, String) -> Unit = { _, _ -> },
+    onCompleteTodoItem: (String, HaTodoItem) -> Unit = { _, _ -> },
     onReconnect: () -> Unit,
     onPreviewSignIn: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
@@ -303,7 +303,7 @@ fun HomeAssistantScreen(
                         todoEntity = todoEntity,
                         items = todoItems[todoEntity.entityId].orEmpty(),
                         onAddTodoItem = { text -> onAddTodoItem(todoEntity.entityId, text) },
-                        onCompleteTodoItem = { summaryText -> onCompleteTodoItem(todoEntity.entityId, summaryText) }
+                        onCompleteTodoItem = { item -> onCompleteTodoItem(todoEntity.entityId, item) }
                     )
                 }
             } else {
@@ -594,7 +594,7 @@ private fun HaTodoListCard(
     todoEntity: HaEntity,
     items: List<HaTodoItem>,
     onAddTodoItem: (String) -> Unit,
-    onCompleteTodoItem: (String) -> Unit
+    onCompleteTodoItem: (HaTodoItem) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var newTodoText by remember(todoEntity.entityId) { mutableStateOf("") }
@@ -624,7 +624,7 @@ private fun HaTodoListCard(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = online) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCompleteTodoItem(item.summary)
+                            onCompleteTodoItem(item)
                         }
                         .padding(vertical = 4.dp)
                 ) {
