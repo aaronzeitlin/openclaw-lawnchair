@@ -15,6 +15,10 @@ enum class TerminalExtraKey(
     DOWN("↓"),
     LEFT("←"),
     RIGHT("→"),
+    HOME("HOME"),
+    END("END"),
+    PAGE_UP("PGUP"),
+    PAGE_DOWN("PGDN"),
     SLASH("/"),
     DASH("-"),
     PIPE("|")
@@ -44,10 +48,14 @@ object TerminalKeyEncoder {
         val seq = when (key) {
             TerminalExtraKey.ESC -> "\u001B"
             TerminalExtraKey.TAB -> if (altActive) "\u001B\t" else "\t"
-            TerminalExtraKey.UP -> encodeArrow('A', modifierParam)
-            TerminalExtraKey.DOWN -> encodeArrow('B', modifierParam)
-            TerminalExtraKey.RIGHT -> encodeArrow('C', modifierParam)
-            TerminalExtraKey.LEFT -> encodeArrow('D', modifierParam)
+            TerminalExtraKey.UP -> encodeCursor('A', modifierParam)
+            TerminalExtraKey.DOWN -> encodeCursor('B', modifierParam)
+            TerminalExtraKey.RIGHT -> encodeCursor('C', modifierParam)
+            TerminalExtraKey.LEFT -> encodeCursor('D', modifierParam)
+            TerminalExtraKey.HOME -> encodeCursor('H', modifierParam)
+            TerminalExtraKey.END -> encodeCursor('F', modifierParam)
+            TerminalExtraKey.PAGE_UP -> encodePage(5, modifierParam)
+            TerminalExtraKey.PAGE_DOWN -> encodePage(6, modifierParam)
             TerminalExtraKey.SLASH -> encodeChar('/', ctrlActive, altActive)
             TerminalExtraKey.DASH -> encodeChar('-', ctrlActive, altActive)
             TerminalExtraKey.PIPE -> encodeChar('|', ctrlActive, altActive)
@@ -56,8 +64,11 @@ object TerminalKeyEncoder {
         return seq.toByteArray(Charsets.UTF_8)
     }
 
-    private fun encodeArrow(code: Char, modifierParam: Int): String =
+    private fun encodeCursor(code: Char, modifierParam: Int): String =
         if (modifierParam == 1) "\u001B[$code" else "\u001B[1;${modifierParam}$code"
+
+    private fun encodePage(page: Int, modifier: Int): String =
+        if (modifier == 1) "\u001B[$page~" else "\u001B[$page;$modifier~"
 
     private fun encodeChar(ch: Char, ctrlActive: Boolean, altActive: Boolean): String {
         val base = when {

@@ -3,10 +3,33 @@ package com.zeitlinfamily.openclawlauncher.ui
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalUiBinding
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalInputTest {
+    @Test fun trustAndDisconnectRequireAnExplicitAnswer() {
+        for (prompt in listOf(ShellPrompt.TRUST, ShellPrompt.DISCONNECT)) {
+            for (input in listOf("", "y", "r", "e", "yes\n", " yes", "yes;exit")) {
+                assertNull(prompt.parse(input))
+            }
+            assertEquals(ShellReply.CONFIRM, prompt.parse("yes"))
+            assertEquals(ShellReply.CANCEL, prompt.parse("no"))
+        }
+    }
+
+    @Test fun recoveryNeverConfirmsTrustOrRunsACommand() {
+        assertEquals(ShellReply.CANCEL, ShellPrompt.RECOVER.parse(""))
+        assertEquals(ShellReply.EDIT, ShellPrompt.RECOVER.parse("edit"))
+        assertEquals(ShellReply.EDIT, ShellPrompt.RECOVER.parse("e"))
+        assertEquals(ShellReply.RETRY, ShellPrompt.RECOVER.parse("r"))
+        assertEquals(ShellReply.RETRY, ShellPrompt.RECOVER.parse("retry"))
+        assertNull(ShellPrompt.RECOVER.parse("yes"))
+        assertNull(ShellPrompt.RECOVER.parse("ssh host"))
+        assertNull(ShellPrompt.RESTART.parse("retry"))
+        assertEquals(ShellReply.CONFIRM, ShellPrompt.RESTART.parse(""))
+    }
+
     @Test fun dictationAndPasteNeverInjectEnterOrTerminalControls() {
         assertEquals("echo café whoami", terminalDraft("echo café\r\nwhoami"))
         assertEquals("one two three ", terminalDraft("one\ntwo\tthree\u001b"))

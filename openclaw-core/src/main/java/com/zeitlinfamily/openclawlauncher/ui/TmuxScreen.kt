@@ -10,8 +10,6 @@ import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,11 +29,11 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.inputText
@@ -107,7 +105,25 @@ internal fun TmuxScreen(
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val acceptsInput = isActivePage && isRunning && sshPrompt == null
     var composing by remember(terminalSession, acceptsInput) { mutableStateOf(false) }
-    val directInput = acceptsInput && !composing
+    var confirmDisconnect by remember(terminalSession, acceptsInput) { mutableStateOf(false) }
+    val directInput = acceptsInput && !composing && !confirmDisconnect
+    val question = when {
+        !isActivePage || sshPrompt != null -> null
+        confirmDisconnect -> ShellPrompt.DISCONNECT
+        isRunning -> null
+        onTrustHost != null -> ShellPrompt.TRUST
+        onRetrySsh != null -> ShellPrompt.RECOVER
+        onRestartSession != null -> ShellPrompt.RESTART
+        else -> null
+    }
+    val cancelInput: () -> Unit = {
+        when {
+            sshPrompt != null -> onDismissPrompt()
+            composing -> composing = false
+            confirmDisconnect -> confirmDisconnect = false
+            else -> onSwitchTerminal?.invoke()
+        }
+    }
     val activeInput by rememberUpdatedState(directInput)
     val keyboardOpen by rememberUpdatedState(imeVisible)
     val localRevision = remember { mutableIntStateOf(0) }
@@ -118,6 +134,7 @@ internal fun TmuxScreen(
     val modifiers by rememberUpdatedState(remember(terminalSession, directInput, imeVisible) { TerminalModifiers() })
     // About 80 columns on a portrait phone. Apply Android font scaling to pinch limits too.
     var fontSizeSp by rememberSaveable { mutableStateOf(8f) }
+    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSizeSp.sp, color = Color.White)
     val fontSizePx = with(density) { fontSizeSp.sp.roundToPx() }
     val terminalViewHolder = remember {
         object {
@@ -133,7 +150,9 @@ internal fun TmuxScreen(
         terminalViewHolder.view?.followPrompt()
     }
     val promptTop = remember { mutableIntStateOf(0) }
+    val keyboard = LocalSoftwareKeyboardController.current
     val prompting by rememberUpdatedState(sshPrompt != null)
+    val editing by rememberUpdatedState(isActivePage && !directInput)
 
     fun updatePromptPosition(view: TerminalView) {
         if (prompting) {
@@ -314,7 +333,10 @@ internal fun TmuxScreen(
                         val scroll = TerminalScroll(this)
                         terminalViewHolder.scroll = scroll
                         setOnTouchListener { v, event ->
-                            if (prompting) return@setOnTouchListener true
+                            if (editing) {
+                                if (event.actionMasked == MotionEvent.ACTION_UP) keyboard?.show()
+                                return@setOnTouchListener true
+                            }
                             if (!activeInput) return@setOnTouchListener false
                             val tv = v as? TerminalView
                             if (tv != null && (tv.isSelectingText || event.pointerCount > 1)) {
@@ -375,6 +397,7 @@ internal fun TmuxScreen(
                 // Cover the local shell's next prompt. Keep the password out of both PTYs.
                 SshPasswordPrompt(
                     destination = sshPrompt,
+                    style = style,
                     onDismiss = onDismissPrompt,
                     onConnect = onConnect,
                     modifier = Modifier.layout { measurable, constraints ->
@@ -388,55 +411,64 @@ internal fun TmuxScreen(
             }
         }
 
-        if (!isRunning && sshPrompt == null) {
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Text(
-                    terminalDetail ?: "Local shell exited.",
-                    color = LauncherColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace
-                )
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    if (onRestartSession != null) {
-                        TextButton(onClick = onRestartSession) { Text("New shell") }
+        if (isActivePage && !directInput) {
+            // At large zoom, scroll long host details and their question together.
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (!isRunning && sshPrompt == null) {
+                    Text(
+                        terminalDetail ?: "Local shell exited.",
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style
+                    )
+                }
+                if (question != null) {
+                    // Replacing a connection or fingerprint must discard any partial reply.
+                    key(terminalSession, question, terminalDetail) {
+                        TerminalTextInput(
+                            style = style,
+                            prompt = question,
+                            onCancel = cancelInput,
+                            onReply = { reply ->
+                                when (reply) {
+                                    ShellReply.CANCEL -> cancelInput()
+                                    ShellReply.RETRY -> onRetrySsh?.invoke()
+                                    ShellReply.EDIT -> onEditSsh?.invoke()
+                                    ShellReply.CONFIRM -> when (question) {
+                                        ShellPrompt.TRUST -> onTrustHost?.invoke()
+                                        ShellPrompt.DISCONNECT -> onSwitchTerminal?.invoke()
+                                        ShellPrompt.RESTART -> onRestartSession?.invoke()
+                                        ShellPrompt.RECOVER -> Unit
+                                    }
+                                }
+                            }
+                        )
                     }
-                    if (onTrustHost != null) {
-                        TextButton(onClick = onTrustHost) { Text("Trust fingerprint") }
-                    } else if (onRetrySsh != null) {
-                        TextButton(onClick = onRetrySsh) { Text("Retry") }
-                        if (onEditSsh != null) {
-                            TextButton(onClick = onEditSsh) { Text("Edit command") }
-                        }
+                } else if (acceptsInput && composing) {
+                    key(terminalSession) {
+                        TerminalTextInput(
+                            style = style,
+                            onCancel = cancelInput,
+                            onInsert = { text ->
+                                if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
+                                    followPrompt()
+                                    terminalSession.emulator?.paste(text)
+                                    composing = false
+                                }
+                            }
+                        )
                     }
-                    if (onSwitchTerminal != null) {
-                        TextButton(onClick = onSwitchTerminal) { Text("Local shell") }
+                }
+                if (question != ShellPrompt.RESTART) {
+                    // Keep Escape reachable with a floating or hidden keyboard.
+                    Box(
+                        Modifier.height(44.dp).combinedClickable(onClick = cancelInput).padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("ESC", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color.White)
                     }
                 }
             }
-        }
-
-        var confirmDisconnect by remember(terminalSession, isActivePage) { mutableStateOf(false) }
-        if (confirmDisconnect && onSwitchTerminal != null) {
-            AlertDialog(
-                onDismissRequest = { confirmDisconnect = false },
-                title = { Text("Disconnect SSH?") },
-                text = { Text("This ends the remote shell and returns to your local prompt.") },
-                confirmButton = { TextButton(onClick = onSwitchTerminal) { Text("Disconnect") } },
-                dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
-                containerColor = LauncherColors.SolidObsidian
-            )
-        }
-        if (acceptsInput && composing) {
-            TerminalTextInput(
-                onCancel = { composing = false },
-                onInsert = { text ->
-                    if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
-                        followPrompt()
-                        terminalSession.emulator?.paste(text)
-                        composing = false
-                    }
-                }
-            )
-        } else if (acceptsInput && imeVisible) {
+        } else if (directInput && imeVisible) {
             TerminalExtraKeysBar(
                 onCompose = {
                     composing = true
@@ -470,6 +502,7 @@ internal fun TmuxScreen(
 @Composable
 private fun SshPasswordPrompt(
     destination: SshDestination,
+    style: TextStyle,
     onDismiss: () -> Unit,
     onConnect: (String) -> Unit,
     modifier: Modifier
@@ -477,65 +510,57 @@ private fun SshPasswordPrompt(
     // Never save the credential into activity state or reveal the last typed character.
     val password = remember(destination) { TextFieldState() }
     val focus = remember { FocusRequester() }
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color.White)
     DisposableEffect(password) {
         onDispose { password.clearText() }
     }
 
-    Column(
-        modifier.fillMaxWidth().background(Color.Black).verticalScroll(rememberScrollState())
-    ) {
-        Text("${destination.user}@${destination.host}", style = style)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Password: ", style = style)
-            BasicSecureTextField(
-                state = password,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focus)
-                    .semantics {
-                        contentDescription = "SSH password"
-                        // BasicSecureTextField masks drawing but exposes the original
-                        // text to accessibility. Keep selection offsets and edit actions.
-                        val masked = AnnotatedString("•".repeat(password.text.length))
-                        editableText = masked
-                        inputText = masked
-                    }
-                    .onPreviewKeyEvent { event ->
-                        val key = event.nativeKeyEvent
-                        if (key.action == KeyEvent.ACTION_DOWN &&
-                            (key.keyCode == KeyEvent.KEYCODE_ESCAPE ||
-                                (key.isCtrlPressed && key.keyCode == KeyEvent.KEYCODE_C))
-                        ) {
-                            onDismiss()
-                            true
-                        } else false
-                    },
-                textStyle = style,
-                cursorBrush = SolidColor(Color.White),
-                textObfuscationMode = TextObfuscationMode.Hidden,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    autoCorrectEnabled = false,
-                    imeAction = ImeAction.Go
-                ),
-                onKeyboardAction = {
-                    if (password.text.isNotEmpty()) {
-                        val submitted = password.text.toString()
-                        password.clearText()
-                        onConnect(submitted)
-                    }
+    Box(modifier.fillMaxWidth().background(Color.Black).verticalScroll(rememberScrollState())) {
+        // The cursor stays put, even during selection or paste. Never draw the editor.
+        Text("${destination.user}@${destination.host}'s password: █", style = style)
+        BasicSecureTextField(
+            state = password,
+            modifier = Modifier
+                .matchParentSize()
+                .focusRequester(focus)
+                .cancelOnEscape(onDismiss)
+                .drawWithContent { }
+                .semantics {
+                    contentDescription = "SSH password"
+                    // Keep edit actions and offsets without exposing the credential.
+                    val masked = AnnotatedString("•".repeat(password.text.length))
+                    editableText = masked
+                    inputText = masked
+                },
+            textStyle = style,
+            cursorBrush = SolidColor(Color.Transparent),
+            textObfuscationMode = TextObfuscationMode.Hidden,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Go
+            ),
+            onKeyboardAction = {
+                if (password.text.isNotEmpty()) {
+                    val submitted = password.text.toString()
+                    password.clearText()
+                    onConnect(submitted)
                 }
-            )
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+            }
+        )
     }
     LaunchedEffect(password) { focus.requestFocus() }
 }
 
+// The empty slot switches to the keyboard's normal swipe/dictation editor.
 private val terminalKeys = listOf(
-    TerminalExtraKey.ESC, TerminalExtraKey.CTRL, TerminalExtraKey.ALT, TerminalExtraKey.TAB,
-    TerminalExtraKey.LEFT, TerminalExtraKey.DOWN, TerminalExtraKey.UP, TerminalExtraKey.RIGHT
+    listOf(
+        TerminalExtraKey.ESC, TerminalExtraKey.SLASH, TerminalExtraKey.DASH, TerminalExtraKey.PIPE,
+        TerminalExtraKey.HOME, TerminalExtraKey.UP, TerminalExtraKey.END, TerminalExtraKey.PAGE_UP
+    ),
+    listOf(
+        TerminalExtraKey.TAB, TerminalExtraKey.CTRL, TerminalExtraKey.ALT, null,
+        TerminalExtraKey.LEFT, TerminalExtraKey.DOWN, TerminalExtraKey.RIGHT, TerminalExtraKey.PAGE_DOWN
+    )
 )
 
 @Composable
@@ -546,35 +571,32 @@ private fun TerminalExtraKeysBar(
     onDisconnect: (() -> Unit)?,
     onKeyPress: (TerminalExtraKey) -> Unit
 ) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        terminalKeys.forEach { key ->
-            val armed = (key == TerminalExtraKey.CTRL && ctrlArmed) ||
-                (key == TerminalExtraKey.ALT && altArmed)
-            Box(
-                modifier = Modifier.weight(1f).height(44.dp).combinedClickable(
-                    onClick = { onKeyPress(key) },
-                    onLongClickLabel = "Disconnect SSH",
-                    onLongClick = if (key == TerminalExtraKey.ESC) onDisconnect else null
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = key.label,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = if (armed) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = if (key.label.length == 1) 17.sp else 12.sp,
-                    maxLines = 1,
-                    color = if (armed) LauncherColors.OpenClawCyan else LauncherColors.TextSecondary
-                )
+    terminalKeys.forEach { row ->
+        Row(modifier = Modifier.fillMaxWidth()) {
+            row.forEach { key ->
+                val armed = (key == TerminalExtraKey.CTRL && ctrlArmed) ||
+                    (key == TerminalExtraKey.ALT && altArmed)
+                val label = key?.label ?: "Aa"
+                Box(
+                    modifier = Modifier.weight(1f).height(44.dp)
+                        .semantics { if (key == null) contentDescription = "Type, swipe or dictate" }
+                        .combinedClickable(
+                            onClick = { if (key == null) onCompose() else onKeyPress(key) },
+                            onLongClickLabel = "Disconnect SSH",
+                            onLongClick = if (key == TerminalExtraKey.ESC) onDisconnect else null
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = if (armed) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = if (label.length == 1) 17.sp else 12.sp,
+                        maxLines = 1,
+                        color = if (armed) LauncherColors.OpenClawCyan else Color.White
+                    )
+                }
             }
-        }
-        Box(
-            modifier = Modifier.weight(1f).height(44.dp)
-                .semantics { contentDescription = "Type, swipe or dictate" }
-                .combinedClickable(onClick = onCompose),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("Aa", color = LauncherColors.OpenClawCyan, fontSize = 14.sp)
         }
     }
 }
