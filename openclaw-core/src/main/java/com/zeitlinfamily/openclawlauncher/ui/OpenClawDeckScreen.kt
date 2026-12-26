@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +62,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -649,89 +652,93 @@ fun OpenClawRightDeckScreen(
                     }
                 }
 
-                // Bottom-anchored right-thumb navigation bar (+1 Home | +2 tmux | Settings | Close)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                // The terminal uses this space for its extra keys while the keyboard is open.
+                val terminalIsTyping = pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex() &&
+                    WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                if (!terminalIsTyping) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Return to Home",
-                                tint = LauncherColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "OpenClaw Settings",
-                                tint = LauncherColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = LauncherColors.GlassPill,
-                        border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            RightDeckPagerOrder.forEachIndexed { index, tab ->
-                                val selected = pagerState.currentPage == index
-                                val accent = when (tab) {
-                                    OpenClawDeckTab.HOME_ASSISTANT -> LauncherColors.HomeEmerald
-                                    else -> LauncherColors.WarmAmber
-                                }
-                                val badgeColor: Color? = when (tab) {
-                                    OpenClawDeckTab.HOME_ASSISTANT ->
-                                        if (haSummary.hasAttentionAlerts) LauncherColors.AlertCoral else null
-                                    OpenClawDeckTab.TMUX ->
-                                        if (sshConnection?.status == TerminalConnectionStatus.CONNECTED) LauncherColors.HomeEmerald else null
-                                    OpenClawDeckTab.OPENCLAW -> null
-                                }
+                            IconButton(onClick = onCloseOverlay, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Return to Home",
+                                    tint = LauncherColors.TextSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "OpenClaw Settings",
+                                    tint = LauncherColors.TextSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
 
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            runtime.selectDeckTab(tab)
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = LauncherColors.GlassPill,
+                            border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RightDeckPagerOrder.forEachIndexed { index, tab ->
+                                    val selected = pagerState.currentPage == index
+                                    val accent = when (tab) {
+                                        OpenClawDeckTab.HOME_ASSISTANT -> LauncherColors.HomeEmerald
+                                        else -> LauncherColors.WarmAmber
+                                    }
+                                    val badgeColor: Color? = when (tab) {
+                                        OpenClawDeckTab.HOME_ASSISTANT ->
+                                            if (haSummary.hasAttentionAlerts) LauncherColors.AlertCoral else null
+                                        OpenClawDeckTab.TMUX ->
+                                            if (sshConnection?.status == TerminalConnectionStatus.CONNECTED) LauncherColors.HomeEmerald else null
+                                        OpenClawDeckTab.OPENCLAW -> null
+                                    }
+
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                runtime.selectDeckTab(tab)
+                                            }
                                     ) {
-                                        if (badgeColor != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(badgeColor)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            if (badgeColor != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(badgeColor)
+                                                )
+                                            }
+                                            Text(
+                                                text = tab.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) accent else LauncherColors.TextSecondary,
+                                                maxLines = 1
                                             )
                                         }
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) accent else LauncherColors.TextSecondary,
-                                            maxLines = 1
-                                        )
                                     }
                                 }
                             }
