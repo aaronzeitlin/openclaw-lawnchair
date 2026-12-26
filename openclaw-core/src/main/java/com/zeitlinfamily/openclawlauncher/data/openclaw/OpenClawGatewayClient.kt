@@ -122,6 +122,21 @@ class OpenClawGatewayClient(
                     text = "Space Ghost online in preview mode. Configure your OpenClaw Gateway URL and credentials in Settings to connect live to claw.zeitlinfamily.com or your Tailscale/LAN endpoint."
                 )
             ),
+            "demo:resident-owner-forge:main" to listOf(
+                OpenClawMessage(
+                    id = "demo-check",
+                    role = MessageRole.ASSISTANT,
+                    text = "Example lab check in preview mode"
+                ),
+                OpenClawMessage(id = "demo-tools", role = MessageRole.TOOL, text = "demo_network, demo_home"),
+                OpenClawMessage(
+                    id = "demo-report",
+                    role = MessageRole.ASSISTANT,
+                    text = "I can check two things for you:\n\n- **Network** — Can the phone reach the lab?\n" +
+                        "- **Home Assistant** — Are devices reporting fresh state?\n\n" +
+                        "*Preview only.* No live checks were run."
+                )
+            ),
             "demo:household-group:main" to listOf(
                 OpenClawMessage(
                     id = "demo-2",
@@ -408,6 +423,23 @@ class OpenClawGatewayClient(
         val sessionKey = payload["sessionKey"]?.jsonPrimitive?.contentOrNull ?: return
         val state = payload["state"]?.jsonPrimitive?.contentOrNull ?: event.substringAfter('.', "")
 
+        val message = payload["message"] as? JsonObject
+        if (payload.isToolRecord() || message?.isToolRecord() == true) {
+            if (event.startsWith("chat") && state in setOf("final", "done", "completed", "aborted", "error")) {
+                _streamingBySession.update { it - sessionKey }
+            }
+            val tool = message?.takeIf { it.isToolRecord() } ?: (payload["data"] as? JsonObject) ?: payload
+            val name = tool.toolLabel()
+            val last = _messagesBySession.value[sessionKey]?.lastOrNull()
+            if (last?.role != MessageRole.TOOL || name.isNotBlank() && name !in last.text.split(", ")) {
+                appendMessage(sessionKey, OpenClawMessage(
+                    id = UUID.randomUUID().toString(),
+                    role = MessageRole.TOOL,
+                    text = name
+                ))
+            }
+            return
+        }
         val deltaText = extractTextFromPayload(payload)
         when (state) {
             "delta", "chunk", "streaming" -> {
@@ -423,23 +455,17 @@ class OpenClawGatewayClient(
             "final", "done", "completed" -> {
                 val finalText = deltaText.ifBlank { _streamingBySession.value[sessionKey].orEmpty() }
                 _streamingBySession.update { it - sessionKey }
-                if (finalText.isNotBlank()) {
-                    appendMessage(
-                        sessionKey,
-                        OpenClawMessage(
-                            id = UUID.randomUUID().toString(),
-                            role = MessageRole.ASSISTANT,
-                            text = finalText
-                        )
-                    )
-                } else {
+                val rows = chatRows(message ?: JsonObject(emptyMap()), UUID.randomUUID().toString(), finalText)
+                if (rows.isEmpty()) {
                     scope.launch { loadHistory(sessionKey) }
+                } else {
+                    rows.forEach { appendMessage(sessionKey, it.copy(id = UUID.randomUUID().toString())) }
                 }
             }
             "error", "aborted" -> {
                 _streamingBySession.update { it - sessionKey }
                 val errText = payload["errorMessage"]?.jsonPrimitive?.contentOrNull
-                    ?: payload["message"]?.jsonPrimitive?.contentOrNull
+                    ?: payload.string("message")
                     ?: "Run $state"
                 appendMessage(
                     sessionKey,
@@ -573,24 +599,9 @@ class OpenClawGatewayClient(
         }
         return rpc("chat.history", buildJsonObject { put("sessionKey", sessionKey) }).map { payload ->
             val arr = payload["messages"]?.jsonArray ?: JsonArray(emptyList())
-            val msgs = arr.mapIndexedNotNull { idx, el ->
-                val obj = el as? JsonObject ?: return@mapIndexedNotNull null
-                val roleStr = obj["role"]?.jsonPrimitive?.contentOrNull ?: "assistant"
-                val role = when (roleStr.lowercase()) {
-                    "user" -> MessageRole.USER
-                    "system" -> MessageRole.SYSTEM
-                    else -> MessageRole.ASSISTANT
-                }
-                val text = extractTextFromContent(obj["content"])
-                    .ifBlank { obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
-                if (text.isBlank()) return@mapIndexedNotNull null
-                OpenClawMessage(
-                    id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "$sessionKey-$idx",
-                    role = role,
-                    text = text,
-                    timestampMs = obj["timestamp"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
-                )
-            }
+            val msgs = arr.flatMapIndexed { idx, el ->
+                (el as? JsonObject)?.let { chatRows(it, "$sessionKey-$idx") }.orEmpty()
+            }.groupToolRows()
             _messagesBySession.update { it + (sessionKey to msgs) }
             msgs
         }
@@ -731,7 +742,8 @@ class OpenClawGatewayClient(
 
     private fun appendMessage(sessionKey: String, message: OpenClawMessage) {
         _messagesBySession.update { map ->
-            map + (sessionKey to (map[sessionKey].orEmpty() + message))
+            val rows = map[sessionKey].orEmpty() + message
+            map + (sessionKey to if (message.role == MessageRole.TOOL) rows.groupToolRows() else rows)
         }
     }
 
@@ -767,12 +779,12 @@ class OpenClawGatewayClient(
         }
 
         fun extractTextFromPayload(payload: JsonObject): String {
-            payload["delta"]?.jsonPrimitive?.contentOrNull?.let { if (it.isNotEmpty()) return it }
-            payload["text"]?.jsonPrimitive?.contentOrNull?.let { if (it.isNotEmpty()) return it }
+            payload.string("delta")?.let { if (it.isNotEmpty()) return it }
+            payload.string("text")?.let { if (it.isNotEmpty()) return it }
             val msgObj = payload["message"] as? JsonObject
             if (msgObj != null) {
                 extractTextFromContent(msgObj["content"]).let { if (it.isNotEmpty()) return it }
-                msgObj["text"]?.jsonPrimitive?.contentOrNull?.let { if (it.isNotEmpty()) return it }
+                msgObj.string("text")?.let { if (it.isNotEmpty()) return it }
             }
             return ""
         }
@@ -783,8 +795,8 @@ class OpenClawGatewayClient(
             if (content is JsonArray) {
                 return content.mapNotNull { item ->
                     val obj = item as? JsonObject ?: return@mapNotNull null
-                    if (obj["type"]?.jsonPrimitive?.contentOrNull in listOf("text", "output_text", null)) {
-                        obj["text"]?.jsonPrimitive?.contentOrNull
+                    if (obj.string("type") in listOf("text", "output_text", null)) {
+                        obj.string("text")
                     } else null
                 }.joinToString("\n")
             }

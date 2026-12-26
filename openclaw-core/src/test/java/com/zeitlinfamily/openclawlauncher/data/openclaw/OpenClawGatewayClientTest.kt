@@ -100,9 +100,18 @@ class OpenClawGatewayClientTest {
                             webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"status":"resolved"}}""")
                             webSocket.send("""{"type":"event","event":"exec.approval.resolved","payload":{"id":"$apprId"}}""")
                         }
+                        "chat.history" -> webSocket.send(
+                            """{"type":"res","id":"$id","ok":true,"payload":{"messages":[
+                                {"role":"user","content":"Latest?"},
+                                {"role":"toolResult","toolName":"archive","content":"private payload"},
+                                {"role":"assistant","content":[{"type":"text","text":"- **Today**"}]}
+                            ]}}"""
+                        )
                         "chat.send" -> {
                             webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"status":"started"}}""")
                             webSocket.send("""{"type":"event","event":"exec.approval.requested","payload":{"id":"appr-1","request":{"command":"openclaw-tmux-agent launch codex /home/az/Dev/lab fix","agentId":"owner","nodeId":"nacho-idea","cwd":"/home/az/Dev/lab"}}}""")
+                            webSocket.send("""{"type":"event","event":"agent","payload":{"sessionKey":"agent:owner:main","stream":"tool","data":{"name":"archive","result":"private payload"}}}""")
+                            webSocket.send("""{"type":"event","event":"chat","payload":{"sessionKey":"agent:owner:main","state":"final","message":{"role":"toolResult","toolName":"archive","content":"private result"}}}""")
                             webSocket.send("""{"type":"event","event":"chat","payload":{"sessionKey":"agent:owner:main","state":"delta","delta":"Hello "}}""")
                             webSocket.send("""{"type":"event","event":"chat","payload":{"sessionKey":"agent:owner:main","state":"final","text":"Hello from Space Ghost"}}""")
                         }
@@ -131,8 +140,14 @@ class OpenClawGatewayClientTest {
             delay(150)
 
             val msgs = client.messagesBySession.value["agent:owner:main"].orEmpty()
-            assertEquals(2, msgs.size)
+            assertEquals(3, msgs.size)
+            assertEquals(MessageRole.TOOL, msgs[1].role)
+            assertEquals("archive", msgs[1].text)
             assertEquals("Hello from Space Ghost", msgs.last().text)
+
+            val history = client.loadHistory("agent:owner:main").getOrThrow()
+            assertEquals(listOf("Latest?", "archive", "- **Today**"), history.map { it.text })
+            assertEquals(MessageRole.TOOL, history[1].role)
 
             val pending = client.pendingApprovals.value
             assertEquals(1, pending.size)
