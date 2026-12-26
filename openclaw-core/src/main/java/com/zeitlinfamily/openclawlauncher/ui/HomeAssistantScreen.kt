@@ -100,6 +100,7 @@ private val SceneDomains = setOf("scene", "script", "automation")
 
 @Composable
 fun HomeAssistantScreen(
+    accountGeneration: Int,
     connection: HaConnectionState,
     homeAssistantUrl: String,
     onLivingRoomTvPower: () -> Unit,
@@ -114,12 +115,14 @@ fun HomeAssistantScreen(
     onSetLightBrightness: (String, Int) -> Unit,
     onSetClimateTemp: (String, Double) -> Unit,
     onTogglePin: (String) -> Unit,
-    onAddTodoItem: (String, String) -> Unit,
+    onAddTodoItem: (String, String, (Boolean) -> Unit) -> Unit,
     onCompleteTodoItem: (String, HaTodoItem) -> Unit = { _, _ -> },
     onReconnect: () -> Unit,
     onPreviewSignIn: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
+    // Lazy cards are disposed on filter changes. Keep private input in memory only.
+    val drafts = remember(accountGeneration, homeAssistantUrl, connection.isDemoMode) { HomeTodoDrafts() }
     val dashboard = remember(entities, connection) { HomeAssistantDashboard(entities, connection) }
     var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight, isActive) {
         mutableStateOf(false)
@@ -307,7 +310,8 @@ fun HomeAssistantScreen(
                         online = dashboard.online,
                         todoEntity = todoEntity,
                         items = todoItems[todoEntity.entityId].orEmpty(),
-                        onAddTodoItem = { text -> onAddTodoItem(todoEntity.entityId, text) },
+                        drafts = drafts,
+                        onAddTodoItem = onAddTodoItem,
                         onCompleteTodoItem = { item -> onCompleteTodoItem(todoEntity.entityId, item) }
                     )
                 }
@@ -607,11 +611,13 @@ private fun HaTodoListCard(
     online: Boolean,
     todoEntity: HaEntity,
     items: List<HaTodoItem>,
-    onAddTodoItem: (String) -> Unit,
+    drafts: HomeTodoDrafts,
+    onAddTodoItem: (String, String, (Boolean) -> Unit) -> Unit,
     onCompleteTodoItem: (HaTodoItem) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    var newTodoText by remember(todoEntity.entityId) { mutableStateOf("") }
+    val listId = todoEntity.entityId
+    val submit = { drafts.submit(listId, online, onAddTodoItem) }
     val activeItems = remember(items) { items.filterNot { it.isCompleted } }
 
     Surface(
@@ -660,8 +666,8 @@ private fun HaTodoListCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
-                    value = newTodoText,
-                    onValueChange = { newTodoText = it },
+                    value = drafts[listId],
+                    onValueChange = { drafts[listId] = it },
                     placeholder = { Text("Add to ${todoEntity.friendlyName}…", color = LauncherColors.TextMuted) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -671,20 +677,10 @@ private fun HaTodoListCard(
                         unfocusedTextColor = LauncherColors.TextPrimary
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        if (online && newTodoText.isNotBlank()) {
-                            onAddTodoItem(newTodoText)
-                            newTodoText = ""
-                        }
-                    }),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(enabled = online, onClick = {
-                    if (online && newTodoText.isNotBlank()) {
-                        onAddTodoItem(newTodoText)
-                        newTodoText = ""
-                    }
-                }) {
+                IconButton(enabled = drafts.canSubmit(listId, online), onClick = submit) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Add item",

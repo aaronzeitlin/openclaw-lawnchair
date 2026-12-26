@@ -704,10 +704,17 @@ class OpenClawRuntime private constructor(
         }
     }
 
-    fun addTodoItem(todoEntityId: String, item: String) {
+    fun addTodoItem(accountGeneration: Int, todoEntityId: String, item: String, onResult: (Boolean) -> Unit) {
         scope.launch {
-            homeAssistant.addTodoItem(todoEntityId, item)
-                .onFailure { showBanner(it.message ?: "Failed to add item") }
+            if (accountGeneration != homeAssistant.accountGeneration.value) {
+                onResult(false)
+                return@launch
+            }
+            val result = homeAssistant.addTodoItem(todoEntityId, item)
+            if (accountGeneration == homeAssistant.accountGeneration.value) {
+                result.onFailure { showBanner(it.message ?: "Failed to add item") }
+                onResult(result.isSuccess)
+            }
         }
     }
 
