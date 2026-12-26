@@ -411,57 +411,62 @@ internal fun TmuxScreen(
             }
         }
 
-        if (isActivePage && !isRunning && sshPrompt == null) {
-            Text(
-                terminalDetail ?: "Local shell exited.",
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                style = style
-            )
-        }
-        if (question != null) {
-            // Replacing a connection or fingerprint must discard any partial reply.
-            key(terminalSession, question, terminalDetail) {
-                TerminalTextInput(
-                    style = style,
-                    prompt = question,
-                    onCancel = cancelInput,
-                    onReply = { reply ->
-                        when (reply) {
-                            ShellReply.CANCEL -> cancelInput()
-                            ShellReply.RETRY -> onRetrySsh?.invoke()
-                            ShellReply.EDIT -> onEditSsh?.invoke()
-                            ShellReply.CONFIRM -> when (question) {
-                                ShellPrompt.TRUST -> onTrustHost?.invoke()
-                                ShellPrompt.DISCONNECT -> onSwitchTerminal?.invoke()
-                                ShellPrompt.RESTART -> onRestartSession?.invoke()
-                                ShellPrompt.RECOVER -> Unit
+        if (isActivePage && !directInput) {
+            // At large zoom, scroll long host details and their question together.
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (!isRunning && sshPrompt == null) {
+                    Text(
+                        terminalDetail ?: "Local shell exited.",
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style
+                    )
+                }
+                if (question != null) {
+                    // Replacing a connection or fingerprint must discard any partial reply.
+                    key(terminalSession, question, terminalDetail) {
+                        TerminalTextInput(
+                            style = style,
+                            prompt = question,
+                            onCancel = cancelInput,
+                            onReply = { reply ->
+                                when (reply) {
+                                    ShellReply.CANCEL -> cancelInput()
+                                    ShellReply.RETRY -> onRetrySsh?.invoke()
+                                    ShellReply.EDIT -> onEditSsh?.invoke()
+                                    ShellReply.CONFIRM -> when (question) {
+                                        ShellPrompt.TRUST -> onTrustHost?.invoke()
+                                        ShellPrompt.DISCONNECT -> onSwitchTerminal?.invoke()
+                                        ShellPrompt.RESTART -> onRestartSession?.invoke()
+                                        ShellPrompt.RECOVER -> Unit
+                                    }
+                                }
                             }
-                        }
+                        )
                     }
-                )
-            }
-        } else if (acceptsInput && composing) {
-            key(terminalSession) {
-                TerminalTextInput(
-                    style = style,
-                    onCancel = cancelInput,
-                    onInsert = { text ->
-                        if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
-                            followPrompt()
-                            terminalSession.emulator?.paste(text)
-                            composing = false
-                        }
+                } else if (acceptsInput && composing) {
+                    key(terminalSession) {
+                        TerminalTextInput(
+                            style = style,
+                            onCancel = cancelInput,
+                            onInsert = { text ->
+                                if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
+                                    followPrompt()
+                                    terminalSession.emulator?.paste(text)
+                                    composing = false
+                                }
+                            }
+                        )
                     }
-                )
-            }
-        }
-        if (isActivePage && !directInput && question != ShellPrompt.RESTART && (imeVisible || question == null && !isRunning)) {
-            // Keep Escape available on touch-only keyboards, even while connecting.
-            Box(
-                Modifier.height(44.dp).combinedClickable(onClick = cancelInput).padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("ESC", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color.White)
+                }
+                if (question != ShellPrompt.RESTART) {
+                    // Keep Escape reachable with a floating or hidden keyboard.
+                    Box(
+                        Modifier.height(44.dp).combinedClickable(onClick = cancelInput).padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("ESC", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color.White)
+                    }
+                }
             }
         } else if (directInput && imeVisible) {
             TerminalExtraKeysBar(
