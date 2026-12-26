@@ -44,4 +44,32 @@ class DeckNavigationTest {
         assertEquals(first, history.pop(second) { true })
         assertNull(history.pop(first) { true })
     }
+
+    @Test fun backFindsTheSameMessageAfterNewRepliesAndDuringStreaming() {
+        val positions = ChatReadingPositions()
+        val first = "agent" to "first"
+        val second = "agent" to "second"
+        val messages = listOf("older", "anchor", "recent", "new")
+        positions.save(first, "anchor", 53)
+        positions.save(second, "recent", 7)
+        assertNull(positions.restore(first, 0, false) { error("not loaded") })
+        assertEquals(2 to 53, positions.restore(first, messages.size, false, messages::get))
+        assertEquals(3 to 53, positions.restore(first, messages.size, true, messages::get))
+        assertEquals(1 to 7, positions.restore(second, messages.size, false, messages::get))
+        assertNull(positions.restore("other" to "first", messages.size, false, messages::get))
+        assertNull(positions.restore(first, 1, false, messages::get))
+        positions.save(first, null, 0)
+        assertNull(positions.restore(first, messages.size, false, messages::get))
+    }
+
+    @Test fun anchorsAreBoundedAndExcludeTransientRows() {
+        val positions = ChatReadingPositions()
+        repeat(17) { positions.save("agent" to "chat$it", "text", 4) }
+        assertNull(positions.restore("agent" to "chat0", 1, false) { "text" })
+        assertEquals(0 to 4, positions.restore("agent" to "chat1", 1, false) { "text" })
+        positions.save("agent" to null, "text", 4)
+        positions.save("agent" to "chat1", "streaming", 4)
+        assertNull(positions.restore("agent" to null, 1, false) { "text" })
+        assertNull(positions.restore("agent" to "chat1", 1, false) { "streaming" })
+    }
 }
