@@ -1,7 +1,5 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
-import android.view.MotionEvent
-import android.view.ViewConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -119,39 +117,10 @@ internal fun TerminalView.followPrompt() {
     }
 }
 
-/** In full-screen remote programs, reserve just the bottom strip for opening the keyboard. */
-internal class KeyboardSwipe(private val view: TerminalView) {
-    private val threshold = ViewConfiguration.get(view.context).scaledTouchSlop * 2f
-    private var x = 0f
-    private var y = 0f
-    private var tracking = false
-    private var claimed = false
+internal class TerminalModifiers {
+    var ctrl by mutableStateOf(false)
+    var alt by mutableStateOf(false)
 
-    fun consume(event: MotionEvent, enabled: Boolean, show: () -> Unit): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            x = event.x
-            y = event.y
-            claimed = false
-            val emulator = view.currentSession?.emulator
-            val appOwnsScroll = emulator?.isMouseTrackingActive == true || emulator?.isAlternateBufferActive == true
-            val fromBottom = y >= view.height - 64 * view.resources.displayMetrics.density
-            tracking = enabled && keyboardSwipeAllowed(view.topRow, appOwnsScroll, fromBottom)
-        }
-        if (claimed) return true
-        if (!enabled || event.pointerCount != 1 || view.isSelectingText) tracking = false
-        if (tracking && event.actionMasked == MotionEvent.ACTION_MOVE) {
-            val dx = event.x - x
-            val dy = event.y - y
-            if (dy > threshold || abs(dx) > threshold && abs(dx) > abs(dy)) tracking = false
-            if (tracking && opensKeyboard(dx, dy, threshold)) {
-                claimed = true
-                val cancel = MotionEvent.obtain(event)
-                cancel.action = MotionEvent.ACTION_CANCEL
-                view.onTouchEvent(cancel)
-                cancel.recycle()
-                show()
-            }
-        }
-        return claimed
-    }
+    fun takeCtrl(): Boolean = ctrl.also { ctrl = false }
+    fun takeAlt(): Boolean = alt.also { alt = false }
 }

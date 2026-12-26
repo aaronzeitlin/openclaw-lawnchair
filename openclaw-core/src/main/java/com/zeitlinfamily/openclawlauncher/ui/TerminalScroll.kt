@@ -1,0 +1,170 @@
+package com.zeitlinfamily.openclawlauncher.ui
+
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.widget.OverScroller
+import com.termux.terminal.TerminalEmulator
+import com.termux.view.TerminalView
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// tmux copy mode scrolls five lines per wheel notch. Keep the distance in
+// pixels until a whole step is available, independent of touch sampling rate.
+internal class ScrollSteps(val pixels: Int) {
+    private var remainder = 0f
+
+    fun move(delta: Float): Int {
+        remainder += delta
+        val count = (remainder / pixels).toInt()
+        remainder -= count * pixels
+        return count
+    }
+}
+
+private enum class ScrollTarget { HISTORY, WHEEL, ARROWS }
+
+private fun TerminalEmulator.scrollTarget() = when {
+    isMouseTrackingActive -> ScrollTarget.WHEEL
+    isAlternateBufferActive -> ScrollTarget.ARROWS
+    else -> ScrollTarget.HISTORY
+}
+
+/** Own vertical touch drags only. Termux retains taps, text selection, mouse and pinch. */
+internal class TerminalScroll(private val view: TerminalView) : Runnable {
+    private val config = ViewConfiguration.get(view.context)
+    private val fling = OverScroller(view.context)
+    private var velocity: VelocityTracker? = null
+    private var target = ScrollTarget.HISTORY
+    private var emulator: TerminalEmulator? = null
+    private var steps = ScrollSteps(1)
+    private var startX = 0f
+    private var startY = 0f
+    private var lastY = 0f
+    private var cell = intArrayOf(0, 0)
+    private var claimed = false
+    private var keyboard = false
+
+    val scrolling get() = claimed || !fling.isFinished
+
+    fun stop() {
+        view.removeCallbacks(this)
+        fling.forceFinished(true)
+        velocity?.recycle()
+        velocity = null
+        emulator = null
+        claimed = false
+    }
+
+    fun consume(event: MotionEvent, canOpenKeyboard: Boolean, showKeyboard: () -> Unit): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            stop()
+            if (view.isSelectingText || event.isFromSource(InputDevice.SOURCE_MOUSE)) return false
+            val screen = view.currentSession?.emulator ?: return false
+            emulator = screen
+            target = screen.scrollTarget()
+            cell = view.getColumnAndRow(event, false)
+            startX = event.x
+            startY = event.y
+            lastY = startY
+            val row = (view.getPointY(1) - view.getPointY(0)).coerceAtLeast(1)
+            steps = ScrollSteps(if (target == ScrollTarget.WHEEL) row * 5 else row)
+            val bottom = startY >= view.height - 64 * view.resources.displayMetrics.density
+            keyboard = canOpenKeyboard && keyboardSwipeAllowed(view.topRow, target != ScrollTarget.HISTORY, bottom)
+            velocity = VelocityTracker.obtain().apply { addMovement(event) }
+            return false
+        }
+
+        val tracker = velocity ?: run {
+            val consumed = claimed
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) claimed = false
+            return consumed
+        }
+        if (action == MotionEvent.ACTION_CANCEL || event.pointerCount != 1 || view.isSelectingText ||
+            !sameScreen()
+        ) {
+            val wasClaimed = claimed
+            stop()
+            return wasClaimed
+        }
+        tracker.addMovement(event)
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (!claimed) {
+                val dx = event.x - startX
+                val dy = event.y - startY
+                val slop = config.scaledTouchSlop.toFloat()
+                if (abs(dy) <= slop || abs(dx) >= abs(dy)) return false
+                claimed = true
+                view.parent?.requestDisallowInterceptTouchEvent(true)
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                view.onTouchEvent(cancel)
+                cancel.recycle()
+                if (keyboard && canOpenKeyboard && opensKeyboard(dx, dy, slop)) {
+                    tracker.recycle()
+                    velocity = null
+                    showKeyboard()
+                    return true
+                }
+            }
+            scroll(lastY - event.y)
+            lastY = event.y
+        } else if (action == MotionEvent.ACTION_UP) {
+            val handled = claimed
+            // Never send speculative cursor keys after the finger lifts.
+            if (claimed && target != ScrollTarget.ARROWS) {
+                tracker.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
+                val speed = -tracker.yVelocity
+                if (abs(speed) > config.scaledMinimumFlingVelocity) {
+                    val limit = if (target == ScrollTarget.WHEEL) steps.pixels * 3 else view.height * 2
+                    lastY = 0f
+                    fling.fling(0, 0, 0, (speed * 0.65f).roundToInt(), 0, 0, -limit, limit)
+                    view.postOnAnimation(this)
+                }
+            }
+            tracker.recycle()
+            velocity = null
+            claimed = false
+            return handled
+        }
+        return claimed
+    }
+
+    private fun sameScreen(): Boolean =
+        view.currentSession?.emulator === emulator && emulator?.scrollTarget() == target
+
+    override fun run() {
+        if (!view.isAttachedToWindow || !view.isShown || !sameScreen() || view.isSelectingText) {
+            stop()
+            return
+        }
+        if (!fling.computeScrollOffset()) return
+        val y = fling.currY.toFloat()
+        scroll(y - lastY)
+        lastY = y
+        if (!fling.isFinished) view.postOnAnimation(this)
+    }
+
+    private fun scroll(delta: Float) {
+        val screen = emulator ?: return
+        val count = steps.move(delta)
+        if (count == 0) return
+        when (target) {
+            ScrollTarget.HISTORY -> {
+                view.topRow = (view.topRow + count).coerceIn(-screen.screen.activeTranscriptRows, 0)
+                view.postInvalidateOnAnimation()
+            }
+            ScrollTarget.WHEEL -> {
+                val button = if (count < 0) TerminalEmulator.MOUSE_WHEELUP_BUTTON else TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
+                repeat(abs(count)) { screen.sendMouseEvent(button, cell[0] + 1, cell[1] + 1, true) }
+            }
+            ScrollTarget.ARROWS -> {
+                val key = if (count < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+                repeat(abs(count)) { view.handleKeyCode(key, 0) }
+            }
+        }
+    }
+}

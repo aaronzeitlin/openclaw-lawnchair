@@ -113,18 +113,24 @@ internal fun TmuxScreen(
     val localRevision = remember { mutableIntStateOf(0) }
     val remote = sshOutputRevision != null
     val screenRevision = if (sshOutputRevision != null && isActivePage) sshOutputRevision.collectAsState() else localRevision
-    var ctrlArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
-    var altArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
+    // The Android view client outlives a keyboard or SSH session. Both the bar and
+    // the client must consume the same current latch, even within one IME commit.
+    val modifiers by rememberUpdatedState(remember(terminalSession, directInput, imeVisible) { TerminalModifiers() })
     // About 80 columns on a portrait phone. Apply Android font scaling to pinch limits too.
     var fontSizeSp by rememberSaveable { mutableStateOf(8f) }
     val fontSizePx = with(density) { fontSizeSp.sp.roundToPx() }
     val terminalViewHolder = remember {
         object {
             var view: TerminalView? = null
+            var scroll: TerminalScroll? = null
             var appliedSize = 0
             var lastRevision = -1
             var lastLayoutMs = 0L
         }
+    }
+    fun followPrompt() {
+        terminalViewHolder.scroll?.stop()
+        terminalViewHolder.view?.followPrompt()
     }
     val promptTop = remember { mutableIntStateOf(0) }
     val prompting by rememberUpdatedState(sshPrompt != null)
@@ -158,8 +164,6 @@ internal fun TmuxScreen(
         }
     }
 
-    val latestCtrl by rememberUpdatedState(ctrlArmed)
-    val latestAlt by rememberUpdatedState(altArmed)
     val latestToast by rememberUpdatedState(onShowToast)
     val latestResize by rememberUpdatedState(onResize)
 
@@ -247,7 +251,7 @@ internal fun TmuxScreen(
 
             override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
                 if (activeInput && !e.isSystem && !KeyEvent.isModifierKey(keyCode)) {
-                    terminalViewHolder.view?.followPrompt()
+                    followPrompt()
                 }
                 return !activeInput
             }
@@ -259,23 +263,13 @@ internal fun TmuxScreen(
                 return true
             }
 
-            override fun readControlKey(): Boolean {
-                val armed = latestCtrl
-                if (armed) ctrlArmed = false
-                return armed
-            }
-
-            override fun readAltKey(): Boolean {
-                val armed = latestAlt
-                if (armed) altArmed = false
-                return armed
-            }
-
+            override fun readControlKey(): Boolean = modifiers.takeCtrl()
+            override fun readAltKey(): Boolean = modifiers.takeAlt()
             override fun readShiftKey(): Boolean = false
             override fun readFnKey(): Boolean = false
 
             override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
-                if (activeInput) terminalViewHolder.view?.followPrompt()
+                if (activeInput) followPrompt()
                 return !activeInput
             }
 
@@ -317,14 +311,16 @@ internal fun TmuxScreen(
                             updatePromptPosition(this)
                             currentSession?.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                         }
-                        val swipe = KeyboardSwipe(this)
+                        val scroll = TerminalScroll(this)
+                        terminalViewHolder.scroll = scroll
                         setOnTouchListener { v, event ->
                             if (prompting) return@setOnTouchListener true
+                            if (!activeInput) return@setOnTouchListener false
                             val tv = v as? TerminalView
                             if (tv != null && (tv.isSelectingText || event.pointerCount > 1)) {
                                 tv.parent?.requestDisallowInterceptTouchEvent(true)
                             }
-                            swipe.consume(event, activeInput && !keyboardOpen) {
+                            scroll.consume(event, !keyboardOpen) {
                                 viewClient.onSingleTapUp(event)
                             }
                         }
@@ -333,6 +329,9 @@ internal fun TmuxScreen(
                 },
                 update = { view ->
                     terminalViewHolder.view = view
+                    if (!directInput || view.currentSession !== terminalSession || terminalViewHolder.appliedSize != fontSizePx) {
+                        terminalViewHolder.scroll?.stop()
+                    }
                     if (view.isSelectingText && (!acceptsInput || view.currentSession !== terminalSession)) {
                         view.stopTextSelectionMode()
                     }
@@ -357,7 +356,7 @@ internal fun TmuxScreen(
                         // Some devices retain the embedded view's display list until layout.
                         // Bound remeasurement during bursts and do nothing on an idle shell.
                         val now = SystemClock.uptimeMillis()
-                        if (remote && now - terminalViewHolder.lastLayoutMs >= 250L) {
+                        if (remote && terminalViewHolder.scroll?.scrolling != true && now - terminalViewHolder.lastLayoutMs >= 250L) {
                             terminalViewHolder.lastLayoutMs = now
                             view.requestLayout()
                         }
@@ -366,6 +365,8 @@ internal fun TmuxScreen(
                 },
                 onRelease = { view ->
                     if (terminalViewHolder.view === view) {
+                        terminalViewHolder.scroll?.stop()
+                        terminalViewHolder.scroll = null
                         terminalViewHolder.view = null
                     }
                 }
@@ -429,7 +430,7 @@ internal fun TmuxScreen(
                 onCancel = { composing = false },
                 onInsert = { text ->
                     if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
-                        terminalViewHolder.view?.followPrompt()
+                        followPrompt()
                         terminalSession.emulator?.paste(text)
                         composing = false
                     }
@@ -438,30 +439,26 @@ internal fun TmuxScreen(
         } else if (acceptsInput && imeVisible) {
             TerminalExtraKeysBar(
                 onCompose = {
-                    ctrlArmed = false
-                    altArmed = false
                     composing = true
                 },
                 onDisconnect = if (onSwitchTerminal != null) ({ confirmDisconnect = true }) else null,
-                ctrlArmed = ctrlArmed,
-                altArmed = altArmed,
+                ctrlArmed = modifiers.ctrl,
+                altArmed = modifiers.alt,
                 onKeyPress = { key ->
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     when (key) {
-                        TerminalExtraKey.CTRL -> ctrlArmed = !ctrlArmed
-                        TerminalExtraKey.ALT -> altArmed = !altArmed
+                        TerminalExtraKey.CTRL -> modifiers.ctrl = !modifiers.ctrl
+                        TerminalExtraKey.ALT -> modifiers.alt = !modifiers.alt
                         else -> {
                             val bytes = TerminalKeyEncoder.encode(
                                 key = key,
-                                ctrlActive = ctrlArmed,
-                                altActive = altArmed
+                                ctrlActive = modifiers.takeCtrl(),
+                                altActive = modifiers.takeAlt()
                             )
                             if (bytes != null) {
-                                terminalViewHolder.view?.followPrompt()
+                                followPrompt()
                                 onSendBytes(bytes)
                             }
-                            ctrlArmed = false
-                            altArmed = false
                         }
                     }
                 }
