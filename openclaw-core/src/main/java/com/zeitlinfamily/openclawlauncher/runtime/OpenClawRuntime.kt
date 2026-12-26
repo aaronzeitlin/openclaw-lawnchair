@@ -134,6 +134,7 @@ class OpenClawRuntime private constructor(
 
     val localTerminalSession: StateFlow<TerminalSession>?
         get() = localTerminal?.session
+    internal val localTerminalSshRequests get() = localTerminal?.sshRequests
     val localTerminalRunning: StateFlow<Boolean>
         get() = localTerminal?.isRunning ?: fallbackTerminalRunning
 

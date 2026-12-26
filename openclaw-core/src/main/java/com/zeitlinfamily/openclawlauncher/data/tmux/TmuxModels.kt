@@ -84,6 +84,27 @@ internal fun resolveSshShortcut(host: String, alias: String, configuredHost: Str
         host
     }
 
+internal data class SshDestination(val command: String, val host: String, val user: String)
+
+internal fun parseSshDestination(
+    command: String,
+    defaultUser: String,
+    alias: String,
+    configuredHost: String
+): SshDestination? {
+    if (command.length > 512) return null
+    val parts = command.trim().split(Regex("""\s+"""))
+    if (parts.size != 2 || parts.first() != "ssh") return null
+    val target = parts[1]
+    val user = target.substringBefore('@', defaultUser)
+    val typedHost = target.substringAfter('@')
+    val host = resolveSshShortcut(typedHost, alias, configuredHost)
+    if (!user.matches(Regex("[A-Za-z0-9_.-]+")) ||
+        !isValidSshCommandHost(typedHost) || !isValidSshCommandHost(host)
+    ) return null
+    return SshDestination("ssh $target", host, user)
+}
+
 object TmuxQuickTargets {
     fun parseHostAndPort(raw: String): Pair<String, Int> {
         val clean = raw.trim()
