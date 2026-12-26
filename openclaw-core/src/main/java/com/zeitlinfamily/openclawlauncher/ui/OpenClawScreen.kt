@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +53,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,20 +92,29 @@ fun OpenClawScreen(
     onSelectAgent: (String) -> Unit,
     onSelectSession: (OpenClawSession) -> Unit,
     onRestoreDraft: (String) -> Unit,
-    onNewSession: () -> Unit,
     onSendMessage: (String, (Boolean) -> Unit) -> Unit,
     onAbort: () -> Unit,
-    onVoiceInput: (() -> Unit)? = null,
+    onVoiceInput: (((String) -> Unit) -> Unit)? = null,
     onShowToast: (String) -> Unit = {},
     streamingSessionKeys: Set<String> = emptySet(),
     onRefreshActivity: () -> Unit = {}
 ) {
     // Memory only. Never persist a draft in the Activity saved-state bundle.
-    val drafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, String>() }
+    val drafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, TextFieldValue>() }
     val conversation = selectedAgentId to activeSessionKey
     val pending = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, Boolean>() }
     val sending = pending[conversation] == true
-    val draft = drafts[conversation].orEmpty()
+    val draft = drafts[conversation] ?: TextFieldValue()
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focusDraft by remember(isActive) { mutableStateOf<Pair<String, String?>?>(null) }
+    LaunchedEffect(focusDraft, conversation) {
+        if (focusDraft == conversation && isActive) {
+            focus.requestFocus()
+            keyboard?.show()
+            focusDraft = null
+        }
+    }
     val listState = key(conversation) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.canScrollBackward } }
@@ -188,14 +202,14 @@ fun OpenClawScreen(
         )
     }
 
-    fun sendDraft(prompt: String? = null) {
-        val text = prompt ?: drafts[conversation].orEmpty()
+    fun sendDraft() {
+        val text = drafts[conversation]?.text.orEmpty()
         if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || !canSend) return
         pending[conversation] = true
         onSendMessage(text) { accepted ->
             pending.remove(conversation)
             if (accepted) {
-                if (prompt == null) drafts.remove(conversation)
+                drafts.remove(conversation)
                 scope.launch { listState.scrollToItem(0) }
             }
         }
@@ -231,7 +245,7 @@ fun OpenClawScreen(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                                 )
                             }
-                            val starters = if (activeSessionKey == null && draft.isNotBlank()) emptyList()
+                            val starters = if (draft.text.isNotEmpty()) emptyList()
                                 else currentAgent?.recommendedPrompts.orEmpty()
                             starters.forEach { prompt ->
                                 key(prompt) {
@@ -241,7 +255,12 @@ fun OpenClawScreen(
                                         border = BorderStroke(1.dp, LauncherColors.Border),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable(enabled = !sending && canSend) { sendDraft(prompt) }
+                                            .clickable(enabled = !sending, onClickLabel = "Edit suggestion") {
+                                                if (drafts[conversation] == null) {
+                                                    drafts[conversation] = chatDraft(prompt)
+                                                    focusDraft = conversation
+                                                }
+                                            }
                                     ) {
                                         Text(
                                             text = prompt,
@@ -321,8 +340,12 @@ fun OpenClawScreen(
             }
             IconButton(
                 onClick = {
-                    history.push(conversation)
-                    onNewSession()
+                    // Stay local until Send. Reopening a draft must never create empty chats.
+                    if (activeSessionKey != null) {
+                        history.push(conversation)
+                        onRestoreDraft(selectedAgentId)
+                    }
+                    focusDraft = selectedAgentId to null
                 },
                 enabled = canChat
             ) {
@@ -351,7 +374,9 @@ fun OpenClawScreen(
                 OutlinedTextField(
                     value = draft,
                     readOnly = sending,
-                    onValueChange = { if (it.isEmpty()) drafts.remove(conversation) else drafts[conversation] = it },
+                    onValueChange = {
+                        if (it.text.isEmpty()) drafts.remove(conversation) else drafts[conversation] = it
+                    },
                     placeholder = {
                         Text(
                             text = when {
@@ -374,7 +399,7 @@ fun OpenClawScreen(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { sendDraft() }),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).focusRequester(focus)
                 )
 
                 if (!streamingText.isNullOrBlank()) {
@@ -387,7 +412,17 @@ fun OpenClawScreen(
                     }
                 } else {
                     if (onVoiceInput != null) {
-                        IconButton(onClick = onVoiceInput, enabled = canSend) {
+                        IconButton(
+                            onClick = {
+                                onVoiceInput { spoken ->
+                                    // The original conversation owns the result, even if the screen changed.
+                                    if (pending[conversation] != true) {
+                                        drafts[conversation] = chatDraft(spoken, drafts[conversation]?.text.orEmpty())
+                                    }
+                                }
+                            },
+                            enabled = !sending && canSend
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
                                 contentDescription = "Voice input",
@@ -397,12 +432,12 @@ fun OpenClawScreen(
                     }
                     IconButton(
                         onClick = { sendDraft() },
-                        enabled = draft.isNotBlank() && !sending && canSend
+                        enabled = draft.text.isNotBlank() && !sending && canSend
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Send",
-                            tint = if (draft.isNotBlank() && !sending && canSend) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
+                            tint = if (draft.text.isNotBlank() && !sending && canSend) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
                         )
                     }
                 }

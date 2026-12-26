@@ -616,19 +616,6 @@ class OpenClawRuntime private constructor(
         }
     }
 
-    fun startNewSession(agentId: String = _selectedAgentId.value) {
-        val initialKey = _activeSessionKey.value
-        scope.launch {
-            openClaw.createSession(agentId)
-                .onSuccess { session ->
-                    if (_selectedAgentId.value == agentId && _activeSessionKey.value == initialKey) {
-                        _activeSessionKey.value = session.key
-                    }
-                }
-                .onFailure { showBanner(it.message ?: "Could not create session") }
-        }
-    }
-
     /**
      * Unified launcher command router:
      * - "/ha <cmd>" -> Home Assistant Assist

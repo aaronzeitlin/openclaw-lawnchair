@@ -550,33 +550,37 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
     }
 
-    fun startOpenClawVoiceInput() {
+    private var onOpenClawDictation: ((String) -> Unit)? = null
+
+    fun startOpenClawVoiceInput(onResult: (String) -> Unit) {
+        if (onOpenClawDictation != null) return
+        onOpenClawDictation = onResult
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to OpenClaw")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Dictate a message")
         }
         runCatching {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_OPENCLAW_VOICE)
         }.onFailure {
+            onOpenClawDictation = null
             OpenClawRuntime.getInstance(this).showBanner("Voice input unavailable on this device")
         }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == REQUEST_OPENCLAW_VOICE) {
-            if (resultCode == Activity.RESULT_OK) {
-                val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                    ?.firstOrNull()
-                    ?.trim()
-                if (!spoken.isNullOrBlank()) {
-                    OpenClawRuntime.getInstance(this).submitCommand(spoken)
-                    openOpenClawDeck(OpenClawDeckTab.OPENCLAW)
-                }
-            }
-            return
-        }
+        // Launcher clears Quickstep's pending request here. Skipping this call loops
+        // through ProxyActivityStarter on every resume, including after Cancel.
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_OPENCLAW_VOICE) return
+
+        val onDictation = onOpenClawDictation
+        onOpenClawDictation = null
+        if (resultCode != Activity.RESULT_OK || onDictation == null) return
+        val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+        if (!spoken.isNullOrBlank()) onDictation(spoken)
     }
 
     private fun handleOpenClawAuthIntent(intent: Intent?) {
