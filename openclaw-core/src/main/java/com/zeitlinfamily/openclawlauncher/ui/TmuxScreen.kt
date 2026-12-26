@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicSecureTextField
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
@@ -59,12 +61,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.inputText
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -578,6 +582,8 @@ private fun TerminalExtraKeysBar(
     onDisconnect: (() -> Unit)?,
     onKeyPress: (TerminalExtraKey) -> Unit
 ) {
+    // Keep names like CTRL and PGDN intact on compact screens with large text.
+    val keySize = remember { TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 12.sp, stepSize = 0.5.sp) }
     terminalKeys.forEach { row ->
         Row(modifier = Modifier.fillMaxWidth()) {
             row.forEach { key ->
@@ -586,7 +592,21 @@ private fun TerminalExtraKeysBar(
                 val label = key?.label ?: "Aa"
                 Box(
                     modifier = Modifier.weight(1f).height(44.dp)
-                        .semantics { if (key == null) contentDescription = "Type, swipe or dictate" }
+                        .semantics {
+                            when (key) {
+                                null -> contentDescription = "Type, swipe or dictate"
+                                TerminalExtraKey.CTRL -> contentDescription = "Control"
+                                TerminalExtraKey.PAGE_UP -> contentDescription = "Page up"
+                                TerminalExtraKey.PAGE_DOWN -> contentDescription = "Page down"
+                                TerminalExtraKey.ESC -> contentDescription = "Escape"
+                                TerminalExtraKey.UP -> contentDescription = "Up arrow"
+                                TerminalExtraKey.DOWN -> contentDescription = "Down arrow"
+                                TerminalExtraKey.LEFT -> contentDescription = "Left arrow"
+                                TerminalExtraKey.RIGHT -> contentDescription = "Right arrow"
+                                else -> Unit
+                            }
+                            if (key?.isModifier == true) stateDescription = if (armed) "On for next key" else "Off"
+                        }
                         .combinedClickable(
                             onClick = { if (key == null) onCompose() else onKeyPress(key) },
                             onLongClickLabel = "Disconnect SSH",
@@ -594,13 +614,18 @@ private fun TerminalExtraKeysBar(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    BasicText(
+                        modifier = Modifier.padding(horizontal = 2.dp),
                         text = label,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = if (armed) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = if (label.length == 1) 17.sp else 12.sp,
-                        maxLines = 1,
-                        color = if (armed) LauncherColors.OpenClawCyan else Color.White
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (armed) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 17.sp,
+                            textDecoration = if (armed) TextDecoration.Underline else null,
+                            color = if (armed) LauncherColors.OpenClawCyan else Color.White
+                        ),
+                        autoSize = if (label.length > 1) keySize else null,
+                        maxLines = 1
                     )
                 }
             }
