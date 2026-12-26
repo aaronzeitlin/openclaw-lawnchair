@@ -104,9 +104,9 @@ class LocalTerminalManager(context: Context) {
     private val _session = MutableStateFlow(createLocalShellSession())
     val session: StateFlow<TerminalSession> = _session.asStateFlow()
 
-    fun attachUiClient(client: TerminalSessionClient?) {
-        uiClient = client
-    }
+    private val binding = TerminalUiBinding<TerminalSessionClient> { uiClient = it }
+
+    fun attachUiClient(client: TerminalSessionClient) = binding.attach(client)
 
     fun restartSession() {
         val old = _session.value
