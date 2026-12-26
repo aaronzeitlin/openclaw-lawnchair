@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
+import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalConnectionStatus
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
@@ -38,7 +39,8 @@ fun HomeShortcuts(runtime: OpenClawRuntime, open: (OpenClawDeckTab) -> Unit) {
     val home by runtime.haSummary.collectAsState()
     val gateway by runtime.openClawConnection.collectAsState()
     val ha by runtime.haConnection.collectAsState()
-    val ssh by runtime.showSshTerminal.collectAsState()
+    val showSsh by runtime.showSshTerminal.collectAsState()
+    val ssh = if (showSsh) runtime.sshTerminal?.connectionState?.collectAsState()?.value else null
     val chatLive = gateway.status == GatewayConnectionStatus.CONNECTED
     val homeLive = ha.status == HaConnectionStatus.CONNECTED
     val review = if (chatLive) approvals.size else 0
@@ -69,7 +71,16 @@ fun HomeShortcuts(runtime: OpenClawRuntime, open: (OpenClawDeckTab) -> Unit) {
             }
         ) { open(OpenClawDeckTab.HOME_ASSISTANT) }
         Shortcut(
-            Icons.Rounded.Terminal, if (ssh) "Resume SSH terminal" else "Terminal", LauncherColors.WarmAmber
+            Icons.Rounded.Terminal,
+            if (ssh?.status == TerminalConnectionStatus.CONNECTED) "Resume SSH terminal" else "Terminal",
+            LauncherColors.WarmAmber,
+            status = when {
+                ssh?.untrustedHostKey != null -> "Verify SSH host"
+                ssh?.status == TerminalConnectionStatus.CONNECTING -> "Connecting to SSH"
+                ssh?.status == TerminalConnectionStatus.DISCONNECTED || ssh?.status == TerminalConnectionStatus.ERROR ->
+                    "SSH disconnected"
+                else -> null
+            }
         ) { open(OpenClawDeckTab.TMUX) }
     }
 }
