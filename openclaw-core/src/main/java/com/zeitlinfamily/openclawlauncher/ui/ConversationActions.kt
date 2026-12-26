@@ -16,14 +16,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,45 +46,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ConversationMenu(
-    unread: Int,
-    activityColor: Color,
-    canChat: Boolean,
-    agents: () -> Unit,
-    activity: () -> Unit,
-    newChat: () -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Box {
-                Icon(Icons.Rounded.MoreHoriz, "Chat actions", tint = LauncherColors.TextSecondary)
-                if (unread > 0) {
-                    Box(Modifier.align(Alignment.TopEnd).size(6.dp).background(activityColor, CircleShape))
-                }
+internal fun ConversationToggle(expanded: Boolean, unread: Int, activityColor: Color, toggle: () -> Unit) {
+    IconButton(onClick = toggle) {
+        Box {
+            Icon(
+                if (expanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.MoreHoriz,
+                if (expanded) "Hide chat actions" else "Chat actions",
+                tint = LauncherColors.TextSecondary
+            )
+            if (!expanded && unread > 0) {
+                Box(Modifier.align(Alignment.TopEnd).size(6.dp).background(activityColor, CircleShape))
             }
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = LauncherColors.SolidObsidian
-        ) {
-            DropdownMenuItem(
-                text = { Text("Agents") },
-                leadingIcon = { Icon(Icons.Rounded.Groups, null) },
-                onClick = { expanded = false; agents() }
-            )
-            DropdownMenuItem(
-                text = { Text(if (unread > 0) "Activity ($unread)" else "Activity") },
-                leadingIcon = { Icon(Icons.Rounded.History, null, tint = activityColor) },
-                onClick = { expanded = false; activity() }
-            )
-            DropdownMenuItem(
-                text = { Text("New conversation") },
-                leadingIcon = { Icon(Icons.Rounded.AddComment, null) },
-                enabled = canChat,
-                onClick = { expanded = false; newChat() }
-            )
         }
     }
 }

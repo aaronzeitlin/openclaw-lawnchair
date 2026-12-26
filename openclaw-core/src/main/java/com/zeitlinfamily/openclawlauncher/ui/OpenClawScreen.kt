@@ -450,7 +450,11 @@ fun OpenClawScreen(
         // While typing, leave space for the transcript. Decisions that need approval
         // keep their dedicated action, even with the keyboard up.
         val compact = keyboardVisible && transfer == null && approvals.isEmpty()
+        // A focusable popup hides the IME and removes its own anchor on some devices.
+        // Expand the same row in place so the draft keeps focus throughout.
+        var showActions by remember(compact, conversation, isActive, panel) { mutableStateOf(false) }
         fun newChat() {
+            showActions = false
             if (activeSessionKey != null) {
                 rememberDeparture()
                 onRestoreDraft(selectedAgentId)
@@ -461,7 +465,7 @@ fun OpenClawScreen(
             panel = AgentSheet.ACTIVITY
             if (connected && !connection.isDemoMode) onRefreshActivity()
         }
-        if (transfer == null && !compact) {
+        if (transfer == null && (!compact || showActions)) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
@@ -479,7 +483,7 @@ fun OpenClawScreen(
                 ) {
                     showActivity()
                 }
-                if (showLatest) {
+                if (!compact && showLatest) {
                     IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
                         Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
                     }
@@ -511,14 +515,7 @@ fun OpenClawScreen(
                 modifier = Modifier.padding(start = if (compact) 2.dp else 10.dp, end = 4.dp)
             ) {
                 if (compact) {
-                    key(conversation, isActive) {
-                        ConversationMenu(
-                            unread, activityColor, canChat,
-                            agents = { panel = AgentSheet.AGENTS },
-                            activity = ::showActivity,
-                            newChat = ::newChat
-                        )
-                    }
+                    ConversationToggle(showActions, unread, activityColor) { showActions = !showActions }
                     if (showLatest) {
                         IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
                             Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
