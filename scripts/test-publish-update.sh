@@ -39,13 +39,17 @@ PY
 sha256sum dist/* > previous
 expect_refusal() {
     if package > packaging.log 2>&1; then echo "Unexpected success for $1" >&2; exit 1; fi
+    grep -Fq -- "$2" packaging.log || { cat packaging.log >&2; exit 1; }
     sha256sum --check --quiet previous
     echo "Refused $1 and preserved the previous distribution."
 }
-touch "$out/stale.apk"
-expect_refusal 'two APKs'
+cp "$apk" "$out/stale.apk"
+expect_refusal 'two APKs' 'Expected exactly one regular APK'
 rm "$out/stale.apk"
 echo unreadable > "$apk"
-expect_refusal 'invalid metadata'
+expect_refusal 'invalid metadata' 'Cannot verify the APK package and version'
+sed 's/openclawlauncher/openclawlauncher.debug/' dist/openclaw-launcher-debug.apk > "$apk"
+expect_refusal 'wrong package' 'Cannot verify the APK package and version'
+cp dist/openclaw-launcher-debug.apk "$apk"
 rm build-tools/1/aapt2
-expect_refusal 'missing aapt2'
+expect_refusal 'missing aapt2' 'Set ANDROID_HOME'
