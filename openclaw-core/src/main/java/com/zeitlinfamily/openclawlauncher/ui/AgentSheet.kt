@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -132,7 +133,12 @@ internal fun AgentSheetContent(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = LauncherColors.SolidObsidian
+        containerColor = LauncherColors.SolidObsidian,
+        // The sheet has its own window and an always-dark surface.
+        properties = ModalBottomSheetProperties(
+            isAppearanceLightStatusBars = false,
+            isAppearanceLightNavigationBars = false
+        )
     ) {
         var filter by remember { mutableStateOf(ActivityFilter.ALL) }
         var query by remember { mutableStateOf("") }
