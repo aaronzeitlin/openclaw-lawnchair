@@ -651,7 +651,7 @@ class HomeAssistantClient(
         }
 
         fun computeSummary(entities: Map<String, HaEntity>): HomeSummary {
-            val lights = entities.values.filter { it.domain == "light" && it.state != "unavailable" }
+            val lights = entities.values.filter { it.isDashboardLight && it.hasKnownState }
             val lightsOn = lights.count { it.isActive }
 
             val exteriorGroup = entities["group.exterior_doors"]
@@ -675,7 +675,7 @@ class HomeAssistantClient(
                     it.state.equals("on", ignoreCase = true)
             }
 
-            val climate = entities.values.firstOrNull { it.domain == "climate" && it.state != "unavailable" }
+            val climate = entities.values.firstOrNull { it.domain == "climate" && it.hasKnownState }
             val vacuum = entities.values.firstOrNull { it.domain == "vacuum" }
             val dinner = entities.values.firstOrNull {
                 (it.entityId.contains("dinner", ignoreCase = true) || it.entityId.contains("menu", ignoreCase = true)) &&
