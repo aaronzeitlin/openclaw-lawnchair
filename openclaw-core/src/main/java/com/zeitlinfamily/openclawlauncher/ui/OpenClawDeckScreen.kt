@@ -602,6 +602,7 @@ fun OpenClawRightDeckScreen(
                             }
                             TmuxScreen(
                                 terminalSession = ssh?.terminalSession?.collectAsState()?.value ?: session,
+                                sshOutputRevision = ssh?.outputRevision,
                                 isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,
                                 isActivePage = isActive,
                                 onAttachSessionClient = if (ssh == null) runtime::attachTerminalUiClient else ssh::attachUiClient,

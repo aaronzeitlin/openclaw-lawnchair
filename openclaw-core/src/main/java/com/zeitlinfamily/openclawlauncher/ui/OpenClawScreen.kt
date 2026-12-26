@@ -19,13 +19,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
@@ -60,6 +63,7 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isToolPreview
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
@@ -143,6 +147,7 @@ fun OpenClawScreen(
     val hasStreaming = !streamingText.isNullOrBlank()
     val streamingMessage = remember(streamingText) {
         if (streamingText.isNullOrBlank()) null
+        else if (isToolPreview(streamingText)) OpenClawMessage("streaming", MessageRole.TOOL, "")
         else OpenClawMessage(
             id = "streaming",
             role = MessageRole.ASSISTANT,
@@ -229,17 +234,6 @@ fun OpenClawScreen(
                     ChatBubble(message = msg)
                 }
             }
-            if (showLatest) {
-                Surface(
-                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-                    color = LauncherColors.SurfaceElevated,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, LauncherColors.Border)
-                ) {
-                    Text("↓ Latest", color = LauncherColors.OpenClawCyan, modifier = Modifier.padding(14.dp))
-                }
-            }
         }
 
         if (agentSessions.size > 1) {
@@ -287,6 +281,11 @@ fun OpenClawScreen(
             ) {
                 panel = AgentSheet.ACTIVITY
                 if (connected && !connection.isDemoMode) onRefreshActivity()
+            }
+            if (showLatest) {
+                IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                    Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
+                }
             }
             IconButton(onClick = onNewSession, enabled = canChat) {
                 Icon(
@@ -483,8 +482,45 @@ internal fun ExecApprovalCard(
 
 @Composable
 private fun ChatBubble(message: OpenClawMessage) {
+    if (message.role == MessageRole.TOOL) {
+        var expanded by remember(message.id) { mutableStateOf(false) }
+        val reveal = if (message.text.isBlank()) Modifier else Modifier.clickable {
+            expanded = !expanded
+        }
+        Row(
+            modifier = reveal.padding(horizontal = 4.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = if (expanded) "Used tools  ·  ${message.text}" else "Used tools",
+                style = MaterialTheme.typography.labelLarge,
+                color = LauncherColors.TextSecondary
+            )
+            if (message.text.isNotBlank()) {
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    if (expanded) "Hide tool names" else "Show tool names",
+                    tint = LauncherColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        return
+    }
+    if (message.role == MessageRole.ASSISTANT) {
+        val body = remember(message.text) { chatMarkdown(message.text) }
+        SelectionContainer {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyLarge,
+                color = LauncherColors.TextPrimary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)
+            )
+        }
+        return
+    }
     val isUser = message.role == MessageRole.USER
-    val isSystem = message.role == MessageRole.SYSTEM
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -492,19 +528,8 @@ private fun ChatBubble(message: OpenClawMessage) {
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = when {
-                isUser -> LauncherColors.OpenClawCyan.copy(alpha = 0.2f)
-                isSystem -> LauncherColors.AlertCoral.copy(alpha = 0.14f)
-                else -> LauncherColors.Surface
-            },
-            border = BorderStroke(
-                1.dp,
-                when {
-                    isUser -> LauncherColors.OpenClawCyan.copy(alpha = 0.5f)
-                    isSystem -> LauncherColors.AlertCoral.copy(alpha = 0.5f)
-                    else -> LauncherColors.Border
-                }
-            ),
+            color = if (isUser) LauncherColors.OpenClawCyan.copy(alpha = 0.2f) else LauncherColors.AlertCoral.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, (if (isUser) LauncherColors.OpenClawCyan else LauncherColors.AlertCoral).copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth(0.9f)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
@@ -513,14 +538,6 @@ private fun ChatBubble(message: OpenClawMessage) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = LauncherColors.TextPrimary
                 )
-                if (message.isStreaming) {
-                    Text(
-                        text = "streaming…",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LauncherColors.OpenClawCyan,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
             }
         }
     }

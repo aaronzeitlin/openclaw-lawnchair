@@ -50,6 +50,7 @@ data class OpenClawSession(
 enum class MessageRole {
     USER,
     ASSISTANT,
+    TOOL,
     SYSTEM
 }
 

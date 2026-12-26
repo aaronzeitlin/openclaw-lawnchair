@@ -26,6 +26,20 @@ class TerminalInputTest {
         assertFalse(opensKeyboard(1f, 100f, 24f))
     }
 
+    @Test fun remoteScrollingKeepsTheMainSurfaceAndHistory() {
+        assertFalse(keyboardSwipeAllowed(0, appOwnsScroll = true, fromBottom = false))
+        assertTrue(keyboardSwipeAllowed(0, appOwnsScroll = true, fromBottom = true))
+        assertFalse(keyboardSwipeAllowed(-8, appOwnsScroll = false, fromBottom = true))
+        assertTrue(keyboardSwipeAllowed(0, appOwnsScroll = false, fromBottom = false))
+    }
+
+    @Test fun incomingOutputPreservesScrollbackUntilTheOldestLineExpires() {
+        assertEquals(-13, scrollbackAnchor(-10, 3, 80))
+        assertEquals(-80, scrollbackAnchor(-78, 15, 80))
+        assertEquals(0, scrollbackAnchor(0, 3, 80))
+        assertEquals(0, scrollbackAnchor(-3, 0, 0))
+    }
+
     @Test fun disposingTheOldViewDoesNotSilenceTheNewTerminal() {
         val updates = mutableListOf<String?>()
         val binding = TerminalUiBinding<String> { updates.add(it) }
