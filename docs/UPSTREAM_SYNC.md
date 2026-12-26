@@ -51,8 +51,17 @@ git submodule update --init --recursive
 Push the validated branch to the fork and open a PR with
 `gh pr create --repo aaronzeitlin/openclaw-lawnchair --base openclaw-main --head "$(git branch --show-current)"`.
 
-For local release verification, `scripts/publish-update.sh --dist` builds the
-release APK and OTA manifest in `dist/` without publishing. Gradle falls back to a
-debug signing configuration if the release configuration fails to load.
-Verify that the release certificate matches the installed OTA before publishing.
-The script defaults to publishing to the household feed if you omit the mode.
+## Verify a local release
+
+Run `scripts/test-publish-update.sh` for an offline packaging check.
+Use `scripts/publish-update.sh --dist` to build the release APK and OTA manifest
+in `dist/` without publishing. Omitting the mode publishes to the household feed.
+Set `ANDROID_HOME` to an SDK with Build Tools and use Python 3. The script
+requires one APK in the selected build directory. It checks the package for
+the selected build type and reads the APK's version code and name with `aapt2`.
+GitHub release tags still use the Gradle major version and short commit hash.
+
+Before publishing, compare `dist/update.json` with the APK's version and SHA-256.
+Confirm that the version code exceeds the current feed's and the signing
+certificate matches the installed app. Gradle can fall back to debug signing
+if the release configuration fails to load.
