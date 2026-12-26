@@ -67,48 +67,56 @@ fi
 
 echo "Using JDK: $(java -version 2>&1 | head -n1)"
 
-VERSION_CODE="$(grep -E '^\s*versionCode\s+' build.gradle | head -n1 | sed -E 's/.*versionCode\s+([0-9_]+).*/\1/' | tr -d '_')"
-MAJOR_VER="$(grep -E '^\s*final def version\s*=' build.gradle | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-COMMIT_HASH="$(git rev-parse --short=7 HEAD)"
-VERSION_NAME="${MAJOR_VER}.Dev.(${COMMIT_HASH})"
-
-echo "Building OpenClaw Lawnchair v${VERSION_NAME} (code ${VERSION_CODE}, ${BUILD_TYPE})..."
+EXPECTED_PACKAGE="com.zeitlinfamily.openclawlauncher"
+echo "Building OpenClaw Lawnchair (${BUILD_TYPE})..."
 if [[ "$BUILD_TYPE" == "release" ]]; then
   ./gradlew :openclaw-core:testDebugUnitTest assembleLawnWithQuickstepOpenclawRelease --no-daemon
   APK_DIR="build/outputs/apk/lawnWithQuickstepOpenclaw/release"
 else
   ./gradlew :openclaw-core:testDebugUnitTest assembleLawnWithQuickstepOpenclawDebug --no-daemon
   APK_DIR="build/outputs/apk/lawnWithQuickstepOpenclaw/debug"
+  EXPECTED_PACKAGE+=".debug"
 fi
 # Keep canonical filename whitelisted in Traefik/oauth2-proxy for unauthenticated OTA downloads
 APK_NAME="openclaw-launcher-debug.apk"
 
-APK_SRC="$(find "$APK_DIR" -maxdepth 1 -name '*.apk' -print | head -n1)"
-if [[ -z "$APK_SRC" || ! -f "$APK_SRC" ]]; then
-  echo "Error: No APK found in ${APK_DIR}" >&2
+shopt -s nullglob dotglob
+APKS=("$APK_DIR"/*.apk)
+shopt -u nullglob dotglob
+if [[ ${#APKS[@]} -ne 1 || ! -f "${APKS[0]}" || -L "${APKS[0]}" ]]; then
+  echo "Error: Expected exactly one regular APK in ${APK_DIR}" >&2
   exit 1
 fi
 
-# Prefer exact versionCode from built APK badging so flavor overrides always match update.json
 AAPT2_BIN="$(find "${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n1 || true)"
-if [[ -n "$AAPT2_BIN" && -x "$AAPT2_BIN" ]]; then
-  APK_VER_CODE="$("$AAPT2_BIN" dump badging "$APK_SRC" 2>/dev/null | sed -nE "1s/.*versionCode='([0-9]+)'.*/\1/p")"
-  if [[ -n "$APK_VER_CODE" ]]; then
-    VERSION_CODE="$APK_VER_CODE"
-  fi
+if [[ ! -x "$AAPT2_BIN" ]]; then
+  echo "Error: Set ANDROID_HOME to an Android SDK with executable build-tools/aapt2." >&2
+  exit 1
 fi
 
-DIST_DIR="$ROOT_DIR/dist"
-mkdir -p "$DIST_DIR"
-APK_DST="$DIST_DIR/${APK_NAME}"
-cp "$APK_SRC" "$APK_DST"
-SHA256="$(sha256sum "$APK_DST" | awk '{print $1}')"
+# Inspect the same bytes that will be distributed. Gradle's default version differs by flavor.
+STAGE="$(mktemp -d "$ROOT_DIR/.ota.XXXXXXXX")"
+trap 'rm -f -- "$STAGE/$APK_NAME" "$STAGE/update.json"; rmdir -- "$STAGE"' EXIT
+cp "${APKS[0]}" "$STAGE/$APK_NAME"
+BADGING="$("$AAPT2_BIN" dump badging "$STAGE/$APK_NAME")"
+PACKAGE_PATTERN="^package: name='([^']+)' versionCode='([1-9][0-9]{0,9})' versionName='([^']+)'([[:space:]]|$)"
+if [[ ! "${BADGING%%$'\n'*}" =~ $PACKAGE_PATTERN ||
+      ${BASH_REMATCH[1]} != "$EXPECTED_PACKAGE" ]] || (( BASH_REMATCH[2] > 2147483647 )); then
+  echo "Error: Cannot verify the APK package and version for $EXPECTED_PACKAGE." >&2
+  exit 1
+fi
+VERSION_CODE="${BASH_REMATCH[2]}"
+VERSION_NAME="${BASH_REMATCH[3]}"
+SHA256="$(sha256sum < "$STAGE/$APK_NAME" | awk '{print $1}')"
 
 if [[ "$MODE" == "homelab" ]]; then
   APK_URL="${BASE_URL:-$HOMELAB_BASE_URL}"
   APK_URL="${APK_URL%/}/${APK_NAME}"
 elif [[ "$MODE" == "github" ]]; then
-  APK_URL="https://github.com/${REPO}/releases/download/v${VERSION_NAME}/${APK_NAME}"
+  # Keep release tags stable even when the APK display name contains spaces or '#'.
+  MAJOR_VER="$(grep -E '^\s*final def version\s*=' build.gradle | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+  TAG="v${MAJOR_VER}.Dev.($(git rev-parse --short=7 HEAD))"
+  APK_URL="https://github.com/${REPO}/releases/download/${TAG}/${APK_NAME}"
 elif [[ -n "$BASE_URL" ]]; then
   APK_URL="${BASE_URL%/}/${APK_NAME}"
 else
@@ -116,16 +124,31 @@ else
   APK_URL="http://${HOST_IP}:${PORT}/${APK_NAME}"
 fi
 
-cat > "$DIST_DIR/update.json" <<EOF
-{
-  "versionCode": ${VERSION_CODE},
-  "versionName": "${VERSION_NAME}",
-  "apkUrl": "${APK_URL}",
-  "sha256": "${SHA256}",
-  "notes": "${NOTES:-Release v${VERSION_NAME}}"
-}
-EOF
+python3 - "$VERSION_CODE" "$VERSION_NAME" "$APK_URL" "$SHA256" "${NOTES:-Release v${VERSION_NAME}}" > "$STAGE/update.json" <<'PY'
+import json
+import sys
 
+code, name, url, digest, notes = sys.argv[1:]
+json.dump({"versionCode": int(code), "versionName": name, "apkUrl": url,
+           "sha256": digest, "notes": notes}, sys.stdout, indent=2)
+print()
+PY
+
+DIST_DIR="$ROOT_DIR/dist"
+APK_DST="$DIST_DIR/$APK_NAME"
+if [[ -L "$DIST_DIR" || ( -e "$DIST_DIR" && ! -d "$DIST_DIR" ) ]]; then
+  echo "Error: Expected a regular distribution directory at $DIST_DIR" >&2
+  exit 1
+fi
+for target in "$APK_DST" "$DIST_DIR/update.json"; do
+  if [[ -L "$target" || ( -e "$target" && ! -f "$target" ) ]]; then
+    echo "Error: Unsafe distribution target: $target" >&2
+    exit 1
+  fi
+done
+mkdir -p "$DIST_DIR"
+mv -T "$STAGE/$APK_NAME" "$APK_DST"
+mv -T "$STAGE/update.json" "$DIST_DIR/update.json"
 echo "Generated $DIST_DIR/update.json (sha256: $SHA256)"
 
 if [[ "$MODE" == "homelab" ]]; then
@@ -133,7 +156,6 @@ if [[ "$MODE" == "homelab" ]]; then
   scp "$APK_DST" "$DIST_DIR/update.json" "${HOMELAB_HOST}:${HOMELAB_DIR}/"
   echo "Published! Live OTA feed: ${APK_URL%/*}/update.json"
 elif [[ "$MODE" == "github" ]]; then
-  TAG="v${VERSION_NAME}"
   echo "Publishing GitHub Release ${TAG} to ${REPO}..."
   if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$TAG" "$APK_DST" "$DIST_DIR/update.json" --clobber --repo "$REPO"
