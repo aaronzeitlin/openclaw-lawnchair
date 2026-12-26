@@ -1,6 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdRoster
+import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 import com.zeitlinfamily.openclawlauncher.runtime.resolveChatTarget
 import org.junit.Assert.*
@@ -30,5 +32,46 @@ class AgentPanelTest {
         assertEquals(regular.key, resolveChatTarget("hello", "owner", null, agents, sessions)?.sessionKey)
         assertNull(resolveChatTarget("hello", "owner", cron.key, agents, sessions))
         assertNull(resolveChatTarget("@owner-email hello", "owner", regular.key, agents, sessions))
+    }
+
+    @Test fun activityPrioritizesLiveAndUnreadWithoutDuplicatingChats() {
+        val older = regular.copy(key = "agent:owner:dashboard:a", unread = true, updatedAtMs = 1)
+        val live = older.copy(key = "agent:owner:dashboard:b")
+        val all = buildAgentPanel(agents, listOf(cron, regular, older, live, older), setOf(live.key)).activity
+        val groups = all.activityGroups(ActivityFilter.ALL)
+        assertEquals(listOf("Live now", "Unread", "Recent"), groups.map { it.first })
+        assertEquals(listOf(live, older, cron, regular), groups.flatMap { it.second }.map { it.session })
+        assertEquals(listOf(cron), all.activityGroups(ActivityFilter.BACKGROUND).flatMap { it.second }.map { it.session })
+        assertEquals(3, all.activityGroups(ActivityFilter.CHATS).flatMap { it.second }.size)
+    }
+
+    @Test fun readableLabelsHideTransportAndAutomationIds() {
+        val auto = cron.copy(label = "Automation: resident-owner-sterling", topic = "Friday strategy memo")
+        assertEquals("Friday strategy memo", auto.forDisplay(emptyList()).topic)
+        assertEquals("", auto.copy(topic = "").forDisplay(emptyList()).topic)
+        val dm = regular.copy(label = "Telegram - Individual", topic = "Weekend trip", preview = "[Plan](https://example.org)")
+        val row = dm.forDisplay(emptyList())
+        assertEquals("Telegram direct", row.channelName)
+        assertEquals("Weekend trip", row.displayTitle())
+        assertEquals("Plan", row.preview)
+        assertEquals("", regular.copy(preview = "{\"tool\":{").forDisplay(emptyList()).preview)
+        assertNull(regular.copy(label = "telegram:123456789").visibleLabel())
+        assertNull(regular.copy(label = regular.key).visibleLabel())
+    }
+
+    @Test fun titlesEvolveWithSubjectAndRespectUserLabelsAndNativeNames() {
+        fun user(text: String) = OpenClawMessage(text, MessageRole.USER, text)
+        val first = listOf(user("Can you review the Civic Sound architecture?"), user("Yes, approved, continue!"))
+        val session = regular.copy(topic = "Civic Sound architecture review")
+        assertEquals("Review the Civic Sound architecture", regular.forDisplay(first).displayTitle())
+        assertEquals(session.topic, session.forDisplay(first + user("Change the architecture plan")).topic)
+        val latest = first + user("Now plan the weekend hike") + user("yes") +
+            OpenClawMessage("tools", MessageRole.TOOL, "internal") +
+            OpenClawMessage("answer", MessageRole.ASSISTANT, "I can look up trail conditions.")
+        val evolved = session.forDisplay(latest)
+        assertEquals("Plan the weekend hike", evolved.topic)
+        assertEquals(session.key, evolved.key)
+        assertEquals("Pinned title", session.copy(label = "Pinned title").forDisplay(latest).topic)
+        assertEquals("Civic Sound architecture review", session.topic)
     }
 }

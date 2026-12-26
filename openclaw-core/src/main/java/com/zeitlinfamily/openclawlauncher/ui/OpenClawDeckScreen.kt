@@ -336,7 +336,9 @@ fun OpenClawMinusOneScreen(
                                 connection = openClawConnection,
                                 agents = agents,
                                 selectedAgentId = selectedAgentId,
-                                sessions = sessions,
+                                sessions = remember(sessions, messagesBySession) {
+                                    sessions.map { it.forDisplay(messagesBySession[it.key].orEmpty()) }
+                                },
                                 activeSessionKey = activeSessionKey,
                                 messages = messages,
                                 streamingText = streaming,

@@ -88,9 +88,25 @@ class OpenClawGatewayClientTest {
                         "agents.list" -> webSocket.send(
                             """{"type":"res","id":"$id","ok":true,"payload":{"agents":[{"id":"owner","name":"Space Ghost"},{"id":"household-group","name":"Rosie"}]}}"""
                         )
-                        "sessions.list" -> webSocket.send(
-                            """{"type":"res","id":"$id","ok":true,"payload":{"sessions":[{"key":"agent:owner:main","agentId":"owner","label":"Main"}]}}"""
-                        )
+                        "sessions.list" -> {
+                            val params = frame["params"]!!.jsonObject
+                            val include = params["includeLastMessage"]?.jsonPrimitive?.content == "true"
+                            val extra = if (include) {
+                                assertEquals("true", params["includeDerivedTitles"]!!.jsonPrimitive.content)
+                                ""","derivedTitle":"Trip planning","lastMessagePreview":"Packing list" """
+                            } else ""
+                            webSocket.send(
+                                """{"type":"res","id":"$id","ok":true,"payload":{"sessions":[{"key":"agent:owner:main","agentId":"owner","label":"Main"$extra}]}}"""
+                            )
+                        }
+                        "sessions.subscribe" -> {
+                            assertEquals("false", frame["params"]!!.jsonObject["includeMessageBodies"]!!.jsonPrimitive.content)
+                            webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"subscribed":true}}""")
+                        }
+                        "sessions.create" -> {
+                            assertTrue("label" !in frame["params"]!!.jsonObject)
+                            webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"key":"agent:owner:dashboard:test","sessionId":"active"}}""")
+                        }
                         "exec.approval.list" -> webSocket.send(
                             """{"type":"res","id":"$id","ok":true,"payload":{"approvals":[]}}"""
                         )
@@ -108,6 +124,8 @@ class OpenClawGatewayClientTest {
                             ]}}"""
                         )
                         "chat.send" -> {
+                            webSocket.send("""{"type":"event","event":"sessions.changed","payload":{"reason":"chat.title","sessionKey":"agent:owner:dashboard:test","sessionId":"active","session":{"displayName":"Architecture review"}}}""")
+                            webSocket.send("""{"type":"event","event":"sessions.changed","payload":{"reason":"chat.title","sessionKey":"agent:owner:dashboard:test","sessionId":"stale","displayName":"Other thread"}}""")
                             webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"status":"started"}}""")
                             webSocket.send("""{"type":"event","event":"exec.approval.requested","payload":{"id":"appr-1","request":{"command":"openclaw-tmux-agent launch codex /home/az/Dev/lab fix","agentId":"owner","nodeId":"nacho-idea","cwd":"/home/az/Dev/lab"}}}""")
                             webSocket.send("""{"type":"event","event":"agent","payload":{"sessionKey":"agent:owner:main","stream":"tool","data":{"name":"archive","result":"private payload"}}}""")
@@ -135,10 +153,15 @@ class OpenClawGatewayClientTest {
             delay(150)
             assertEquals(listOf("owner", "household-group"), client.agents.value.map { it.id })
 
+            val summary = client.refreshSessions(includePreviews = true).getOrThrow().single()
+            assertEquals("Trip planning", summary.topic)
+            assertEquals("Packing list", summary.preview)
+            val created = client.createSession("owner").getOrThrow()
             val sendResult = client.sendMessage("owner", "agent:owner:main", "Hi")
             assertTrue(sendResult.isSuccess)
             delay(150)
 
+            assertEquals("Architecture review", client.sessions.value.single { it.key == created.key }.topic)
             val msgs = client.messagesBySession.value["agent:owner:main"].orEmpty()
             assertEquals(3, msgs.size)
             assertEquals(MessageRole.TOOL, msgs[1].role)
