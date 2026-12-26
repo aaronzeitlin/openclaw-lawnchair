@@ -63,6 +63,24 @@ class TerminalInputTest {
         assertEquals(32, ScrollSteps(25).move(800f))
     }
 
+    @Test fun shortWheelDragsRegisterWithoutJitterOrAcceleratingLongDrags() {
+        for (direction in listOf(-1, 1)) {
+            val wheel = ScrollSteps(125, roundFirstStep = true)
+            assertEquals(0, wheel.move(60f * direction))
+            assertEquals(direction, wheel.move(12f * direction))
+            assertEquals(0, wheel.move(-14f * direction))
+            assertEquals(0, wheel.move(14f * direction))
+            assertEquals(direction, wheel.move(125f * direction))
+            assertEquals(-direction, wheel.move(-142f * direction))
+            assertEquals(6 * direction, ScrollSteps(125, roundFirstStep = true).move(800f * direction))
+            assertEquals(6 * direction, ScrollSteps(125, roundFirstStep = true).let { steps ->
+                List(80) { steps.move(10f * direction) }.sum()
+            })
+        }
+        // No premature history rows or synthetic arrow keys.
+        assertEquals(0, ScrollSteps(25).move(24f))
+    }
+
     @Test fun keyboardSwipeRequiresClearUpwardIntent() {
         assertTrue(opensKeyboard(8f, -54f, 24f))
         assertFalse(opensKeyboard(1f, -8f, 24f))

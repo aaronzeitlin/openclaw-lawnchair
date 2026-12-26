@@ -10,14 +10,21 @@ import com.termux.terminal.TerminalEmulator
 import com.termux.view.TerminalView
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 // tmux copy mode scrolls five lines per wheel notch. Keep the distance in
-// pixels until a whole step is available, independent of touch sampling rate.
-internal class ScrollSteps(val pixels: Int) {
+// pixels across motion events, independent of touch sampling rate.
+internal class ScrollSteps(val pixels: Int, private var roundFirstStep: Boolean = false) {
     private var remainder = 0f
 
     fun move(delta: Float): Int {
         remainder += delta
+        // Wheel notches span five lines. Register the first at half a notch,
+        // then require a full notch so tremor cannot oscillate between rows.
+        if (roundFirstStep && abs(remainder) >= pixels / 2f) {
+            remainder += remainder.sign * (pixels / 2f)
+            roundFirstStep = false
+        }
         val count = (remainder / pixels).toInt()
         remainder -= count * pixels
         return count
@@ -71,7 +78,7 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
             startY = event.y
             lastY = startY
             val row = (view.getPointY(1) - view.getPointY(0)).coerceAtLeast(1)
-            steps = ScrollSteps(if (target == ScrollTarget.WHEEL) row * 5 else row)
+            steps = if (target == ScrollTarget.WHEEL) ScrollSteps(row * 5, roundFirstStep = true) else ScrollSteps(row)
             val bottom = startY >= view.height - 64 * view.resources.displayMetrics.density
             keyboard = canOpenKeyboard && keyboardSwipeAllowed(view.topRow, target != ScrollTarget.HISTORY, bottom)
             velocity = VelocityTracker.obtain().apply { addMovement(event) }
@@ -116,6 +123,8 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
             val handled = claimed
             // Never send speculative cursor keys after the finger lifts.
             if (claimed && target != ScrollTarget.ARROWS) {
+                // Account for movement between the last MOVE and UP.
+                scroll(lastY - event.y)
                 tracker.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
                 val speed = -tracker.yVelocity
                 if (abs(speed) > config.scaledMinimumFlingVelocity) {
