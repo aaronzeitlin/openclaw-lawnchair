@@ -27,6 +27,7 @@ internal data class SessionUpdate(
         BackgroundActivity.WORKER -> "Background"
         null -> if (session.unread) "Unread chat" else "Chat"
     }
+    val source = session.channelName ?: if (kind == null) "Chat" else description
 }
 
 private val rosterOrder = HouseholdRoster.defaultAgents.map { it.id }
@@ -61,13 +62,28 @@ internal fun buildAgentPanel(
 
 internal enum class ActivityFilter(val title: String) { ALL("All"), CHATS("Chats"), BACKGROUND("Background") }
 
-internal fun List<SessionUpdate>.activityGroups(filter: ActivityFilter): List<Pair<String, List<SessionUpdate>>> {
+private val searchWhitespace = Regex("""\s+""")
+
+internal fun List<SessionUpdate>.activityGroups(
+    filter: ActivityFilter,
+    query: String = ""
+): List<Pair<String, List<SessionUpdate>>> {
+    val terms = query.trim().split(searchWhitespace).filter { it.isNotEmpty() }
     val visible = when (filter) {
         ActivityFilter.ALL -> this
         ActivityFilter.CHATS -> filter { it.kind == null }
         ActivityFilter.BACKGROUND -> filter { it.kind != null }
     }
-    val (live, remaining) = visible.partition { it.streaming }
+    // Match only text already shown in the feed, never session IDs or raw labels.
+    val matches = if (terms.isEmpty()) visible else visible.filter { update ->
+        terms.all { term ->
+            update.agent.displayName.contains(term, ignoreCase = true) ||
+                update.session.topic.contains(term, ignoreCase = true) ||
+                update.session.preview.contains(term, ignoreCase = true) ||
+                update.source.contains(term, ignoreCase = true)
+        }
+    }
+    val (live, remaining) = matches.partition { it.streaming }
     val (unread, recent) = remaining.partition { it.session.unread }
     return listOf("Live now" to live, "Unread" to unread, "Recent" to recent).filter { it.second.isNotEmpty() }
 }
