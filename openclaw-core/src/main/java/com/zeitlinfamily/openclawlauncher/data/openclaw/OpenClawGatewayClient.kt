@@ -146,11 +146,7 @@ class OpenClawGatewayClient(
         val wsUrl = normalizeWebSocketUrl(rawUrl)
         val trimmedCred = credential.trim()
         if (wsUrl.isBlank() || (authMode != OpenClawAuthMode.NONE && trimmedCred.isBlank())) {
-            disconnect(clearState = false)
-            _connectionState.value = GatewayConnectionState(
-                status = GatewayConnectionStatus.DISCONNECTED,
-                detail = if (wsUrl.isBlank()) "Gateway URL not set" else "Sign-in required"
-            )
+            requireSignIn(if (wsUrl.isBlank()) "Gateway URL not set" else "Sign-in required")
             return
         }
 
@@ -172,6 +168,7 @@ class OpenClawGatewayClient(
         failPending("Disconnected")
         if (clearState) {
             currentCredential = ""
+            _agents.value = HouseholdRoster.defaultAgents.take(9)
             _sessions.value = emptyList()
             _messagesBySession.value = emptyMap()
             _streamingBySession.value = emptyMap()
@@ -183,10 +180,20 @@ class OpenClawGatewayClient(
         }
     }
 
+    internal fun requireSignIn(detail: String = "Sign in again") {
+        disconnect(clearState = true)
+        _connectionState.value = GatewayConnectionState(
+            status = GatewayConnectionStatus.ERROR,
+            detail = detail,
+            requiresSignIn = true
+        )
+    }
+
     private fun openSocket() {
         val previous = socket
         socket = null
         previous?.cancel()
+        failPending("Reconnecting")
         reconnectJob?.cancel()
 
         _connectionState.value = GatewayConnectionState(
@@ -226,6 +233,7 @@ class OpenClawGatewayClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (socket !== webSocket) return
+                socket = null
                 val code = response?.code
                 val msg = when (code) {
                     401, 403 -> "Authentication required (HTTP $code)"
@@ -234,24 +242,29 @@ class OpenClawGatewayClient(
                 failPending(msg)
                 _connectionState.value = GatewayConnectionState(
                     status = GatewayConnectionStatus.ERROR,
-                    detail = msg
+                    detail = if (code == 401 || code == 403) "Checking sign-in…" else "Reconnecting…"
                 )
                 if (code == 401 || code == 403) {
                     shouldReconnect = false
                     reconnectJob?.cancel()
-                    onAuthFailure?.invoke(code)
+                    onAuthFailure?.invoke(code) ?: requireSignIn()
                 } else {
                     scheduleReconnect()
                 }
             }
 
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket !== webSocket) return
+                socket = null
                 failPending("Socket closed: $reason")
                 if (shouldReconnect) {
                     _connectionState.value = GatewayConnectionState(
                         status = GatewayConnectionStatus.DISCONNECTED,
-                        detail = reason.ifBlank { "Connection closed" }
+                        detail = "Reconnecting…"
                     )
                     scheduleReconnect()
                 }
@@ -301,12 +314,23 @@ class OpenClawGatewayClient(
                         refreshPendingApprovals()
                     }
                 } else {
-                    val errMsg = frame["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
-                        ?: "Handshake rejected"
+                    val error = frame["error"] as? JsonObject
+                    val code = error?.get("code")?.jsonPrimitive?.contentOrNull
+                    val reason = (error?.get("details") as? JsonObject)?.get("code")?.jsonPrimitive?.contentOrNull
+                    val rejected = code == "UNAUTHORIZED" || reason in setOf(
+                        "AUTH_TOKEN_MISSING", "AUTH_TOKEN_MISMATCH", "AUTH_PASSWORD_MISSING",
+                        "AUTH_PASSWORD_MISMATCH", "AUTH_DEVICE_TOKEN_MISMATCH", "AUTH_TOKEN_INVALID"
+                    )
+                    socket = null
+                    webSocket.cancel()
                     _connectionState.value = GatewayConnectionState(
                         status = GatewayConnectionStatus.ERROR,
-                        detail = errMsg
+                        detail = if (rejected) "Checking sign-in…" else "Handshake failed · reconnecting…"
                     )
+                    if (rejected) {
+                        shouldReconnect = false
+                        onAuthFailure?.invoke(401) ?: requireSignIn()
+                    } else scheduleReconnect()
                 }
                 return
             }
@@ -430,6 +454,9 @@ class OpenClawGatewayClient(
     }
 
     suspend fun rpc(method: String, params: JsonObject = buildJsonObject {}): Result<JsonObject> {
+        if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED) {
+            return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
+        }
         val activeSocket = socket
             ?: return Result.failure(IllegalStateException("Not connected to OpenClaw Gateway"))
 
@@ -499,7 +526,8 @@ class OpenClawGatewayClient(
                     label = obj["label"]?.jsonPrimitive?.contentOrNull
                         ?: obj["title"]?.jsonPrimitive?.contentOrNull
                         ?: "",
-                    updatedAtMs = obj["updatedAtMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    updatedAtMs = obj["updatedAtMs"]?.jsonPrimitive?.longOrNull
+                        ?: obj["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
                     unread = obj["unread"]?.jsonPrimitive?.booleanOrNull == true,
                     pinned = obj["pinned"]?.jsonPrimitive?.booleanOrNull == true
                 )
@@ -573,11 +601,14 @@ class OpenClawGatewayClient(
         sessionKey: String?,
         text: String
     ): Result<String> {
+        if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED) {
+            return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
+        }
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return Result.failure(IllegalArgumentException("Empty message"))
 
         val targetKey = sessionKey ?: run {
-            val existing = _sessions.value.firstOrNull { it.agentId == agentId }
+            val existing = _sessions.value.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }
             existing?.key ?: createSession(agentId, trimmed.take(36)).getOrElse {
                 return Result.failure(it)
             }.key
@@ -705,6 +736,7 @@ class OpenClawGatewayClient(
     }
 
     private fun failPending(reason: String) {
+        _streamingBySession.value = emptyMap()
         val err = IllegalStateException(reason)
         pending.values.forEach { it.completeExceptionally(err) }
         pending.clear()

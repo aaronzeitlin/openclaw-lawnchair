@@ -21,7 +21,8 @@ data class GatewayConnectionState(
     val status: GatewayConnectionStatus = GatewayConnectionStatus.DISCONNECTED,
     val detail: String = "Not configured",
     val protocolVersion: Int? = null,
-    val isDemoMode: Boolean = false
+    val isDemoMode: Boolean = false,
+    val requiresSignIn: Boolean = false
 )
 
 @Serializable

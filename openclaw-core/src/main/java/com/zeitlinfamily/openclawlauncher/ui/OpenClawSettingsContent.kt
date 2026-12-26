@@ -64,6 +64,8 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawConfigPatch
+import com.zeitlinfamily.openclawlauncher.runtime.changesGateway
+import com.zeitlinfamily.openclawlauncher.runtime.changesHome
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
@@ -127,7 +129,7 @@ fun OpenClawSettingsContent(
         }
         val cleanClient = openClawOidcClientId.trim()
         if (cleanClient.isNotEmpty()) {
-            val authUrl = runtime.startOpenClawPkceSignIn(openClawOidcIssuer, cleanClient)
+            val authUrl = runtime.startOpenClawPkceSignIn(openClawOidcIssuer, cleanClient, openClawUrl)
             if (authUrl != null) {
                 runCatching {
                     val customTabsIntent = CustomTabsIntent.Builder().build()
@@ -172,44 +174,47 @@ fun OpenClawSettingsContent(
     }
 
     fun saveAdvanced() {
-        runtime.saveConfigPatch(
-            OpenClawConfigPatch(
-                openClawUrl = openClawUrl,
-                openClawAuthMode = authMode,
-                openClawCredential = openClawCred,
-                openClawOidcIssuer = openClawOidcIssuer,
-                openClawOidcClientId = openClawOidcClientId,
-                defaultAgentId = defaultAgentId,
-                homeAssistantUrl = haUrl,
-                homeAssistantToken = haToken,
-                sshHost = sshHost,
-                sshAlias = sshAlias,
-                sshUser = sshUser,
-                sshPassword = sshPassword,
-                sshPrivateKey = sshPrivateKey,
-                updateFeedUrl = updateFeedUrl,
-                demoMode = demoMode
-            )
+        val target = OpenClawConfigPatch(
+            openClawUrl = openClawUrl,
+            openClawAuthMode = authMode,
+            openClawCredential = openClawCred,
+            openClawOidcIssuer = openClawOidcIssuer,
+            openClawOidcClientId = openClawOidcClientId,
+            defaultAgentId = defaultAgentId,
+            homeAssistantUrl = haUrl,
+            homeAssistantToken = haToken,
+            sshHost = sshHost,
+            sshAlias = sshAlias,
+            sshUser = sshUser,
+            sshPassword = sshPassword,
+            sshPrivateKey = sshPrivateKey,
+            updateFeedUrl = updateFeedUrl,
+            demoMode = demoMode
         )
-        runtime.showBanner("Saved")
+        runtime.saveConfigPatch(target)
+        runtime.showBanner(if (target.changesGateway(config) || target.changesHome(config)) {
+            "Connection changed. Sign in again for that service."
+        } else "Saved")
     }
 
     val clawConnected = !config.demoMode && openClawConnection.status == GatewayConnectionStatus.CONNECTED
     val clawHasAuth = config.openClawCredential.isNotBlank() || config.openClawRefreshToken.isNotBlank()
+    val clawConfigured = !config.demoMode && !openClawConnection.requiresSignIn
     val clawStatus = when {
         config.demoMode -> "Preview mode"
         clawConnected -> "Connected"
-        openClawConnection.status == GatewayConnectionStatus.CONNECTING -> "Connecting…"
-        else -> "Not signed in"
+        clawConfigured -> "Reconnecting…"
+        else -> "Sign in required"
     }
 
     val haConnected = !config.demoMode && haConnection.status == HaConnectionStatus.CONNECTED
     val haHasAuth = config.homeAssistantToken.isNotBlank() || config.homeAssistantRefreshToken.isNotBlank()
+    val haConfigured = !config.demoMode && !haConnection.requiresSignIn
     val haStatus = when {
         config.demoMode -> "Preview mode"
         haConnected -> "Connected"
-        haConnection.status == HaConnectionStatus.CONNECTING -> "Connecting…"
-        else -> "Not signed in"
+        haConfigured -> "Reconnecting…"
+        else -> "Sign in required"
     }
 
     val updateNotes = when (val state = updateState) {
@@ -278,9 +283,9 @@ fun OpenClawSettingsContent(
                         status = clawStatus,
                         connected = clawConnected,
                         accent = LauncherColors.OpenClawCyan,
-                        primaryLabel = if (clawConnected) "Reconnect" else if (openClawOidcClientId.isNotBlank()) "Sign in with Passkey" else "Sign in",
+                        primaryLabel = if (clawConfigured) "Reconnect" else if (openClawOidcClientId.isNotBlank()) "Sign in with Passkey" else "Sign in",
                         showSignOut = clawHasAuth,
-                        onPrimary = if (clawConnected) runtime::reconnectAll else ::triggerOpenClawSignIn,
+                        onPrimary = if (clawConfigured) runtime::reconnectOpenClaw else ::triggerOpenClawSignIn,
                         onSignOut = runtime::clearOpenClawAuth
                     )
 
@@ -289,9 +294,9 @@ fun OpenClawSettingsContent(
                         status = haStatus,
                         connected = haConnected,
                         accent = LauncherColors.HomeEmerald,
-                        primaryLabel = if (haConnected) "Reconnect" else "Sign in",
+                        primaryLabel = if (haConfigured) "Reconnect" else "Sign in",
                         showSignOut = haHasAuth,
-                        onPrimary = if (haConnected) runtime::reconnectAll else ::triggerHaSignIn,
+                        onPrimary = if (haConfigured) runtime::reconnectHomeAssistant else ::triggerHaSignIn,
                         onSignOut = runtime::clearHomeAssistantAuth
                     )
 

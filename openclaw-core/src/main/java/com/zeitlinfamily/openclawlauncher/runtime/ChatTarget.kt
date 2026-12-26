@@ -1,6 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.runtime
 
 import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdRoster
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 
@@ -18,12 +20,12 @@ internal fun resolveChatTarget(
         HouseholdRoster.matchByHandleOrId(handle.drop(1), agents)
     } else null
     val agentId = mentioned?.id ?: selectedAgentId
-    if (agents.none { it.id == agentId }) return null
+    if (agents.none { it.id == agentId && !it.isWorker }) return null
     val session = if (agentId == selectedAgentId && activeSessionKey != null) {
-        if (sessions.none { it.key == activeSessionKey && it.agentId == agentId }) return null
+        if (sessions.none { it.key == activeSessionKey && it.agentId == agentId && !it.isBackgroundSession }) return null
         activeSessionKey
     } else {
-        sessions.firstOrNull { it.agentId == agentId }?.key
+        sessions.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }?.key
     }
     return ChatTarget(agentId, session, if (mentioned == null) text else text.substringAfter(' ').trim())
 }

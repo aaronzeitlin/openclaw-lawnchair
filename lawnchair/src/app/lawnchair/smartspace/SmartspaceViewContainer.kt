@@ -40,6 +40,7 @@ class SmartspaceViewContainer @JvmOverloads constructor(
             true
         }
         addView(smartspaceView)
+        if (!previewMode) addHomeShortcuts(smartspaceView)
     }
 
     private fun openOptions() {

@@ -1,0 +1,202 @@
+package com.zeitlinfamily.openclawlauncher.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
+import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
+import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
+import java.text.DateFormat
+import java.util.Date
+
+internal enum class AgentSheet { AGENTS, ACTIVITY }
+
+@Composable
+internal fun AgentPanelButton(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = LauncherColors.Surface,
+        border = BorderStroke(1.dp, LauncherColors.Border)
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Text(label, color = accent, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AgentSheetContent(
+    sheet: AgentSheet,
+    directory: AgentPanel,
+    selectedAgentId: String,
+    connection: GatewayConnectionState,
+    approvals: List<ExecApprovalRequest>,
+    onDismiss: () -> Unit,
+    onSelectAgent: (String) -> Unit,
+    onSelectSession: (OpenClawSession) -> Unit,
+    onResolveApproval: (ExecApprovalRequest, ExecApprovalDecision) -> Unit
+) {
+    val connected = connection.status == GatewayConnectionStatus.CONNECTED
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = LauncherColors.SolidObsidian
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (sheet == AgentSheet.AGENTS) {
+                val sections = listOf(
+                    "Talk to" to directory.frequent,
+                    "Specialists" to directory.specialists,
+                    "Background only" to directory.workers
+                )
+                if (sections.all { it.second.isEmpty() }) item { PanelHeading("No agents available") }
+                sections.forEach { (title, group) ->
+                    if (group.isNotEmpty()) {
+                        item { PanelHeading(title) }
+                        items(group, key = { it.id }) { agent ->
+                            val active = agent.id == selectedAgentId
+                            val interactive = group !== directory.workers && connected
+                            AgentRow(
+                                agent = agent,
+                                heading = agent.displayName,
+                                detail = agent.roleSummary.ifBlank { agent.destination },
+                                active = active,
+                                onClick = if (interactive) ({ onSelectAgent(agent.id) }) else null
+                            )
+                        }
+                    }
+                }
+            } else {
+                if (connection.isDemoMode || !connected) {
+                    item {
+                        PanelHeading(if (connection.isDemoMode) "Demo activity" else "Offline · last known activity")
+                    }
+                }
+                if (approvals.isNotEmpty()) {
+                    item { PanelHeading("Needs your approval") }
+                    items(approvals, key = { "approval:${it.id}" }) { approval ->
+                        ExecApprovalCard(approval, connected) { onResolveApproval(approval, it) }
+                    }
+                }
+                if (directory.activity.isEmpty()) item { PanelHeading("No session updates available") }
+                val (background, chats) = directory.activity.partition { it.kind != null }
+                listOf("Automations & subagents" to background, "Recent chats" to chats).forEach { (title, group) ->
+                    if (group.isNotEmpty()) {
+                        item { PanelHeading(title) }
+                        items(group, key = { "session:${it.session.key}" }) { update ->
+                            val session = update.session
+                            val status = listOfNotNull(
+                                update.description,
+                                if (update.streaming) "Streaming" else session.updateTime()
+                            ).joinToString(" · ")
+                            AgentRow(
+                                agent = update.agent,
+                                heading = listOfNotNull(update.agent.displayName, session.visibleLabel())
+                                    .joinToString(" · "),
+                                detail = status,
+                                active = update.streaming || session.unread,
+                                onClick = if (connected && update.kind == null) ({ onSelectSession(session) }) else null
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelHeading(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = LauncherColors.TextPrimary,
+        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun AgentRow(
+    agent: OpenClawAgent,
+    heading: String,
+    detail: String,
+    active: Boolean,
+    onClick: (() -> Unit)?
+) {
+    val accent = Color(agent.accentHex)
+    Surface(
+        onClick = { onClick?.invoke() },
+        enabled = onClick != null,
+        modifier = Modifier.fillMaxWidth(),
+        color = if (active) accent.copy(alpha = 0.14f) else LauncherColors.Surface,
+        shape = RoundedCornerShape(14.dp),
+        border = if (active) BorderStroke(1.dp, accent.copy(alpha = 0.6f)) else null
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(
+                text = heading,
+                color = accent,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = detail,
+                color = LauncherColors.TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun OpenClawSession.updateTime() = updatedAtMs.takeIf { it > 0L }?.let {
+    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))
+}
+
+internal fun OpenClawSession.displayTitle() = visibleLabel() ?: updateTime() ?: "Conversation"

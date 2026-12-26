@@ -243,6 +243,7 @@ class OpenClawRightOverlayManager(
     override fun onOverlayMotionEvent(ev: MotionEvent, scrollProgress: Float) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (!isVisible) OpenClawRuntime.getInstance(launcher).selectDeckTab(OpenClawDeckTab.HOME_ASSISTANT)
                 cancelAnimator()
                 lastFlingVelocity = 0f
                 val view = ensureOverlayView()

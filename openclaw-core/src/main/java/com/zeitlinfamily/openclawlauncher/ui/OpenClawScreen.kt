@@ -1,7 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.Icon
@@ -39,14 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -55,11 +56,15 @@ import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun OpenClawScreen(
@@ -78,7 +83,9 @@ fun OpenClawScreen(
     onSendMessage: (String, (Boolean) -> Unit) -> Unit,
     onAbort: () -> Unit,
     onVoiceInput: (() -> Unit)? = null,
-    onShowToast: (String) -> Unit = {}
+    onShowToast: (String) -> Unit = {},
+    streamingSessionKeys: Set<String> = emptySet(),
+    onRefreshActivity: () -> Unit = {}
 ) {
     // Memory only. Never persist a draft in the Activity saved-state bundle.
     val drafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, String>() }
@@ -93,7 +100,44 @@ fun OpenClawScreen(
         agents.firstOrNull { it.id == selectedAgentId }
     }
     val agentSessions = remember(sessions, selectedAgentId) {
-        sessions.filter { it.agentId == selectedAgentId }
+        sessions.filter { it.agentId == selectedAgentId && !it.isBackgroundSession }
+    }
+    val connected = connection.status == GatewayConnectionStatus.CONNECTED
+    val canChat = connected && currentAgent != null && !currentAgent.isWorker
+    val canSend = canChat && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
+    var panel by remember(connection.isDemoMode) { mutableStateOf<AgentSheet?>(null) }
+    val directory = remember(agents, sessions, streamingSessionKeys, connected) {
+        buildAgentPanel(agents, sessions, if (connected) streamingSessionKeys else emptySet())
+    }
+    val approvals = pendingApprovals
+    val unread = directory.activity.count { it.session.unread }
+    val activityLabel = when {
+        approvals.isNotEmpty() -> "Review (${approvals.size})"
+        unread > 0 -> "Activity ($unread)"
+        else -> "Activity"
+    }
+    val activityColor = when {
+        approvals.isNotEmpty() -> LauncherColors.AlertCoral
+        directory.activity.any { it.streaming } -> LauncherColors.HomeEmerald
+        unread > 0 -> LauncherColors.OpenClawCyan
+        else -> LauncherColors.TextSecondary
+    }
+    panel?.let { sheet ->
+        AgentSheetContent(
+            sheet = sheet,
+            directory = directory,
+            selectedAgentId = selectedAgentId,
+            connection = connection,
+            approvals = approvals,
+            onDismiss = { panel = null },
+            onSelectAgent = { panel = null; onSelectAgent(it) },
+            onSelectSession = { panel = null; onSelectSession(it) },
+            onResolveApproval = { approval, decision ->
+                if (connected && (approval.expiresAtMs <= 0L || approval.expiresAtMs > System.currentTimeMillis())) {
+                    onResolveApproval(approval, decision)
+                }
+            }
+        )
     }
 
     val hasStreaming = !streamingText.isNullOrBlank()
@@ -109,7 +153,7 @@ fun OpenClawScreen(
 
     fun sendDraft(prompt: String? = null) {
         val text = prompt ?: drafts[conversation].orEmpty()
-        if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || currentAgent == null) return
+        if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || !canSend) return
         pending[conversation] = true
         onSendMessage(text) { accepted ->
             pending.remove(conversation)
@@ -160,7 +204,7 @@ fun OpenClawScreen(
                                         border = BorderStroke(1.dp, LauncherColors.Border),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable(enabled = !sending) { sendDraft(prompt) }
+                                            .clickable(enabled = !sending && canSend) { sendDraft(prompt) }
                                     ) {
                                         Text(
                                             text = prompt,
@@ -198,16 +242,6 @@ fun OpenClawScreen(
             }
         }
 
-        // Bottom thumb-zone controls: Exec Approval, Session Switcher, Resident Picker, Composer
-        if (pendingApprovals.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            ExecApprovalCard(
-                approval = pendingApprovals.first(),
-                queueSize = pendingApprovals.size,
-                onDecision = { decision -> onResolveApproval(pendingApprovals.first(), decision) }
-            )
-        }
-
         if (agentSessions.size > 1) {
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(
@@ -223,10 +257,10 @@ fun OpenClawScreen(
                             1.dp,
                             if (active) LauncherColors.OpenClawCyan.copy(alpha = 0.5f) else LauncherColors.Border
                         ),
-                        modifier = Modifier.clickable { onSelectSession(session) }
+                        modifier = Modifier.clickable(enabled = connected) { onSelectSession(session) }
                     ) {
                         Text(
-                            text = session.label.ifBlank { session.key.substringAfterLast(':') },
+                            text = session.displayTitle(),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (active) LauncherColors.TextPrimary else LauncherColors.TextMuted,
                             maxLines = 1,
@@ -240,68 +274,31 @@ fun OpenClawScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Resident Picker + New Chat button in bottom thumb arc
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 4.dp)
+            AgentPanelButton(
+                "Agents", Icons.Rounded.Groups, LauncherColors.OpenClawCyan, Modifier.weight(1f)
+            ) { panel = AgentSheet.AGENTS }
+            AgentPanelButton(
+                activityLabel, Icons.Rounded.History, activityColor, Modifier.weight(1.12f)
             ) {
-                items(agents, key = { it.id }) { agent ->
-                    val selected = agent.id == selectedAgentId
-                    val accent = Color(agent.accentHex)
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) accent.copy(alpha = 0.22f) else LauncherColors.Surface,
-                        border = BorderStroke(1.dp, if (selected) accent else LauncherColors.Border),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { onSelectAgent(agent.id) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                            Text(
-                                text = agent.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) LauncherColors.TextPrimary else LauncherColors.TextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
+                panel = AgentSheet.ACTIVITY
+                if (connected && !connection.isDemoMode) onRefreshActivity()
             }
-
-            Surface(
-                shape = CircleShape,
-                color = LauncherColors.Surface,
-                border = BorderStroke(1.dp, LauncherColors.Border),
-                modifier = Modifier.size(34.dp)
-            ) {
-                IconButton(onClick = onNewSession, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.AddComment,
-                        contentDescription = "New conversation",
-                        tint = LauncherColors.OpenClawCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            IconButton(onClick = onNewSession, enabled = canChat) {
+                Icon(
+                    imageVector = Icons.Rounded.AddComment,
+                    contentDescription = "New conversation",
+                    tint = if (canChat) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Composer with right-side Mic + Send for right-handed thumb reach
         Surface(
@@ -320,7 +317,11 @@ fun OpenClawScreen(
                     onValueChange = { if (it.isEmpty()) drafts.remove(conversation) else drafts[conversation] = it },
                     placeholder = {
                         Text(
-                            text = "Message ${currentAgent?.displayName ?: "OpenClaw"}…",
+                            text = when {
+                                !connected -> "Offline · save a draft"
+                                !canSend -> "Choose a conversation"
+                                else -> "Message ${currentAgent?.displayName ?: "OpenClaw"}…"
+                            },
                             color = LauncherColors.TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -340,7 +341,7 @@ fun OpenClawScreen(
                 )
 
                 if (!streamingText.isNullOrBlank()) {
-                    IconButton(onClick = onAbort) {
+                    IconButton(onClick = onAbort, enabled = connected) {
                         Icon(
                             imageVector = Icons.Rounded.StopCircle,
                             contentDescription = "Stop",
@@ -349,7 +350,7 @@ fun OpenClawScreen(
                     }
                 } else {
                     if (onVoiceInput != null) {
-                        IconButton(onClick = onVoiceInput) {
+                        IconButton(onClick = onVoiceInput, enabled = canSend) {
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
                                 contentDescription = "Voice input",
@@ -359,12 +360,12 @@ fun OpenClawScreen(
                     }
                     IconButton(
                         onClick = { sendDraft() },
-                        enabled = draft.isNotBlank() && !sending && currentAgent != null
+                        enabled = draft.isNotBlank() && !sending && canSend
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Send",
-                            tint = if (draft.isNotBlank() && !sending && currentAgent != null) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
+                            tint = if (draft.isNotBlank() && !sending && canSend) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
                         )
                     }
                 }
@@ -374,9 +375,9 @@ fun OpenClawScreen(
 }
 
 @Composable
-private fun ExecApprovalCard(
+internal fun ExecApprovalCard(
     approval: ExecApprovalRequest,
-    queueSize: Int,
+    connected: Boolean,
     onDecision: (ExecApprovalDecision) -> Unit
 ) {
     Surface(
@@ -395,7 +396,11 @@ private fun ExecApprovalCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (queueSize > 1) "Exec Approval ($queueSize pending)" else "Exec Approval",
+                    text = when (approval.kind) {
+                        "plugin" -> "Plugin approval"
+                        "system-agent" -> "Agent approval"
+                        else -> "Exec approval"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = LauncherColors.AlertCoral
                 )
@@ -425,17 +430,13 @@ private fun ExecApprovalCard(
                     Text(
                         text = approval.command,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = LauncherColors.TextPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
+                        color = LauncherColors.TextPrimary
                     )
                     if (approval.cwd.isNotBlank()) {
                         Text(
                             text = approval.cwd,
                             style = MaterialTheme.typography.labelSmall,
                             color = LauncherColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 3.dp)
                         )
                     }
@@ -459,7 +460,7 @@ private fun ExecApprovalCard(
                             border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { onDecision(decision) }
+                                .clickable(enabled = connected) { onDecision(decision) }
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,

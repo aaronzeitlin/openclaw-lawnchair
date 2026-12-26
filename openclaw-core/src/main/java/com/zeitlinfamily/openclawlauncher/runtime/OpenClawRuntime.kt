@@ -1,6 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.runtime
 
 import com.termux.terminal.TerminalSession
+import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.termux.terminal.TerminalSessionClient
 import com.zeitlinfamily.openclawlauncher.data.tmux.LocalTerminalManager
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshTerminalManager
@@ -50,9 +52,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class OpenClawDeckTab(val label: String) {
     OPENCLAW("OpenClaw"),
@@ -92,7 +94,17 @@ class OpenClawRuntime private constructor(
     val sessions: StateFlow<List<OpenClawSession>> = openClaw.sessions
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = openClaw.messagesBySession
     val streamingBySession: StateFlow<Map<String, String>> = openClaw.streamingBySession
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val pendingApprovals: StateFlow<List<ExecApprovalRequest>> = openClaw.pendingApprovals
+        .transformLatest { requests ->
+            while (true) {
+                val now = System.currentTimeMillis()
+                val active = requests.filter { it.expiresAtMs <= 0L || it.expiresAtMs > now }
+                emit(active)
+                val next = active.map { it.expiresAtMs }.filter { it > now }.minOrNull() ?: break
+                delay(next - now)
+            }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     val haConnection: StateFlow<HaConnectionState> = homeAssistant.connectionState
     val haEntities: StateFlow<Map<String, HaEntity>> = homeAssistant.entities
@@ -166,8 +178,11 @@ class OpenClawRuntime private constructor(
     private var haRefreshTimerJob: Job? = null
     private var openClawRefreshJob: Job? = null
     private var haRefreshJob: Job? = null
-    private val openClawRefreshing = AtomicBoolean(false)
-    private val haRefreshing = AtomicBoolean(false)
+    // Only a rotation initiated by this runtime may carry the current snapshot forward.
+    private var rotatedClawCredential: String? = null
+    private var rotatedHaCredential: String? = null
+    private val _chatIdentity = MutableStateFlow(0)
+    internal val chatIdentity = _chatIdentity.asStateFlow()
     private var lastOpenClawReactiveRefreshMs: Long = 0L
     private var lastHaReactiveRefreshMs: Long = 0L
 
@@ -190,6 +205,8 @@ class OpenClawRuntime private constructor(
                 ) {
                     lastOpenClawReactiveRefreshMs = now
                     refreshOpenClawTokensAndReconnect(cfg)
+                } else if (!cfg.demoMode && openClawRefreshJob?.isActive != true) {
+                    openClaw.requireSignIn()
                 }
             }
         }
@@ -204,6 +221,8 @@ class OpenClawRuntime private constructor(
                 ) {
                     lastHaReactiveRefreshMs = now
                     refreshHomeAssistantTokensAndReconnect(cfg)
+                } else if (!cfg.demoMode && haRefreshJob?.isActive != true) {
+                    homeAssistant.requireSignIn()
                 }
             }
         }
@@ -218,14 +237,37 @@ class OpenClawRuntime private constructor(
                         _selectedAgentId.value = cfg.defaultAgentId
                     }
                     val demoChanged = prev == null || prev.demoMode != cfg.demoMode
-                    val clawChanged = demoChanged ||
-                        prev.openClawUrl != cfg.openClawUrl ||
+                    val clawTargetChanged = demoChanged || prev.openClawUrl != cfg.openClawUrl ||
                         prev.openClawAuthMode != cfg.openClawAuthMode ||
-                        prev.openClawCredential != cfg.openClawCredential
-                    val haChanged = demoChanged ||
-                        prev.homeAssistantUrl != cfg.homeAssistantUrl ||
-                        prev.homeAssistantToken != cfg.homeAssistantToken
-                    if (demoChanged && !cfg.demoMode) _activeSessionKey.value = null
+                        prev.openClawOidcIssuer != cfg.openClawOidcIssuer ||
+                        prev.openClawOidcClientId != cfg.openClawOidcClientId
+                    val clawChanged = clawTargetChanged || prev.openClawCredential != cfg.openClawCredential ||
+                        prev.openClawRefreshToken != cfg.openClawRefreshToken ||
+                        prev.openClawTokenExpiresAtMs != cfg.openClawTokenExpiresAtMs
+                    val haTargetChanged = demoChanged || prev.homeAssistantUrl != cfg.homeAssistantUrl
+                    val haChanged = haTargetChanged || prev.homeAssistantToken != cfg.homeAssistantToken ||
+                        prev.homeAssistantRefreshToken != cfg.homeAssistantRefreshToken ||
+                        prev.homeAssistantTokenExpiresAtMs != cfg.homeAssistantTokenExpiresAtMs
+                    if (prev != null && clawChanged) {
+                        openClawRefreshTimerJob?.cancel()
+                        if (clawTargetChanged || cfg.openClawCredential != rotatedClawCredential) {
+                            openClawRefreshJob?.cancel()
+                            openClaw.disconnect(clearState = true)
+                            _activeSessionKey.value = null
+                            _chatIdentity.value++
+                            lastOpenClawReactiveRefreshMs = 0L
+                        }
+                        rotatedClawCredential = null
+                    }
+                    if (prev != null && haChanged) {
+                        haRefreshTimerJob?.cancel()
+                        if (haTargetChanged || cfg.homeAssistantToken != rotatedHaCredential) {
+                            haRefreshJob?.cancel()
+                            homeAssistant.disconnect(clearState = true)
+                            lastHaReactiveRefreshMs = 0L
+                        }
+                        rotatedHaCredential = null
+                    }
                     if (cfg.demoMode) {
                         if (demoChanged) applyConnections(cfg)
                     } else {
@@ -272,28 +314,28 @@ class OpenClawRuntime private constructor(
     }
 
     private fun refreshOpenClawTokensAndReconnect(cfg: OpenClawConfig) {
-        if (!openClawRefreshing.compareAndSet(false, true)) return
+        if (openClawRefreshJob?.isActive == true) return
         openClawRefreshTimerJob?.cancel()
         openClawRefreshJob = scope.launch {
-            try {
+            retryTokenRefresh {
                 openClawAuthManager.refreshTokens(
                     issuerUrl = cfg.openClawOidcIssuer,
                     clientId = cfg.openClawOidcClientId,
                     refreshToken = cfg.openClawRefreshToken
-                ).onSuccess { tokens ->
-                    // Saving to repository emits on configFlow which triggers a single connect + timer
-                    configRepository.saveOpenClawOidcTokens(
-                        idToken = tokens.idToken,
-                        refreshToken = tokens.refreshToken,
-                        expiresAtMs = tokens.expiresAtMs,
-                        issuerUrl = cfg.openClawOidcIssuer,
-                        clientId = cfg.openClawOidcClientId
-                    )
-                }.onFailure {
-                    showBanner("OpenClaw session expired — tap Sign in to reconnect")
-                }
-            } finally {
-                openClawRefreshing.set(false)
+                )
+            }.onSuccess { tokens ->
+                rotatedClawCredential = tokens.idToken
+                configRepository.saveOpenClawOidcTokens(
+                    idToken = tokens.idToken,
+                    refreshToken = tokens.refreshToken,
+                    expiresAtMs = tokens.expiresAtMs,
+                    issuerUrl = cfg.openClawOidcIssuer,
+                    clientId = cfg.openClawOidcClientId,
+                    gatewayUrl = cfg.openClawUrl,
+                    refreshing = cfg
+                ).also { if (!it) rotatedClawCredential = null }
+            }.onFailure {
+                openClaw.requireSignIn()
             }
         }
     }
@@ -330,24 +372,22 @@ class OpenClawRuntime private constructor(
     }
 
     private fun refreshHomeAssistantTokensAndReconnect(cfg: OpenClawConfig) {
-        if (!haRefreshing.compareAndSet(false, true)) return
+        if (haRefreshJob?.isActive == true) return
         haRefreshTimerJob?.cancel()
         haRefreshJob = scope.launch {
-            try {
+            retryTokenRefresh {
                 haAuthManager.refreshAccessToken(cfg.homeAssistantUrl, cfg.homeAssistantRefreshToken)
-                    .onSuccess { tokens ->
-                        // Saving to repository emits on configFlow which triggers a single connect + timer
-                        configRepository.saveHomeAssistantOAuthTokens(
-                            accessToken = tokens.accessToken,
-                            refreshToken = tokens.refreshToken,
-                            expiresAtMs = tokens.expiresAtMs
-                        )
-                    }
-                    .onFailure {
-                        showBanner("Home Assistant session expired — tap Sign in to reconnect")
-                    }
-            } finally {
-                haRefreshing.set(false)
+            }.onSuccess { tokens ->
+                rotatedHaCredential = tokens.accessToken
+                configRepository.saveHomeAssistantOAuthTokens(
+                    accessToken = tokens.accessToken,
+                    refreshToken = tokens.refreshToken,
+                    expiresAtMs = tokens.expiresAtMs,
+                    homeUrl = cfg.homeAssistantUrl,
+                    refreshing = cfg
+                ).also { if (!it) rotatedHaCredential = null }
+            }.onFailure {
+                homeAssistant.requireSignIn()
             }
         }
     }
@@ -372,7 +412,7 @@ class OpenClawRuntime private constructor(
         _activeDeckTab.value = tab
     }
 
-    fun startOpenClawPkceSignIn(issuerUrl: String, clientId: String): String? {
+    fun startOpenClawPkceSignIn(issuerUrl: String, clientId: String, gatewayUrl: String = config.value.openClawUrl): String? {
         val cleanClient = clientId.trim()
         if (cleanClient.isEmpty()) return null
         val cleanIssuer = issuerUrl.trim().ifBlank { OpenClawAuthManager.DEFAULT_ISSUER_URL }
@@ -385,7 +425,8 @@ class OpenClawRuntime private constructor(
                 verifier = request.codeVerifier,
                 state = request.state,
                 issuerUrl = cleanIssuer,
-                clientId = cleanClient
+                clientId = cleanClient,
+                gatewayUrl = gatewayUrl.trim()
             )
         )
         return request.authorizeUrl
@@ -417,12 +458,13 @@ class OpenClawRuntime private constructor(
             showBanner("Completing Home Assistant sign-in…")
             haAuthManager.exchangeCodeForTokens(haUrl, cleanCode)
                 .onSuccess { tokens ->
-                    configRepository.saveHomeAssistantOAuthTokens(
+                    val saved = configRepository.saveHomeAssistantOAuthTokens(
                         accessToken = tokens.accessToken,
                         refreshToken = tokens.refreshToken,
-                        expiresAtMs = tokens.expiresAtMs
+                        expiresAtMs = tokens.expiresAtMs,
+                        homeUrl = haUrl
                     )
-                    showBanner("Signed in to Home Assistant")
+                    showBanner(if (saved) "Signed in to Home Assistant" else "Home changed. Sign in again.")
                 }
                 .onFailure {
                     showBanner(it.message ?: "Home Assistant sign-in failed")
@@ -453,14 +495,15 @@ class OpenClawRuntime private constructor(
             )
                 .onSuccess { tokens ->
                     configRepository.clearPendingPkce()
-                    configRepository.saveOpenClawOidcTokens(
+                    val saved = configRepository.saveOpenClawOidcTokens(
                         idToken = tokens.idToken,
                         refreshToken = tokens.refreshToken,
                         expiresAtMs = tokens.expiresAtMs,
                         issuerUrl = issuer,
-                        clientId = clientId
+                        clientId = clientId,
+                        gatewayUrl = persisted?.gatewayUrl.orEmpty()
                     )
-                    showBanner("Signed in to OpenClaw via Pocket ID")
+                    showBanner(if (saved) "Signed in to OpenClaw via Pocket ID" else "Gateway changed. Sign in again.")
                 }
                 .onFailure { err ->
                     // Only clear pending PKCE on non-CSRF failures (prevents external state-mismatch DoS)
@@ -477,8 +520,8 @@ class OpenClawRuntime private constructor(
             if (!overrideUrl.isNullOrBlank() && overrideUrl.trim() != config.value.openClawUrl) {
                 configRepository.applyPatch(OpenClawConfigPatch(openClawUrl = overrideUrl.trim()))
             }
-            configRepository.saveOpenClawCookie(cookie)
-            showBanner("Signed in to OpenClaw")
+            val saved = configRepository.saveOpenClawCookie(cookie, overrideUrl?.trim() ?: config.value.openClawUrl)
+            showBanner(if (saved) "Signed in to OpenClaw" else "Gateway changed. Sign in again.")
         }
     }
 
@@ -491,7 +534,7 @@ class OpenClawRuntime private constructor(
     fun clearOpenClawAuth() {
         openClawRefreshTimerJob?.cancel()
         openClawRefreshJob?.cancel()
-        openClawRefreshing.set(false)
+        rotatedClawCredential = null
         openClawAuthManager.clearPending()
         openClaw.disconnect(clearState = true)
         runCatching {
@@ -507,7 +550,7 @@ class OpenClawRuntime private constructor(
     fun clearHomeAssistantAuth() {
         haRefreshTimerJob?.cancel()
         haRefreshJob?.cancel()
-        haRefreshing.set(false)
+        rotatedHaCredential = null
         haAuthManager.clearPending()
         homeAssistant.disconnect(clearState = true)
         runCatching {
@@ -524,10 +567,30 @@ class OpenClawRuntime private constructor(
         applyConnections(config.value)
     }
 
+    fun reconnectHomeAssistant() {
+        if (!config.value.demoMode) connectHomeAssistantWithRefresh(config.value)
+    }
+
+    fun reconnectOpenClaw() {
+        if (!config.value.demoMode) connectOpenClawWithRefresh(config.value)
+    }
+
+    fun refreshActivity() {
+        scope.launch { openClaw.refreshSessions() }
+        scope.launch { openClaw.refreshPendingApprovals() }
+    }
+
+    fun powerLivingRoomTv() {
+        scope.launch {
+            homeAssistant.powerLivingRoomTv()
+                .onFailure { showBanner(it.message ?: "TV unavailable") }
+        }
+    }
+
     fun selectAgent(agentId: String) {
-        if (_selectedAgentId.value == agentId && sessions.value.any { it.agentId == agentId && it.key == _activeSessionKey.value }) return
+        if (_selectedAgentId.value == agentId && sessions.value.any { it.agentId == agentId && !it.isBackgroundSession && it.key == _activeSessionKey.value }) return
         _selectedAgentId.value = agentId
-        val matchingSession = sessions.value.firstOrNull { it.agentId == agentId }
+        val matchingSession = sessions.value.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }
         _activeSessionKey.value = matchingSession?.key
         if (matchingSession != null) {
             scope.launch { openClaw.loadHistory(matchingSession.key) }
@@ -810,7 +873,8 @@ class OpenClawRuntime private constructor(
             rawQuery = query,
             index = SearchIndex(
                 apps = apps,
-                entities = haEntities.value.values.toList(),
+                entities = if (haConnection.value.status == com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus.CONNECTED)
+                    haEntities.value.values.toList() else emptyList(),
                 agents = agents.value,
                 tmuxWindows = tmuxWindows.value
             ),

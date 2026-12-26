@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,7 +63,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
@@ -156,9 +155,7 @@ fun OpenClawMinusOneScreen(
         }
     }
 
-    val openClawSignedOut = !config.demoMode &&
-        openClawConnection.status != GatewayConnectionStatus.CONNECTED &&
-        openClawConnection.status != GatewayConnectionStatus.CONNECTING
+    val openClawSignedOut = !config.demoMode && openClawConnection.requiresSignIn
 
     val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED
     val statusDotColor = when {
@@ -234,7 +231,7 @@ fun OpenClawMinusOneScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = openClawConnection.detail,
+                            text = if (isConnected || openClawSignedOut) openClawConnection.detail else "Reconnecting…",
                             style = MaterialTheme.typography.labelSmall,
                             color = LauncherColors.TextMuted,
                             maxLines = 1,
@@ -334,28 +331,32 @@ fun OpenClawMinusOneScreen(
                     } else {
                         val messages = activeSessionKey?.let { messagesBySession[it] }.orEmpty()
                         val streaming = activeSessionKey?.let { streamingBySession[it] }
-                        OpenClawScreen(
-                            connection = openClawConnection,
-                            agents = agents,
-                            selectedAgentId = selectedAgentId,
-                            sessions = sessions,
-                            activeSessionKey = activeSessionKey,
-                            messages = messages,
-                            streamingText = streaming,
-                            pendingApprovals = pendingApprovals,
-                            onResolveApproval = runtime::resolveApproval,
-                            onSelectAgent = runtime::selectAgent,
-                            onSelectSession = runtime::selectSession,
-                            onNewSession = { runtime.startNewSession() },
-                            onSendMessage = { prompt, complete ->
-                                if (runtime.selectedAgentId.value != selectedAgentId ||
-                                    runtime.activeSessionKey.value != activeSessionKey
-                                ) complete(false) else runtime.submitCommand(prompt, onComplete = complete)
-                            },
-                            onAbort = runtime::abortActiveChat,
-                            onVoiceInput = onVoiceInput,
-                            onShowToast = runtime::showBanner
-                        )
+                        key(runtime.chatIdentity.collectAsState().value) {
+                            OpenClawScreen(
+                                connection = openClawConnection,
+                                agents = agents,
+                                selectedAgentId = selectedAgentId,
+                                sessions = sessions,
+                                activeSessionKey = activeSessionKey,
+                                messages = messages,
+                                streamingText = streaming,
+                                streamingSessionKeys = streamingBySession.keys,
+                                onRefreshActivity = runtime::refreshActivity,
+                                pendingApprovals = pendingApprovals,
+                                onResolveApproval = runtime::resolveApproval,
+                                onSelectAgent = runtime::selectAgent,
+                                onSelectSession = runtime::selectSession,
+                                onNewSession = { runtime.startNewSession() },
+                                onSendMessage = { prompt, complete ->
+                                    if (runtime.selectedAgentId.value != selectedAgentId ||
+                                        runtime.activeSessionKey.value != activeSessionKey
+                                    ) complete(false) else runtime.submitCommand(prompt, onComplete = complete)
+                                },
+                                onAbort = runtime::abortActiveChat,
+                                onVoiceInput = onVoiceInput,
+                                onShowToast = runtime::showBanner
+                            )
+                        }
                     }
                 }
             }
@@ -422,9 +423,6 @@ fun OpenClawRightDeckScreen(
         if (sshCommand.isBlank()) sshCommand = config.lastSshCommand
     }
     var sshPrompt by remember { mutableStateOf<SshDestination?>(null) }
-    LaunchedEffect(isOverlayVisible) {
-        if (!isOverlayVisible) sshPrompt = null
-    }
 
     fun requestSsh(command: String) {
         if (sshPrompt != null) return
@@ -441,23 +439,28 @@ fun OpenClawRightDeckScreen(
         pageCount = { RightDeckPagerOrder.size }
     )
 
+    val terminalActive = isOverlayVisible && pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
+    LaunchedEffect(terminalActive) {
+        if (!terminalActive) sshPrompt = null
+    }
+
     // Sync programmatic tab changes (e.g., Smartspace / Search deep-link) -> pager
     LaunchedEffect(activeTab) {
         if (activeTab == OpenClawDeckTab.HOME_ASSISTANT || activeTab == OpenClawDeckTab.TMUX) {
             val target = activeTab.toRightPagerIndex()
             if (pagerState.currentPage != target) {
-                pagerState.animateScrollToPage(target)
+                pagerState.scrollToPage(target)
             }
         }
     }
 
     // Sync user swipe -> runtime.activeDeckTab
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, isOverlayVisible) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
                 val tab = page.toRightDeckTab()
-                if (runtime.activeDeckTab.value != tab) {
+                if (isOverlayVisible && !pagerState.isScrollInProgress && runtime.activeDeckTab.value != tab) {
                     runtime.selectDeckTab(tab)
                 }
             }
@@ -520,9 +523,7 @@ fun OpenClawRightDeckScreen(
         }
     }
 
-    val haSignedOut = !config.demoMode &&
-        haConnection.status != HaConnectionStatus.CONNECTED &&
-        haConnection.status != HaConnectionStatus.CONNECTING
+    val haSignedOut = !config.demoMode && haConnection.requiresSignIn
 
     OpenClawLauncherTheme {
         Box(
@@ -530,215 +531,121 @@ fun OpenClawRightDeckScreen(
                 .fillMaxSize()
                 .background(LauncherColors.SolidObsidian)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // 2-page pager: +1 Home Assistant <-> +2 tmux
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .nestedScroll(dismissOverscrollConnection)
-                ) { pageIndex ->
-                    when (pageIndex.toRightDeckTab()) {
-                        OpenClawDeckTab.HOME_ASSISTANT -> {
-                            if (haSignedOut) {
-                                CleanSignInGate(
-                                    title = "Home Assistant",
-                                    subtitle = haConnection.detail.takeIf { it.isNotBlank() && it != "Disconnected" }
-                                        ?: "Sign in to control lights, locks, climate, and lists",
-                                    buttonLabel = "Sign in to Home Assistant",
-                                    accent = LauncherColors.HomeEmerald,
-                                    onSignIn = { showHaSignIn = true }
-                                )
-                            } else {
-                                HomeAssistantScreen(
-                                    connection = haConnection,
-                                    onPreviewSignIn = if (config.demoMode) ({ showHaSignIn = true }) else null,
-                                    summary = haSummary,
-                                    entities = haEntities,
-                                    pinnedEntityIds = config.pinnedEntityIds.toSet(),
-                                    selectedFilter = haFilter,
-                                    todoItems = haTodoItems,
-                                    lastAssistResult = lastAssistResult,
-                                    onSelectFilter = runtime::setHaFilter,
-                                    onToggleEntity = runtime::toggleHaEntity,
-                                    onSetLightBrightness = runtime::setLightBrightness,
-                                    onSetClimateTemp = runtime::setClimateTemp,
-                                    onTogglePin = runtime::togglePinnedEntity,
-                                    onAddTodoItem = runtime::addTodoItem,
-                                    onCompleteTodoItem = runtime::completeTodoItem,
-                                    onSendAssist = runtime::sendHaAssist,
-                                    onVoiceAssist = onVoiceAssist,
-                                    onReconnect = runtime::reconnectAll,
-                                    onShowToast = runtime::showBanner
-                                )
-                            }
+            HorizontalPager(
+                state = pagerState,
+                key = { it.toRightDeckTab() },
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .nestedScroll(dismissOverscrollConnection)
+            ) { pageIndex ->
+                when (pageIndex.toRightDeckTab()) {
+                    OpenClawDeckTab.HOME_ASSISTANT -> {
+                        if (haSignedOut) {
+                            CleanSignInGate(
+                                title = "Home Assistant",
+                                subtitle = haConnection.detail.takeIf { it.isNotBlank() && it != "Disconnected" }
+                                    ?: "Sign in to control lights, locks, climate, and lists",
+                                buttonLabel = "Sign in to Home Assistant",
+                                accent = LauncherColors.HomeEmerald,
+                                onSignIn = { showHaSignIn = true }
+                            )
+                        } else {
+                            HomeAssistantScreen(
+                                connection = haConnection,
+                                homeAssistantUrl = config.homeAssistantUrl,
+                                onLivingRoomTvPower = runtime::powerLivingRoomTv,
+                                onCloseOverlay = onCloseOverlay,
+                                onOpenSettings = onOpenSettings,
+                                onPreviewSignIn = if (config.demoMode) ({ showHaSignIn = true }) else null,
+                                summary = haSummary,
+                                entities = haEntities,
+                                pinnedEntityIds = config.pinnedEntityIds.toSet(),
+                                selectedFilter = haFilter,
+                                todoItems = haTodoItems,
+                                lastAssistResult = lastAssistResult,
+                                onSelectFilter = runtime::setHaFilter,
+                                onToggleEntity = runtime::toggleHaEntity,
+                                onSetLightBrightness = runtime::setLightBrightness,
+                                onSetClimateTemp = runtime::setClimateTemp,
+                                onTogglePin = runtime::togglePinnedEntity,
+                                onAddTodoItem = runtime::addTodoItem,
+                                onCompleteTodoItem = runtime::completeTodoItem,
+                                onSendAssist = runtime::sendHaAssist,
+                                onVoiceAssist = onVoiceAssist,
+                                onReconnect = runtime::reconnectHomeAssistant,
+                                onShowToast = runtime::showBanner
+                            )
                         }
+                    }
 
-                        OpenClawDeckTab.TMUX, OpenClawDeckTab.OPENCLAW -> {
-                            val sessionFlow = runtime.localTerminalSession
-                            val isRunning by runtime.localTerminalRunning.collectAsState()
-                            if (sessionFlow != null) {
-                                val session by sessionFlow.collectAsState()
-                                val isActive = isOverlayVisible &&
-                                    pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
-                                val acceptRequest by rememberUpdatedState(isActive)
-                                val requestFromShell by rememberUpdatedState<(String) -> Unit> { target ->
-                                    if (canAcceptShellRequest() && !runtime.showSshTerminal.value) requestSsh("ssh $target")
+                    OpenClawDeckTab.TMUX, OpenClawDeckTab.OPENCLAW -> {
+                        val sessionFlow = runtime.localTerminalSession
+                        val isRunning by runtime.localTerminalRunning.collectAsState()
+                        if (sessionFlow != null) {
+                            val session by sessionFlow.collectAsState()
+                            val isActive = terminalActive
+                            val acceptRequest by rememberUpdatedState(isActive)
+                            val requestFromShell by rememberUpdatedState<(String) -> Unit> { target ->
+                                if (canAcceptShellRequest() && !runtime.showSshTerminal.value) requestSsh("ssh $target")
+                            }
+                            LaunchedEffect(sessionFlow) {
+                                runtime.localTerminalSshRequests?.collect { target ->
+                                    if (acceptRequest) requestFromShell(target)
                                 }
-                                LaunchedEffect(sessionFlow) {
-                                    runtime.localTerminalSshRequests?.collect { target ->
-                                        if (acceptRequest) requestFromShell(target)
+                            }
+                            val connection = sshConnection
+                            val hostKey = connection?.untrustedHostKey
+                            val returnToShell = {
+                                runtime.selectDeckTab(OpenClawDeckTab.TMUX)
+                                runtime.returnToLocalShell()
+                            }
+                            val retry = {
+                                returnToShell()
+                                requestSsh(sshCommand)
+                            }
+                            TmuxScreen(
+                                terminalSession = ssh?.terminalSession ?: session,
+                                isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,
+                                isActivePage = isActive,
+                                onAttachSessionClient = if (ssh == null) runtime::attachTerminalUiClient else ssh::attachUiClient,
+                                onRestartSession = if (ssh == null) runtime::restartLocalTerminal else null,
+                                onSendBytes = if (ssh == null) runtime::sendTerminalBytes else ssh::sendBytes,
+                                onShowToast = runtime::showBanner,
+                                sshPrompt = if (isActive && ssh == null) sshPrompt else null,
+                                onDismissPrompt = { sshPrompt = null },
+                                onConnect = { password ->
+                                    val destination = sshPrompt
+                                    if (destination != null && terminalActive && canAcceptShellRequest() && ssh == null) {
+                                        sshPrompt = null
+                                        runtime.connectTerminalSsh(destination.command, destination.host, destination.user, password)
                                     }
-                                }
-                                val connection = sshConnection
-                                val hostKey = connection?.untrustedHostKey
-                                val returnToShell = {
-                                    runtime.selectDeckTab(OpenClawDeckTab.TMUX)
-                                    runtime.returnToLocalShell()
-                                }
-                                val retry = {
-                                    returnToShell()
-                                    requestSsh(sshCommand)
-                                }
-                                TmuxScreen(
-                                    terminalSession = ssh?.terminalSession ?: session,
-                                    isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,
-                                    isActivePage = isActive,
-                                    onAttachSessionClient = if (ssh == null) runtime::attachTerminalUiClient else ssh::attachUiClient,
-                                    onRestartSession = if (ssh == null) runtime::restartLocalTerminal else null,
-                                    onSendBytes = if (ssh == null) runtime::sendTerminalBytes else ssh::sendBytes,
-                                    onShowToast = runtime::showBanner,
-                                    terminalLabel = connection?.hostLabel?.ifBlank { "SSH" },
-                                    terminalDetail = hostKey?.let {
-                                        "Verify the fingerprint for ${it.host} before connecting:\n${it.fingerprint}"
-                                    } ?: connection?.detail,
-                                    switchLabel = "Local shell",
-                                    onSwitchTerminal = if (ssh == null) null else returnToShell,
-                                    onResize = ssh?.let { it::resize },
-                                    onTrustHost = ssh?.let { manager ->
-                                        hostKey?.let { key ->
-                                            {
-                                                manager.approveHostKey(key)
-                                                retry()
-                                            }
-                                        }
-                                    },
-                                    onRetrySsh = if (hostKey == null && connection != null &&
-                                        (connection.status == TerminalConnectionStatus.ERROR ||
-                                            connection.status == TerminalConnectionStatus.DISCONNECTED)
-                                    ) retry else null,
-                                    onEditSsh = if (ssh == null) null else {
+                                },
+                                terminalDetail = hostKey?.let {
+                                    "Verify the fingerprint for ${it.host} before connecting:\n${it.fingerprint}"
+                                } ?: connection?.detail,
+                                onSwitchTerminal = if (ssh == null) null else returnToShell,
+                                onResize = ssh?.let { it::resize },
+                                onTrustHost = ssh?.let { manager ->
+                                    hostKey?.let { key ->
                                         {
-                                            returnToShell()
-                                            runtime.sendTerminalBytes(sshCommand.toByteArray(Charsets.UTF_8))
+                                            manager.approveHostKey(key)
+                                            retry()
                                         }
                                     }
-                                )
-                                if (isActive && ssh == null) {
-                                    sshPrompt?.let { destination ->
-                                        SshPasswordPrompt(
-                                            destination = destination,
-                                            onDismiss = { sshPrompt = null },
-                                            onConnect = { password ->
-                                                sshPrompt = null
-                                                runtime.connectTerminalSsh(destination.command, destination.host, destination.user, password)
-                                            }
-                                        )
+                                },
+                                onRetrySsh = if (hostKey == null && connection != null &&
+                                    (connection.status == TerminalConnectionStatus.ERROR ||
+                                        connection.status == TerminalConnectionStatus.DISCONNECTED)
+                                ) retry else null,
+                                onEditSsh = if (ssh == null) null else {
+                                    {
+                                        returnToShell()
+                                        runtime.sendTerminalBytes(sshCommand.toByteArray(Charsets.UTF_8))
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Bottom-anchored right-thumb navigation bar (+1 Home | +2 tmux | Settings | Close)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Return to Home",
-                                tint = LauncherColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
                             )
-                        }
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "OpenClaw Settings",
-                                tint = LauncherColors.TextSecondary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = LauncherColors.GlassPill,
-                        border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RightDeckPagerOrder.forEachIndexed { index, tab ->
-                                val selected = pagerState.currentPage == index
-                                val accent = when (tab) {
-                                    OpenClawDeckTab.HOME_ASSISTANT -> LauncherColors.HomeEmerald
-                                    else -> LauncherColors.WarmAmber
-                                }
-                                val badgeColor: Color? = when (tab) {
-                                    OpenClawDeckTab.HOME_ASSISTANT ->
-                                        if (haSummary.hasAttentionAlerts) LauncherColors.AlertCoral else null
-                                    OpenClawDeckTab.TMUX ->
-                                        if (sshConnection?.status == TerminalConnectionStatus.CONNECTED) LauncherColors.HomeEmerald else null
-                                    OpenClawDeckTab.OPENCLAW -> null
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (selected) accent.copy(alpha = 0.22f) else Color.Transparent,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            runtime.selectDeckTab(tab)
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        if (badgeColor != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(badgeColor)
-                                            )
-                                        }
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) accent else LauncherColors.TextSecondary,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }

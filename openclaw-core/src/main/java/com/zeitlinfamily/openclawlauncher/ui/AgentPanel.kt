@@ -1,0 +1,64 @@
+package com.zeitlinfamily.openclawlauncher.ui
+
+import com.zeitlinfamily.openclawlauncher.data.openclaw.BackgroundActivity
+import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdRoster
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.backgroundActivity
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
+
+internal data class AgentPanel(
+    val frequent: List<OpenClawAgent>,
+    val specialists: List<OpenClawAgent>,
+    val workers: List<OpenClawAgent>,
+    val activity: List<SessionUpdate>
+)
+
+internal data class SessionUpdate(
+    val agent: OpenClawAgent,
+    val session: OpenClawSession,
+    val streaming: Boolean
+) {
+    val kind = session.backgroundActivity
+    val description = when (kind) {
+        BackgroundActivity.AUTOMATION -> "Automation"
+        BackgroundActivity.SUBAGENT -> "Subagent"
+        BackgroundActivity.WORKER -> "Background"
+        null -> if (session.unread) "Unread chat" else "Chat"
+    }
+}
+
+private val rosterOrder = HouseholdRoster.defaultAgents.map { it.id }
+
+internal fun buildAgentPanel(
+    agents: List<OpenClawAgent>,
+    sessions: List<OpenClawSession>,
+    streamingKeys: Set<String>
+): AgentPanel {
+    val byId = agents.associateBy { it.id }
+    // Keep other private profiles out of the owner's combined activity view.
+    val activity = sessions.distinctBy { it.key }.mapNotNull { session ->
+        val agent = byId[session.agentId] ?: return@mapNotNull null
+        if (agent.id == "parent" || agent.id == "hilltop-acres" || agent.id.startsWith("parent-") ||
+            agent.id.startsWith("resident-parent-")
+        ) return@mapNotNull null
+        val streaming = session.key in streamingKeys
+        if (!streaming && !session.unread && session.updatedAtMs <= 0L) return@mapNotNull null
+        SessionUpdate(agent, session, streaming)
+    }.sortedWith(compareByDescending<SessionUpdate> { it.streaming }.thenByDescending { it.session.updatedAtMs })
+
+    // Promote specialists with recent conversations. Scheduled runs do not count as chats.
+    val recent = activity.filterNot { it.session.isBackgroundSession }.map { it.agent.id }.distinct()
+    val ordered = byId.values.sortedWith(
+        compareBy<OpenClawAgent> { recent.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+            .thenBy { rosterOrder.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+    )
+    val (workers, direct) = ordered.partition { it.isWorker }
+    val (frequent, specialists) = direct.partition { it.isPrimary }
+    return AgentPanel(frequent, specialists, workers, activity)
+}
+
+// Never fall back to raw keys, which may contain external recipient identifiers.
+internal fun OpenClawSession.visibleLabel(): String? =
+    label.trim().takeUnless { it.isEmpty() || it == key || it == sessionId || it.startsWith("agent:") }
