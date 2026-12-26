@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +76,6 @@ import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalExtraKey
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalKeyEncoder
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
-import kotlin.math.roundToInt
 
 @Composable
 internal fun TmuxScreen(
@@ -109,8 +109,15 @@ internal fun TmuxScreen(
     val screenRevision = remember { mutableIntStateOf(0) }
     var ctrlArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
     var altArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
-    var fontSizePx by remember(density) { mutableIntStateOf(with(density) { 13.sp.roundToPx() }) }
-    val terminalViewHolder = remember { object { var view: TerminalView? = null } }
+    // About 80 columns on a portrait phone. Apply Android font scaling to pinch limits too.
+    var fontSizeSp by rememberSaveable { mutableStateOf(8f) }
+    val fontSizePx = with(density) { fontSizeSp.sp.roundToPx() }
+    val terminalViewHolder = remember {
+        object {
+            var view: TerminalView? = null
+            var appliedSize = 0
+        }
+    }
     val promptTop = remember { mutableIntStateOf(0) }
     val prompting by rememberUpdatedState(sshPrompt != null)
 
@@ -153,7 +160,7 @@ internal fun TmuxScreen(
             override fun onTextChanged(changedSession: TerminalSession) {
                 terminalViewHolder.view?.let { view ->
                     if (view.currentSession !== changedSession) return
-                    view.onScreenUpdated()
+                    view.refreshOutput()
                     // Also invalidate the Compose layer that caches the AndroidView.
                     screenRevision.intValue++
                     updatePromptPosition(view)
@@ -163,7 +170,7 @@ internal fun TmuxScreen(
             override fun onTitleChanged(changedSession: TerminalSession) = Unit
 
             override fun onSessionFinished(finishedSession: TerminalSession) {
-                terminalViewHolder.view?.onScreenUpdated()
+                terminalViewHolder.view?.refreshOutput()
             }
 
             override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
@@ -184,7 +191,7 @@ internal fun TmuxScreen(
             override fun onBell(session: TerminalSession) = Unit
 
             override fun onColorsChanged(session: TerminalSession) {
-                terminalViewHolder.view?.onScreenUpdated()
+                terminalViewHolder.view?.refreshOutput()
             }
 
             override fun onTerminalCursorStateChange(state: Boolean) {
@@ -205,7 +212,7 @@ internal fun TmuxScreen(
     if (isActivePage) {
         DisposableEffect(sessionClient, terminalSession) {
             val detach = onAttachSessionClient(sessionClient)
-            terminalViewHolder.view?.onScreenUpdated()
+            terminalViewHolder.view?.refreshOutput()
             onDispose(detach)
         }
     }
@@ -213,15 +220,8 @@ internal fun TmuxScreen(
     val viewClient = remember(context) {
         object : TerminalViewClient {
             override fun onScale(scale: Float): Float {
-                if (scale < 0.9f || scale > 1.1f) {
-                    val next = (fontSizePx * scale).roundToInt().coerceIn(20, 60)
-                    if (next != fontSizePx) {
-                        fontSizePx = next
-                        terminalViewHolder.view?.let { view ->
-                            view.setTextSize(next)
-                            view.currentSession?.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
-                        }
-                    }
+                if (scale < 0.94f || scale > 1.06f) {
+                    fontSizeSp = (fontSizeSp * scale).coerceIn(6f, 24f)
                     return 1.0f
                 }
                 return scale
@@ -241,7 +241,12 @@ internal fun TmuxScreen(
             override fun isTerminalViewSelected(): Boolean = activeInput
             override fun copyModeChanged(copyMode: Boolean) = Unit
 
-            override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean = !activeInput
+            override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
+                if (activeInput && !e.isSystem && !KeyEvent.isModifierKey(keyCode)) {
+                    terminalViewHolder.view?.followPrompt()
+                }
+                return !activeInput
+            }
             override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean = false
 
             override fun onLongPress(event: MotionEvent): Boolean {
@@ -265,7 +270,10 @@ internal fun TmuxScreen(
             override fun readShiftKey(): Boolean = false
             override fun readFnKey(): Boolean = false
 
-            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = !activeInput
+            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
+                if (activeInput) terminalViewHolder.view?.followPrompt()
+                return !activeInput
+            }
 
             override fun onEmulatorSet() = Unit
 
@@ -297,6 +305,7 @@ internal fun TmuxScreen(
                     TerminalView(ctx, null).apply {
                         setBackgroundColor(Color.Black.toArgb())
                         setTextSize(fontSizePx)
+                        terminalViewHolder.appliedSize = fontSizePx
                         setTypeface(Typeface.MONOSPACE)
                         setTerminalViewClient(viewClient)
                         attachSession(terminalSession)
@@ -323,13 +332,18 @@ internal fun TmuxScreen(
                     if (view.isSelectingText && (!acceptsInput || view.currentSession !== terminalSession)) {
                         view.stopTextSelectionMode()
                     }
+                    if (terminalViewHolder.appliedSize != fontSizePx) {
+                        terminalViewHolder.appliedSize = fontSizePx
+                        view.setTextSize(fontSizePx)
+                        view.currentSession?.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
+                    }
                     view.isFocusableInTouchMode = directInput
                     view.isFocusable = directInput
                     if (view.currentSession !== terminalSession) {
                         view.attachSession(terminalSession)
                         terminalSession.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                     }
-                    view.onScreenUpdated()
+                    view.refreshOutput()
                     updatePromptPosition(view)
                 },
                 onRelease = { view ->
@@ -397,6 +411,7 @@ internal fun TmuxScreen(
                 onCancel = { composing = false },
                 onInsert = { text ->
                     if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
+                        terminalViewHolder.view?.followPrompt()
                         terminalSession.emulator?.paste(text)
                         composing = false
                     }
@@ -424,6 +439,7 @@ internal fun TmuxScreen(
                                 altActive = altArmed
                             )
                             if (bytes != null) {
+                                terminalViewHolder.view?.followPrompt()
                                 onSendBytes(bytes)
                             }
                             ctrlArmed = false

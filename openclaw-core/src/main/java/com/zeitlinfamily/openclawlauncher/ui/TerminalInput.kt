@@ -93,7 +93,33 @@ internal fun terminalDraft(text: String): String = buildString(text.length) {
 internal fun opensKeyboard(dx: Float, dy: Float, threshold: Float): Boolean =
     dy <= -threshold && -dy > abs(dx) * 1.5f
 
-/** Only claim upward gestures at the live prompt. Leave history, selection and pinch to Termux. */
+internal fun keyboardSwipeAllowed(topRow: Int, appOwnsScroll: Boolean, fromBottom: Boolean): Boolean =
+    topRow == 0 && (!appOwnsScroll || fromBottom)
+
+internal fun scrollbackAnchor(topRow: Int, newRows: Int, availableRows: Int): Int =
+    if (topRow >= 0) 0 else (topRow - newRows.coerceAtLeast(0)).coerceAtLeast(-availableRows)
+
+// Termux normally returns to the prompt on every screen update. Preserve the line
+// being read while output advances, but let Termux manage its own text selection.
+internal fun TerminalView.refreshOutput() {
+    val emulator = currentSession?.emulator ?: return
+    if (topRow < 0 && !isSelectingText && !emulator.isAlternateBufferActive) {
+        topRow = scrollbackAnchor(topRow, emulator.scrollCounter, emulator.screen.activeTranscriptRows)
+        emulator.clearScrollCounter()
+        postInvalidateOnAnimation()
+    } else {
+        onScreenUpdated()
+    }
+}
+
+internal fun TerminalView.followPrompt() {
+    if (topRow < 0 && !isSelectingText) {
+        topRow = 0
+        postInvalidateOnAnimation()
+    }
+}
+
+/** In full-screen remote programs, reserve just the bottom strip for opening the keyboard. */
 internal class KeyboardSwipe(private val view: TerminalView) {
     private val threshold = ViewConfiguration.get(view.context).scaledTouchSlop * 2f
     private var x = 0f
@@ -106,7 +132,10 @@ internal class KeyboardSwipe(private val view: TerminalView) {
             x = event.x
             y = event.y
             claimed = false
-            tracking = enabled && view.topRow == 0
+            val emulator = view.currentSession?.emulator
+            val appOwnsScroll = emulator?.isMouseTrackingActive == true || emulator?.isAlternateBufferActive == true
+            val fromBottom = y >= view.height - 64 * view.resources.displayMetrics.density
+            tracking = enabled && keyboardSwipeAllowed(view.topRow, appOwnsScroll, fromBottom)
         }
         if (claimed) return true
         if (!enabled || event.pointerCount != 1 || view.isSelectingText) tracking = false
