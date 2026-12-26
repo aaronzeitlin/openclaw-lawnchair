@@ -18,6 +18,7 @@ interface SecretStore {
     fun get(key: String): String
     fun put(key: String, value: String)
     fun remove(key: String)
+    fun contains(key: String): Boolean = get(key).isNotBlank()
 }
 
 class KeystoreSecretStore(context: Context) : SecretStore {
@@ -41,6 +42,8 @@ class KeystoreSecretStore(context: Context) : SecretStore {
     override fun remove(key: String) {
         prefs.edit().remove(key).apply()
     }
+
+    override fun contains(key: String): Boolean = prefs.contains(key)
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

@@ -1,0 +1,49 @@
+package com.zeitlinfamily.openclawlauncher.data.tmux
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TerminalKeyEncoderTest {
+
+    @Test
+    fun modifierKeysReturnNull() {
+        assertNull(TerminalKeyEncoder.encode(TerminalExtraKey.CTRL))
+        assertNull(TerminalKeyEncoder.encode(TerminalExtraKey.ALT))
+    }
+
+    @Test
+    fun encodesStandardExtraKeys() {
+        assertArrayEquals("\u001B".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.ESC))
+        assertArrayEquals("\t".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.TAB))
+        assertArrayEquals("\u001B[A".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.UP))
+        assertArrayEquals("\u001B[B".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.DOWN))
+        assertArrayEquals("\u001B[C".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.RIGHT))
+        assertArrayEquals("\u001B[D".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.LEFT))
+        assertArrayEquals("/".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.SLASH))
+        assertArrayEquals("-".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.DASH))
+        assertArrayEquals("|".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.PIPE))
+    }
+
+    @Test
+    fun encodesCtrlAndAltModifiers() {
+        assertArrayEquals("\u001B[1;5A".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.UP, ctrlActive = true))
+        assertArrayEquals("\u001B[1;3C".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.RIGHT, altActive = true))
+        assertArrayEquals("\u001B[1;7B".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.DOWN, ctrlActive = true, altActive = true))
+        assertArrayEquals("\u001B\t".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.TAB, altActive = true))
+        assertArrayEquals("\u001F".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.SLASH, ctrlActive = true))
+        assertArrayEquals("\u001B|".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.PIPE, altActive = true))
+    }
+
+    @Test
+    fun parsesTerminalTargetAndHostPort() {
+        assertEquals(TerminalTarget.PHONE, TerminalTarget.fromIdOrTarget("phone:0"))
+        assertEquals(TerminalTarget.DESK, TerminalTarget.fromIdOrTarget("desk"))
+        assertEquals(TerminalTarget.SERVER, TerminalTarget.fromIdOrTarget("nacho-server"))
+        assertEquals(TerminalTarget.PHONE, TerminalTarget.fromIdOrTarget("unknown"))
+
+        assertEquals("nacho-idea" to 22, TmuxQuickTargets.parseHostAndPort("nacho-idea"))
+        assertEquals("100.64.0.2" to 2222, TmuxQuickTargets.parseHostAndPort("100.64.0.2:2222"))
+    }
+}

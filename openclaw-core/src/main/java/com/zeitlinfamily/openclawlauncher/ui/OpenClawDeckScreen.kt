@@ -1,5 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalConnectionStatus
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
@@ -61,9 +63,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
-import com.zeitlinfamily.openclawlauncher.data.tmux.TmuxConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
-import com.zeitlinfamily.openclawlauncher.model.LauncherAppRef
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
@@ -72,15 +72,6 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-
-private val KnownTerminalPackagesForDeck = listOf(
-    "com.termux",
-    "com.server.auditor.ssh.client",
-    "com.sonelli.juicessh",
-    "org.connectbot",
-    "com.termux.styling",
-    "com.offsec.nethunter"
-)
 
 /**
  * Spatial page order inside the right-side (`+1` / `+2`) overlay:
@@ -395,12 +386,10 @@ fun OpenClawMinusOneScreen(
 @Composable
 fun OpenClawRightDeckScreen(
     runtime: OpenClawRuntime,
-    onLaunchPackage: (String) -> Unit,
     onCloseOverlay: () -> Unit,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
     onOpenSettings: () -> Unit,
-    installedApps: List<LauncherAppRef> = emptyList(),
     onVoiceAssist: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -414,12 +403,11 @@ fun OpenClawRightDeckScreen(
     val haFilter by runtime.haFilter.collectAsState()
     val haTodoItems by runtime.haTodoItems.collectAsState()
     val lastAssistResult by runtime.lastAssistResult.collectAsState()
-    val tmuxConnection by runtime.tmuxConnection.collectAsState()
-    val tmuxWindows by runtime.tmuxWindows.collectAsState()
     val statusBanner by runtime.statusBanner.collectAsState()
 
     var showHaSignIn by remember { mutableStateOf(false) }
 
+    var sshCommand by rememberSaveable { mutableStateOf("") }
     val pagerState = rememberPagerState(
         initialPage = activeTab.toRightPagerIndex(),
         pageCount = { RightDeckPagerOrder.size }
@@ -482,23 +470,6 @@ fun OpenClawRightDeckScreen(
                     onInteractiveDismissEnd(available.x)
                 }
                 return Velocity.Zero
-            }
-        }
-    }
-
-    val resolvedTerminalApps = remember(installedApps) {
-        if (installedApps.isNotEmpty()) {
-            installedApps
-        } else {
-            val pm = context.packageManager
-            KnownTerminalPackagesForDeck.mapNotNull { pkg ->
-                runCatching {
-                    val info = pm.getApplicationInfo(pkg, 0)
-                    LauncherAppRef(
-                        label = pm.getApplicationLabel(info).toString(),
-                        packageName = pkg
-                    )
-                }.getOrNull()
             }
         }
     }
@@ -576,15 +547,55 @@ fun OpenClawRightDeckScreen(
                         }
 
                         OpenClawDeckTab.TMUX, OpenClawDeckTab.OPENCLAW -> {
-                            TmuxScreen(
-                                installedApps = resolvedTerminalApps,
-                                tmuxWindows = tmuxWindows,
-                                onSelectTmuxWindow = runtime::selectTmuxWindow,
-                                sshHost = config.sshHost,
-                                sshUser = config.sshUser,
-                                onLaunchApp = { app -> onLaunchPackage(app.packageName) },
-                                onShowToast = runtime::showBanner
-                            )
+                            val sessionFlow = runtime.localTerminalSession
+                            val isRunning by runtime.localTerminalRunning.collectAsState()
+                            if (sessionFlow != null) {
+                                val session by sessionFlow.collectAsState()
+                                val showSsh by runtime.showSshTerminal.collectAsState()
+                                val ssh = if (showSsh) runtime.sshTerminal else null
+                                val isActive = pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
+                                if (ssh != null) {
+                                    val connection by ssh.connectionState.collectAsState()
+                                    TmuxScreen(
+                                        terminalSession = ssh.terminalSession,
+                                        isRunning = connection.status == TerminalConnectionStatus.CONNECTED,
+                                        isActivePage = isActive,
+                                        onAttachSessionClient = ssh::attachUiClient,
+                                        onRestartSession = null,
+                                        onSendBytes = ssh::sendBytes,
+                                        onShowToast = runtime::showBanner,
+                                        terminalLabel = connection.hostLabel.ifBlank { "SSH" },
+                                        terminalDetail = connection.untrustedHostKey?.let {
+                                            "Verify the host fingerprint for ${it.host} before connecting:\n${it.fingerprint}"
+                                        } ?: connection.detail,
+                                        switchLabel = "Local shell",
+                                        onSwitchTerminal = runtime::returnToLocalShell,
+                                        onOpenSshSettings = onOpenSettings,
+                                        onResize = ssh::resize,
+                                        onTrustHost = connection.untrustedHostKey?.let { key ->
+                                            {
+                                                ssh.approveHostKey(key)
+                                                runtime.returnToLocalShell()
+                                                runtime.showBanner("Run the SSH command again to connect")
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    TmuxScreen(
+                                        terminalSession = session,
+                                        isRunning = isRunning,
+                                        isActivePage = isActive,
+                                        onAttachSessionClient = runtime::attachTerminalUiClient,
+                                        onRestartSession = runtime::restartLocalTerminal,
+                                        onSendBytes = runtime::sendTerminalBytes,
+                                        onShowToast = runtime::showBanner,
+                                        sshCommand = sshCommand,
+                                        onSshCommandChange = { sshCommand = it },
+                                        defaultSshUser = config.sshUser,
+                                        onConnectSsh = runtime::connectTerminalSsh
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -639,12 +650,7 @@ fun OpenClawRightDeckScreen(
                                 val badgeColor: Color? = when (tab) {
                                     OpenClawDeckTab.HOME_ASSISTANT ->
                                         if (haSummary.hasAttentionAlerts) LauncherColors.AlertCoral else null
-                                    OpenClawDeckTab.TMUX ->
-                                        if (tmuxConnection.status == TmuxConnectionStatus.CONNECTED && !tmuxConnection.isDemoMode) {
-                                            LauncherColors.WarmAmber
-                                        } else {
-                                            null
-                                        }
+                                    OpenClawDeckTab.TMUX -> null
                                     OpenClawDeckTab.OPENCLAW -> null
                                 }
 

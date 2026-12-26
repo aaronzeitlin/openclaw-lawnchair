@@ -1,5 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.data.tmux
 
+import androidx.compose.runtime.Immutable
+
 enum class TmuxConnectionStatus {
     DISCONNECTED,
     CONNECTING,
@@ -24,4 +26,69 @@ data class TmuxWindow(
 ) {
     val target: String get() = "$sessionName:$windowIndex"
     val label: String get() = "$sessionName:$windowIndex · $windowName"
+}
+
+@Immutable
+enum class TerminalTarget(
+    val id: String,
+    val label: String,
+    val startupCommand: String?,
+    val overrideHost: String? = null
+) {
+    PHONE("phone", "phone", "tmux new-session -A -s phone"),
+    DESK("desk", "desk", "tmux new-session -A -s desk"),
+    SHELL("shell", "SSH shell", null),
+    SERVER("server", "nacho-server", null, overrideHost = "nacho-server");
+
+    companion object {
+        fun fromIdOrTarget(raw: String?): TerminalTarget {
+            val clean = raw?.trim()?.lowercase()?.substringBefore(':') ?: return PHONE
+            return entries.firstOrNull { it.id == clean || it.label == clean } ?: PHONE
+        }
+    }
+}
+
+enum class TerminalConnectionStatus {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    ERROR
+}
+
+@Immutable
+data class TerminalConnectionState(
+    val status: TerminalConnectionStatus = TerminalConnectionStatus.DISCONNECTED,
+    val detail: String = "Not configured",
+    val hostLabel: String = "",
+    val target: TerminalTarget = TerminalTarget.PHONE,
+    val hostKeyMismatchHost: String? = null,
+    val isDemoMode: Boolean = false,
+    val untrustedHostKey: UntrustedSshHostKey? = null
+)
+
+data class UntrustedSshHostKey(val host: String, val fingerprint: String)
+
+object TmuxQuickTargets {
+    fun parseHostAndPort(raw: String): Pair<String, Int> {
+        val clean = raw.trim()
+        if (clean.startsWith("[")) {
+            val closeIdx = clean.indexOf(']')
+            if (closeIdx > 1) {
+                val host = clean.substring(1, closeIdx)
+                val rest = clean.substring(closeIdx + 1)
+                if (rest.startsWith(":")) {
+                    val port = rest.substring(1).toIntOrNull()
+                    if (port != null && port in 1..65535) return host to port
+                }
+                return host to 22
+            }
+        }
+        val firstColon = clean.indexOf(':')
+        val lastColon = clean.lastIndexOf(':')
+        if (firstColon > 0 && firstColon == lastColon && lastColon < clean.lastIndex) {
+            val port = clean.substring(lastColon + 1).toIntOrNull()
+            if (port != null && port in 1..65535) return clean.substring(0, lastColon) to port
+        }
+        return clean to 22
+    }
 }
