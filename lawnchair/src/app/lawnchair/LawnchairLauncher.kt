@@ -103,6 +103,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
+    internal val deckHandoff by unsafeLazy {
+        com.zeitlinfamily.openclawlauncher.ui.DeckHandoff(OpenClawRuntime.getInstance(this), ::openOpenClawDeck)
+    }
     private val defaultOverlay by unsafeLazy { OpenClawOverlayManager(this) }
     private val rightOverlay by unsafeLazy { OpenClawRightOverlayManager(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }

@@ -69,6 +69,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.TextButton
+import com.zeitlinfamily.openclawlauncher.smartspace.GlanceReadEffect
+import com.zeitlinfamily.openclawlauncher.smartspace.HomeGlance
+import com.zeitlinfamily.openclawlauncher.data.openclaw.ReactionNotice
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
@@ -88,6 +92,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun OpenClawScreen(
     backDispatcher: DeckBackDispatcher,
+    handoff: DeckHandoff,
+    glance: HomeGlance,
+    fullyOpen: Boolean,
+    reactionNotice: ReactionNotice?,
     isActive: Boolean,
     connection: GatewayConnectionState,
     agents: List<OpenClawAgent>,
@@ -113,14 +121,27 @@ fun OpenClawScreen(
     onRefreshActivity: () -> Unit = {}
 ) {
     // Memory only. Never persist a draft in the Activity saved-state bundle.
-    val drafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, TextFieldValue>() }
+    val savedDrafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, TextFieldValue>() }
     val conversation = selectedAgentId to activeSessionKey
+    // A review draft is disposable. It never overwrites the user's existing conversation.
+    val transfer = handoff.pending?.takeIf {
+        it.terminal == null && it.agent == selectedAgentId && activeSessionKey == it.sessionKey && handoff.current(it)
+    }
+    val drafts = if (transfer == null) savedDrafts else remember(transfer) {
+        mutableStateMapOf(conversation to chatDraft(transfer.text))
+    }
+    fun finishTransfer() {
+        if (transfer != null && handoff.pending === transfer) handoff.clear()
+    }
     val pending = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, Boolean>() }
     val sending = pending[conversation] == true
     val draft = drafts[conversation] ?: TextFieldValue()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var focusDraft by remember(isActive) { mutableStateOf<Pair<String, String?>?>(null) }
+    LaunchedEffect(isActive, transfer) {
+        if (isActive && transfer != null) focusDraft = conversation
+    }
     LaunchedEffect(focusDraft, conversation) {
         if (focusDraft == conversation && isActive) {
             focus.requestFocus()
@@ -151,6 +172,7 @@ fun OpenClawScreen(
     var panel by remember(connection.isDemoMode, isActive) { mutableStateOf<AgentSheet?>(null) }
     val history = remember(connection.isDemoMode, isActive) { ConversationHistory() }
     fun rememberDeparture(addToHistory: Boolean = true) {
+        finishTransfer()
         if (addToHistory) history.push(conversation)
         if (messages.isEmpty()) return
         val anchor = if (listState.canScrollBackward) {
@@ -168,6 +190,10 @@ fun OpenClawScreen(
         if (panel != null) {
             panel = null
             return@DeckBackHandler true
+        }
+        if (transfer != null) {
+            keyboard?.hide()
+            return@DeckBackHandler handoff.back()
         }
         val (agentId, key) = history.pop(conversation) { (agent, session) ->
             if (session == null) agents.any { it.id == agent }
@@ -228,6 +254,7 @@ fun OpenClawScreen(
     }
 
     val showProgress = hasStreaming || sending || typingActor != null
+    GlanceReadEffect(glance, fullyOpen && isActive && panel == null, activeSessionKey, sessions, messages, listState, showProgress)
     val reactionEnabled = connected && (connection.isDemoMode ||
         agentSessions.any { it.key == activeSessionKey && it.isDashboardChat })
 
@@ -243,15 +270,18 @@ fun OpenClawScreen(
 
     fun sendDraft() {
         val text = drafts[conversation]?.text.orEmpty()
+        if (transfer != null && !handoff.current(transfer)) return
         if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || !canSend) return
         pending[conversation] = true
-        onSendMessage(text) { accepted ->
+        val complete: (Boolean) -> Unit = { accepted ->
             pending.remove(conversation)
             if (accepted) {
+                finishTransfer()
                 drafts.remove(conversation)
                 listState.requestScrollToItem(0)
             }
         }
+        if (transfer == null) onSendMessage(text, complete) else handoff.send(transfer, text, complete)
     }
 
     Column(
@@ -270,7 +300,7 @@ fun OpenClawScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
-                if (messages.isEmpty() && !showProgress) {
+                if (messages.isEmpty() && !showProgress && transfer == null) {
                     item(key = "empty_starters") {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -332,9 +362,22 @@ fun OpenClawScreen(
                 items(messages.asReversed(), key = { it.id }) { msg ->
                     Column {
                         ChatBubble(message = msg)
+                        if (msg.role == MessageRole.ASSISTANT && !msg.isStreaming) {
+                            val blocks = remember(msg.text) { shellSnippets(msg.text) }
+                            blocks.forEachIndexed { index, code ->
+                                TextButton(onClick = { handoff.review(code) }) {
+                                    val suffix = if (blocks.size > 1) " #${index + 1}" else ""
+                                    Text("Review in Terminal$suffix", color = LauncherColors.OpenClawCyan)
+                                }
+                            }
+                        }
                         val id = if (connection.isDemoMode) msg.id else msg.messageId
                         if (id != null && activeSessionKey != null && msg.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)) {
-                            val canReact = reactionEnabled && msg.role == MessageRole.ASSISTANT
+                            if (reactionNotice?.messageId == id) {
+                                Text(reactionNotice.text, style = MaterialTheme.typography.bodySmall,
+                                    color = LauncherColors.TextSecondary, modifier = Modifier.padding(vertical = 6.dp))
+                            }
+                            val canReact = reactionNotice?.readOnly != true && reactionEnabled && msg.role == MessageRole.ASSISTANT
                             val summary = reactions[id].orEmpty()
                             if (canReact || summary.isNotEmpty()) {
                                 ReactionBar(summary, canReact) { emoji, remove ->
@@ -349,7 +392,28 @@ fun OpenClawScreen(
 
         // Keep the reading area while typing. Activity still opens every conversation.
         val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        if (agentSessions.size > 1 && !keyboardVisible) {
+        if (transfer != null) {
+            val choices = agentSessions.filter { it.sessionId.isNotBlank() && (it.isDashboardChat || connection.isDemoMode) }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    TextButton(onClick = { handoff.back() }, enabled = !sending) {
+                        Text("Cancel", color = LauncherColors.TextSecondary)
+                    }
+                }
+                items(listOf(null) + choices) { session ->
+                    val selected = session?.key == activeSessionKey
+                    TextButton(
+                        enabled = !sending && !selected,
+                        onClick = { handoff.moveDraft(transfer, draft.text, session) }
+                    ) {
+                        val title = session?.displayTitle() ?: "New chat"
+                        Text(if (selected) "To · $title" else title,
+                            color = if (selected) LauncherColors.OpenClawCyan else LauncherColors.TextSecondary,
+                            modifier = Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        } else if (agentSessions.size > 1 && !keyboardVisible) {
             val sessionList = rememberLazyListState()
             val activeIndex = agentSessions.indexOfFirst { it.key == activeSessionKey }
             LaunchedEffect(activeSessionKey, activeIndex) {
@@ -388,49 +452,50 @@ fun OpenClawScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (transfer == null) {
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AgentPanelButton(
-                "Agents", Icons.Rounded.Groups, LauncherColors.OpenClawCyan, Modifier.weight(1f)
-            ) { panel = AgentSheet.AGENTS }
-            AgentPanelButton(
-                activityLabel, if (approvals.isEmpty()) Icons.Rounded.History else Icons.Rounded.FactCheck,
-                activityColor, Modifier.weight(1.12f),
-                count = if (approvals.isNotEmpty()) approvals.size else unread
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                panel = AgentSheet.ACTIVITY
-                if (connected && !connection.isDemoMode) onRefreshActivity()
-            }
-            if (showLatest) {
-                IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
-                    Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
+                AgentPanelButton(
+                    "Agents", Icons.Rounded.Groups, LauncherColors.OpenClawCyan, Modifier.weight(1f)
+                ) { panel = AgentSheet.AGENTS }
+                AgentPanelButton(
+                    activityLabel, if (approvals.isEmpty()) Icons.Rounded.History else Icons.Rounded.FactCheck,
+                    activityColor, Modifier.weight(1.12f),
+                    count = if (approvals.isNotEmpty()) approvals.size else unread
+                ) {
+                    panel = AgentSheet.ACTIVITY
+                    if (connected && !connection.isDemoMode) onRefreshActivity()
+                }
+                if (showLatest) {
+                    IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                        Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        // Stay local until Send. Reopening a draft must never create empty chats.
+                        if (activeSessionKey != null) {
+                            rememberDeparture()
+                            onRestoreDraft(selectedAgentId)
+                        }
+                        focusDraft = selectedAgentId to null
+                    },
+                    enabled = canChat
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddComment,
+                        contentDescription = "New conversation",
+                        tint = if (canChat) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
-            IconButton(
-                onClick = {
-                    // Stay local until Send. Reopening a draft must never create empty chats.
-                    if (activeSessionKey != null) {
-                        rememberDeparture()
-                        onRestoreDraft(selectedAgentId)
-                    }
-                    focusDraft = selectedAgentId to null
-                },
-                enabled = canChat
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AddComment,
-                    contentDescription = "New conversation",
-                    tint = if (canChat) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
         }
-
         Spacer(modifier = Modifier.height(4.dp))
 
         // Composer with right-side Mic + Send for right-handed thumb reach
@@ -462,7 +527,11 @@ fun OpenClawScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    maxLines = if (keyboardVisible && LocalDensity.current.fontScale > 1.3f) 2 else 4,
+                    maxLines = when {
+                        keyboardVisible && LocalDensity.current.fontScale > 1.3f -> 2
+                        transfer != null -> 6
+                        else -> 4
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,

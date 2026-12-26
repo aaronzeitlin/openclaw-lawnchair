@@ -60,6 +60,7 @@ class HomeAssistantClientTest {
         val server = MockWebServer()
         server.enqueue(
             MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                private var subscribed = false
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send("""{"type":"auth_required","ha_version":"2026.12.1"}""")
                 }
@@ -80,16 +81,17 @@ class HomeAssistantClientTest {
                             val id = frame["id"]!!.jsonPrimitive.int
                             webSocket.send("""{"id":$id,"type":"result","success":true,"result":[{"entity_id":"light.living_room","area_id":"living"}]}""")
                         }
+                        "subscribe_events" -> {
+                            subscribed = true
+                            val id = frame["id"]!!.jsonPrimitive.int
+                            webSocket.send("""{"id":$id,"type":"result","success":true,"result":null}""")
+                        }
                         "get_states" -> {
                             val id = frame["id"]!!.jsonPrimitive.int
                             webSocket.send(
                                 """{"id":$id,"type":"result","success":true,"result":[{"entity_id":"light.living_room","state":"off","attributes":{"friendly_name":"Living Room"}}]}"""
                             )
-                        }
-                        "subscribe_events" -> {
-                            val id = frame["id"]!!.jsonPrimitive.int
-                            webSocket.send("""{"id":$id,"type":"result","success":true,"result":null}""")
-                            webSocket.send(
+                            if (subscribed) webSocket.send(
                                 """{"type":"event","event":{"event_type":"state_changed","data":{"new_state":{"entity_id":"light.living_room","state":"on","attributes":{"friendly_name":"Living Room","brightness":204}}}}}"""
                             )
                         }
@@ -103,7 +105,8 @@ class HomeAssistantClientTest {
             client.connect(server.url("/").toString(), "fake-llat")
 
             var waited = 0
-            while (client.entities.value["light.living_room"]?.state != "on" && waited < 40) {
+            while ((client.entities.value["light.living_room"]?.state != "on" ||
+                    client.connectionState.value.status != HaConnectionStatus.CONNECTED) && waited < 40) {
                 delay(50)
                 waited++
             }
