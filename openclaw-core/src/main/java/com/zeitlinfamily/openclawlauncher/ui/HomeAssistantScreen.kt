@@ -13,9 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,15 +27,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,12 +64,16 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HOUSE_GOODNIGHT
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaAssistResult
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionState
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaEntity
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaTodoItem
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAssistantDashboard
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.hasKnownState
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 private val ClimateDomains = setOf("climate", "fan", "humidifier")
@@ -79,6 +85,10 @@ private val SceneDomains = setOf("scene", "script", "automation")
 @Composable
 fun HomeAssistantScreen(
     connection: HaConnectionState,
+    homeAssistantUrl: String,
+    onLivingRoomTvPower: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onCloseOverlay: () -> Unit,
     summary: HomeSummary,
     entities: Map<String, HaEntity>,
     pinnedEntityIds: Set<String>,
@@ -99,6 +109,37 @@ fun HomeAssistantScreen(
     onShowToast: (String) -> Unit = {}
 ) {
     var assistText by remember { mutableStateOf("") }
+    val dashboard = remember(entities, connection) { HomeAssistantDashboard(entities, connection) }
+    var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight) {
+        mutableStateOf(false)
+    }
+    // Keep confirmation in the common path, including pinned and all-device tiles.
+    val requestToggle: (HaEntity) -> Unit = { entity ->
+        if (entity.entityId == HOUSE_GOODNIGHT) {
+            confirmGoodnight = dashboard.canRunGoodnight
+        } else {
+            onToggleEntity(entity)
+        }
+    }
+    if (confirmGoodnight) {
+        AlertDialog(
+            onDismissRequest = { confirmGoodnight = false },
+            title = { Text("Run Goodnight?") },
+            text = { Text("Turn off the evening lights and living room TV, then check the exterior doors.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmGoodnight = false
+                    if (dashboard.canRunGoodnight) dashboard.goodnight?.let(onToggleEntity)
+                }) {
+                    Text("Run Goodnight")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmGoodnight = false }) { Text("Cancel") }
+            },
+            containerColor = LauncherColors.SolidObsidian,
+        )
+    }
 
     val filteredEntities = remember(entities, pinnedEntityIds, selectedFilter) {
         val list = entities.values.toList()
@@ -123,7 +164,7 @@ fun HomeAssistantScreen(
         val pendingCompact = mutableListOf<HaEntity>()
         for (entity in filteredEntities) {
             val needsFullWidth = (entity.domain == "light" && entity.isActive) ||
-                (entity.domain == "climate" && entity.targetTemp != null)
+                (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null)
             if (needsFullWidth) {
                 if (pendingCompact.isNotEmpty()) {
                     rows.add(pendingCompact.toList())
@@ -147,42 +188,45 @@ fun HomeAssistantScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        // Slim Header
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Home",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LauncherColors.TextPrimary
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = LauncherColors.TextPrimary,
                 )
                 Text(
-                    text = if (onPreviewSignIn != null) "Preview" else "${connection.detail}${connection.haVersion?.let { " · v$it" }.orEmpty()}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LauncherColors.HomeEmerald
+                    text = when {
+                        connection.isDemoMode -> "Preview"
+                        dashboard.online -> "Connected"
+                        entities.isEmpty() -> "Connecting…"
+                        else -> "Reconnecting · last known states"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (dashboard.online) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
                 )
             }
             if (onPreviewSignIn != null) {
                 TextButton(onClick = onPreviewSignIn) {
                     Text("Sign in", color = LauncherColors.HomeEmerald)
                 }
-            } else IconButton(onClick = onReconnect, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Reconnect Home Assistant",
-                    tint = LauncherColors.TextSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
+            } else {
+                IconButton(onClick = onReconnect) {
+                    Icon(Icons.Rounded.Refresh, "Reconnect Home Assistant", tint = LauncherColors.TextSecondary)
+                }
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Rounded.Settings, "Settings", tint = LauncherColors.TextSecondary)
+            }
+            IconButton(onClick = onCloseOverlay) {
+                Icon(Icons.Rounded.Close, "Return to launcher", tint = LauncherColors.TextSecondary)
             }
         }
 
@@ -194,6 +238,19 @@ fun HomeAssistantScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 12.dp)
         ) {
+            if (selectedFilter == HaFilterCategory.FAVORITES) {
+                item(key = "quick_actions") {
+                    HomeAssistantQuickActions(
+                        dashboard = dashboard,
+                        homeAssistantUrl = homeAssistantUrl,
+                        onToggle = requestToggle,
+                        onLivingRoomTvPower = onLivingRoomTvPower,
+                        onPreviewSignIn = onPreviewSignIn,
+                        onShowToast = onShowToast,
+                    )
+                }
+            }
+
             if (summary.hasAttentionAlerts && (selectedFilter == HaFilterCategory.FAVORITES || selectedFilter == HaFilterCategory.SECURITY)) {
                 item(key = "attention_card") {
                     Surface(
@@ -237,44 +294,31 @@ fun HomeAssistantScreen(
                 }
             }
 
-            if (selectedFilter == HaFilterCategory.FAVORITES && filteredEntities.isEmpty()) {
-                item(key = "empty_favorites") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = LauncherColors.Surface,
-                        border = BorderStroke(1.dp, LauncherColors.BorderSubtle),
-                        modifier = Modifier.fillMaxWidth()
+            if (selectedFilter == HaFilterCategory.FAVORITES) {
+                item(key = "favorites_heading") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "No favorites pinned yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LauncherColors.TextPrimary
-                            )
-                            Text(
-                                text = "Star your go-to lights, locks, or scenes from All Devices for 1-tap access here.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = LauncherColors.TextSecondary
-                            )
-                            Button(
-                                onClick = { onSelectFilter(HaFilterCategory.ALL) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = LauncherColors.HomeEmerald,
-                                    contentColor = LauncherColors.SolidObsidian
-                                ),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Browse All Devices")
-                            }
+                        Text("Pinned", style = MaterialTheme.typography.titleMedium, color = LauncherColors.TextPrimary)
+                        TextButton(onClick = { onSelectFilter(HaFilterCategory.ALL) }) {
+                            Text("All devices", color = LauncherColors.HomeEmerald)
                         }
                     }
+                    if (filteredEntities.isEmpty()) {
+                        Text(
+                            "Star a device to pin it here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LauncherColors.TextSecondary,
+                        )
+                    }
                 }
-            } else if (selectedFilter == HaFilterCategory.LISTS) {
+            }
+            if (selectedFilter == HaFilterCategory.LISTS) {
                 items(filteredEntities, key = { it.entityId }) { todoEntity ->
                     HaTodoListCard(
+                        online = dashboard.online,
                         todoEntity = todoEntity,
                         items = todoItems[todoEntity.entityId].orEmpty(),
                         onAddTodoItem = { text -> onAddTodoItem(todoEntity.entityId, text) },
@@ -293,9 +337,10 @@ fun HomeAssistantScreen(
                         ) {
                             row.forEach { entity ->
                                 HaCompactTile(
+                                    online = dashboard.online,
                                     entity = entity,
                                     isPinned = entity.entityId in pinnedEntityIds,
-                                    onToggle = { onToggleEntity(entity) },
+                                    onToggle = { requestToggle(entity) },
                                     onTogglePin = { onTogglePin(entity.entityId) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -304,12 +349,13 @@ fun HomeAssistantScreen(
                     } else {
                         val entity = row.first()
                         val needsFullWidth = (entity.domain == "light" && entity.isActive) ||
-                            (entity.domain == "climate" && entity.targetTemp != null)
+                            (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null)
                         if (needsFullWidth) {
                             HaEntityExpandedCard(
+                                online = dashboard.online,
                                 entity = entity,
                                 isPinned = entity.entityId in pinnedEntityIds,
-                                onToggle = { onToggleEntity(entity) },
+                                onToggle = { requestToggle(entity) },
                                 onTogglePin = { onTogglePin(entity.entityId) },
                                 onBrightnessChange = { pct -> onSetLightBrightness(entity.entityId, pct) },
                                 onTempAdjust = { nextTemp -> onSetClimateTemp(entity.entityId, nextTemp) }
@@ -320,9 +366,10 @@ fun HomeAssistantScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 HaCompactTile(
+                                    online = dashboard.online,
                                     entity = entity,
                                     isPinned = entity.entityId in pinnedEntityIds,
-                                    onToggle = { onToggleEntity(entity) },
+                                    onToggle = { requestToggle(entity) },
                                     onTogglePin = { onTogglePin(entity.entityId) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -333,6 +380,7 @@ fun HomeAssistantScreen(
                 }
             }
         }
+
 
         // Bottom thumb-zone: Assist speech result, Category Filter pills, and HA Assist composer
         lastAssistResult?.let { assist ->
@@ -361,7 +409,7 @@ fun HomeAssistantScreen(
                         .clickable { onSelectFilter(cat) }
                 ) {
                     Text(
-                        text = cat.label,
+                        text = if (cat == HaFilterCategory.FAVORITES) "Home" else cat.label,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (selected) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -404,7 +452,7 @@ fun HomeAssistantScreen(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        if (assistText.isNotBlank()) {
+                        if (dashboard.online && assistText.isNotBlank()) {
                             onSendAssist(assistText)
                             assistText = ""
                         }
@@ -412,7 +460,7 @@ fun HomeAssistantScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (onVoiceAssist != null) {
-                    IconButton(onClick = onVoiceAssist) {
+                    IconButton(enabled = dashboard.online, onClick = onVoiceAssist) {
                         Icon(
                             imageVector = Icons.Rounded.Mic,
                             contentDescription = "Voice Assist",
@@ -420,8 +468,8 @@ fun HomeAssistantScreen(
                         )
                     }
                 }
-                IconButton(onClick = {
-                    if (assistText.isNotBlank()) {
+                IconButton(enabled = dashboard.online, onClick = {
+                    if (dashboard.online && assistText.isNotBlank()) {
                         onSendAssist(assistText)
                         assistText = ""
                     }
@@ -429,7 +477,7 @@ fun HomeAssistantScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "Run Assist",
-                        tint = if (assistText.isNotBlank()) LauncherColors.HomeEmerald else LauncherColors.TextMuted
+                        tint = if (dashboard.online && assistText.isNotBlank()) LauncherColors.HomeEmerald else LauncherColors.TextMuted
                     )
                 }
             }
@@ -439,6 +487,7 @@ fun HomeAssistantScreen(
 
 @Composable
 private fun HaCompactTile(
+    online: Boolean,
     entity: HaEntity,
     isPinned: Boolean,
     onToggle: () -> Unit,
@@ -460,7 +509,7 @@ private fun HaCompactTile(
         ),
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = entity.isControllable) {
+            .clickable(enabled = online && entity.isControllable && entity.hasKnownState) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggle()
             }
@@ -504,6 +553,7 @@ private fun HaCompactTile(
 
 @Composable
 private fun HaEntityExpandedCard(
+    online: Boolean,
     entity: HaEntity,
     isPinned: Boolean,
     onToggle: () -> Unit,
@@ -530,7 +580,7 @@ private fun HaEntityExpandedCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = entity.isControllable) {
+            .clickable(enabled = online && entity.isControllable && entity.hasKnownState) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggle()
             }
@@ -558,6 +608,7 @@ private fun HaEntityExpandedCard(
 
                 if (dimmable) {
                     TextButton(
+                        enabled = online,
                         onClick = { adjusting = !adjusting },
                         shape = CircleShape,
                         colors = ButtonDefaults.textButtonColors(
@@ -585,6 +636,7 @@ private fun HaEntityExpandedCard(
 
             AnimatedVisibility(visible = dimmable && adjusting) {
                 Slider(
+                    enabled = online,
                     value = sliderVal,
                     onValueChange = { sliderVal = it },
                     onValueChangeFinished = {
@@ -600,7 +652,7 @@ private fun HaEntityExpandedCard(
                 )
             }
 
-            if (entity.domain == "climate" && entity.targetTemp != null) {
+            if (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -617,7 +669,7 @@ private fun HaEntityExpandedCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = LauncherColors.SurfaceElevated,
-                        modifier = Modifier.clickable { onTempAdjust(entity.targetTemp - 1.0) }
+                        modifier = Modifier.clickable(enabled = online) { onTempAdjust(entity.targetTemp - 1.0) }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Remove,
@@ -629,7 +681,7 @@ private fun HaEntityExpandedCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = LauncherColors.SurfaceElevated,
-                        modifier = Modifier.clickable { onTempAdjust(entity.targetTemp + 1.0) }
+                        modifier = Modifier.clickable(enabled = online) { onTempAdjust(entity.targetTemp + 1.0) }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
@@ -646,6 +698,7 @@ private fun HaEntityExpandedCard(
 
 @Composable
 private fun HaTodoListCard(
+    online: Boolean,
     todoEntity: HaEntity,
     items: List<HaTodoItem>,
     onAddTodoItem: (String) -> Unit,
@@ -677,7 +730,7 @@ private fun HaTodoListCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable {
+                        .clickable(enabled = online) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onCompleteTodoItem(item.summary)
                         }
@@ -713,15 +766,15 @@ private fun HaTodoListCard(
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
-                        if (newTodoText.isNotBlank()) {
+                        if (online && newTodoText.isNotBlank()) {
                             onAddTodoItem(newTodoText)
                             newTodoText = ""
                         }
                     }),
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = {
-                    if (newTodoText.isNotBlank()) {
+                IconButton(enabled = online, onClick = {
+                    if (online && newTodoText.isNotBlank()) {
                         onAddTodoItem(newTodoText)
                         newTodoText = ""
                     }

@@ -87,6 +87,16 @@ data class OpenClawConfigPatch(
     val demoMode: Boolean? = null
 )
 
+internal fun OpenClawConfigPatch.changesGateway(current: OpenClawConfig): Boolean =
+    (openClawUrl != null && openClawUrl.trim() != current.openClawUrl) ||
+        (openClawAuthMode != null && openClawAuthMode != current.openClawAuthMode) ||
+        (openClawOidcIssuer != null &&
+            openClawOidcIssuer.trim().ifBlank { OpenClawAuthManager.DEFAULT_ISSUER_URL } != current.openClawOidcIssuer) ||
+        (openClawOidcClientId != null && openClawOidcClientId.trim() != current.openClawOidcClientId)
+
+internal fun OpenClawConfigPatch.changesHome(current: OpenClawConfig): Boolean =
+    homeAssistantUrl != null && homeAssistantUrl.trim() != current.homeAssistantUrl
+
 class OpenClawConfigRepository(
     private val context: Context,
     private val secrets: SecretStore = KeystoreSecretStore(context.applicationContext)
@@ -129,7 +139,8 @@ class OpenClawConfigRepository(
         val verifier: String,
         val state: String,
         val issuerUrl: String,
-        val clientId: String
+        val clientId: String,
+        val gatewayUrl: String = ""
     )
 
     private val pkceJson = Json { ignoreUnknownKeys = true }
@@ -140,13 +151,15 @@ class OpenClawConfigRepository(
     val configFlow: Flow<OpenClawConfig> = combine(
         appContext.openClawDataStore.data,
         secretRevision
-    ) { prefs, _ ->
+    ) { prefs, _ -> readConfig(prefs) }
+
+    private fun readConfig(prefs: Preferences): OpenClawConfig {
         val authMode = prefs[Keys.OPENCLAW_AUTH_MODE]
             ?.let { raw -> runCatching { OpenClawAuthMode.valueOf(raw) }.getOrNull() }
             ?: OpenClawAuthMode.OIDC_BEARER
 
         val defaults = OpenClawConfig()
-        OpenClawConfig(
+        return OpenClawConfig(
             openClawUrl = prefs[Keys.OPENCLAW_URL] ?: defaults.openClawUrl,
             openClawAuthMode = authMode,
             openClawCredential = secrets.get(SecretKeys.OPENCLAW_CREDENTIAL)
@@ -205,14 +218,6 @@ class OpenClawConfigRepository(
 
     suspend fun applyPatch(patch: OpenClawConfigPatch) {
         var secretsChanged = false
-        patch.openClawCredential?.let {
-            secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, it)
-            secretsChanged = true
-        }
-        patch.homeAssistantToken?.let {
-            secrets.put(SecretKeys.HA_TOKEN, it)
-            secretsChanged = true
-        }
         patch.sshPassword?.let {
             secrets.put(SecretKeys.SSH_PASSWORD, it)
             secretsChanged = true
@@ -223,16 +228,41 @@ class OpenClawConfigRepository(
         }
 
         appContext.openClawDataStore.edit { prefs ->
+            val current = readConfig(prefs)
+            val gatewayChanged = patch.changesGateway(current)
+            val homeChanged = patch.changesHome(current)
+            // A form can contain credentials from before a token rotation. Require a
+            // separate sign-in after changing destinations, even for a nonempty form.
+            val clawCredential = patch.openClawCredential?.trim()?.takeUnless {
+                gatewayChanged || it == current.openClawCredential
+            }
+            val haCredential = patch.homeAssistantToken?.trim()?.takeUnless {
+                homeChanged || it == current.homeAssistantToken
+            }
             patch.openClawUrl?.let { prefs[Keys.OPENCLAW_URL] = it.trim() }
             patch.openClawAuthMode?.let { prefs[Keys.OPENCLAW_AUTH_MODE] = it.name }
-            patch.openClawCredential?.let { prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY) }
+            if (gatewayChanged || clawCredential != null) {
+                secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, clawCredential.orEmpty())
+                secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
+                prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
+                prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
+                prefs.remove(Keys.OPENCLAW_TOKEN_EXPIRES_AT)
+                secretsChanged = true
+            }
             patch.openClawOidcIssuer?.let {
                 prefs[Keys.OPENCLAW_OIDC_ISSUER] = it.trim().ifBlank { OpenClawAuthManager.DEFAULT_ISSUER_URL }
             }
             patch.openClawOidcClientId?.let { prefs[Keys.OPENCLAW_OIDC_CLIENT_ID] = it.trim() }
             patch.defaultAgentId?.let { prefs[Keys.DEFAULT_AGENT_ID] = it.trim().ifBlank { "owner" } }
             patch.homeAssistantUrl?.let { prefs[Keys.HA_URL] = it.trim() }
-            patch.homeAssistantToken?.let { prefs.remove(Keys.HA_TOKEN_LEGACY) }
+            if (homeChanged || haCredential != null) {
+                secrets.put(SecretKeys.HA_TOKEN, haCredential.orEmpty())
+                secrets.put(SecretKeys.HA_REFRESH, "")
+                prefs.remove(Keys.HA_TOKEN_LEGACY)
+                prefs.remove(Keys.HA_REFRESH_LEGACY)
+                prefs.remove(Keys.HA_TOKEN_EXPIRES_AT)
+                secretsChanged = true
+            }
             patch.sshHost?.let { prefs[Keys.SSH_HOST] = it.trim().ifBlank { "nacho-idea" } }
             patch.sshAlias?.let { prefs[Keys.SSH_ALIAS] = it.trim() }
             patch.lastSshCommand?.let { prefs[Keys.LAST_SSH_COMMAND] = it.trim() }
@@ -251,53 +281,75 @@ class OpenClawConfigRepository(
         refreshToken: String?,
         expiresAtMs: Long,
         issuerUrl: String,
-        clientId: String
-    ) {
-        secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, idToken)
-        if (!refreshToken.isNullOrBlank()) {
-            secrets.put(SecretKeys.OPENCLAW_REFRESH, refreshToken)
-        }
+        clientId: String,
+        gatewayUrl: String,
+        refreshing: OpenClawConfig? = null
+    ): Boolean {
+        var saved = false
         appContext.openClawDataStore.edit { prefs ->
+            val current = readConfig(prefs)
+            if (current.openClawUrl != gatewayUrl || current.openClawOidcIssuer != issuerUrl ||
+                current.openClawOidcClientId != clientId
+            ) return@edit
+            if (refreshing != null && (current.demoMode || current.openClawAuthMode != OpenClawAuthMode.OIDC_BEARER ||
+                    current.openClawRefreshToken != refreshing.openClawRefreshToken ||
+                    current.openClawCredential != refreshing.openClawCredential)
+            ) return@edit
+            secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, idToken)
+            secrets.put(SecretKeys.OPENCLAW_REFRESH, refreshToken?.takeIf { it.isNotBlank() } ?: refreshing?.openClawRefreshToken.orEmpty())
             prefs[Keys.OPENCLAW_AUTH_MODE] = OpenClawAuthMode.OIDC_BEARER.name
             prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
             prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
             prefs[Keys.OPENCLAW_TOKEN_EXPIRES_AT] = expiresAtMs
-            prefs[Keys.OPENCLAW_OIDC_ISSUER] = issuerUrl.trim()
-            prefs[Keys.OPENCLAW_OIDC_CLIENT_ID] = clientId.trim()
             prefs[Keys.DEMO_MODE] = false
+            saved = true
         }
-        secretRevision.value++
+        if (saved) secretRevision.value++
+        return saved
     }
 
     suspend fun saveHomeAssistantOAuthTokens(
         accessToken: String,
         refreshToken: String?,
-        expiresAtMs: Long
-    ) {
-        secrets.put(SecretKeys.HA_TOKEN, accessToken)
-        if (!refreshToken.isNullOrBlank()) {
-            secrets.put(SecretKeys.HA_REFRESH, refreshToken)
-        }
+        expiresAtMs: Long,
+        homeUrl: String,
+        refreshing: OpenClawConfig? = null
+    ): Boolean {
+        var saved = false
         appContext.openClawDataStore.edit { prefs ->
+            val current = readConfig(prefs)
+            if (current.homeAssistantUrl != homeUrl) return@edit
+            if (refreshing != null && (current.demoMode ||
+                    current.homeAssistantRefreshToken != refreshing.homeAssistantRefreshToken ||
+                    current.homeAssistantToken != refreshing.homeAssistantToken)
+            ) return@edit
+            secrets.put(SecretKeys.HA_TOKEN, accessToken)
+            secrets.put(SecretKeys.HA_REFRESH, refreshToken?.takeIf { it.isNotBlank() } ?: refreshing?.homeAssistantRefreshToken.orEmpty())
             prefs.remove(Keys.HA_TOKEN_LEGACY)
             prefs.remove(Keys.HA_REFRESH_LEGACY)
             prefs[Keys.HA_TOKEN_EXPIRES_AT] = expiresAtMs
             prefs[Keys.DEMO_MODE] = false
+            saved = true
         }
-        secretRevision.value++
+        if (saved) secretRevision.value++
+        return saved
     }
 
-    suspend fun saveOpenClawCookie(cookie: String) {
-        secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, cookie)
-        secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
+    suspend fun saveOpenClawCookie(cookie: String, gatewayUrl: String): Boolean {
+        var saved = false
         appContext.openClawDataStore.edit { prefs ->
+            if (readConfig(prefs).openClawUrl != gatewayUrl) return@edit
+            secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, cookie)
+            secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
             prefs[Keys.OPENCLAW_AUTH_MODE] = OpenClawAuthMode.COOKIE.name
             prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
             prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
             prefs.remove(Keys.OPENCLAW_TOKEN_EXPIRES_AT)
             prefs[Keys.DEMO_MODE] = false
+            saved = true
         }
-        secretRevision.value++
+        if (saved) secretRevision.value++
+        return saved
     }
 
     fun savePendingPkceSync(session: PendingPkceSession) {
@@ -315,10 +367,10 @@ class OpenClawConfigRepository(
     }
 
     suspend fun clearOpenClawAuth() {
-        secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, "")
-        secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
-        secrets.put(SecretKeys.PENDING_PKCE_SESSION, "")
         appContext.openClawDataStore.edit { prefs ->
+            secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, "")
+            secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
+            secrets.put(SecretKeys.PENDING_PKCE_SESSION, "")
             prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
             prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
             prefs.remove(Keys.OPENCLAW_TOKEN_EXPIRES_AT)
@@ -327,9 +379,9 @@ class OpenClawConfigRepository(
     }
 
     suspend fun clearHomeAssistantAuth() {
-        secrets.put(SecretKeys.HA_TOKEN, "")
-        secrets.put(SecretKeys.HA_REFRESH, "")
         appContext.openClawDataStore.edit { prefs ->
+            secrets.put(SecretKeys.HA_TOKEN, "")
+            secrets.put(SecretKeys.HA_REFRESH, "")
             prefs.remove(Keys.HA_TOKEN_LEGACY)
             prefs.remove(Keys.HA_REFRESH_LEGACY)
             prefs.remove(Keys.HA_TOKEN_EXPIRES_AT)

@@ -1,6 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.search
 
 import com.zeitlinfamily.openclawlauncher.model.LauncherAppRef
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HOUSE_GOODNIGHT
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
 
 /**
  * Pure Kotlin fuzzy/subsequence matcher shared by universal search and App Drawer filtering.
@@ -130,7 +132,7 @@ class OpenClawAgentSearchProvider : SearchProvider {
         val clean = query.removePrefix("@")
         if (clean.isEmpty()) return emptyList()
         val boost = if (query.startsWith("@")) 30 else 0
-        return index.agents.mapNotNull { agent ->
+        return index.agents.filterNot { it.isWorker }.mapNotNull { agent ->
             val baseScore = when {
                 agent.shortHandle.startsWith(clean, ignoreCase = true) -> 95
                 agent.displayName.startsWith(clean, ignoreCase = true) -> 90
@@ -149,7 +151,7 @@ class HomeAssistantEntitySearchProvider : SearchProvider {
     override fun search(query: String, index: SearchIndex): List<SearchResult> {
         if (query.startsWith("@")) return emptyList()
         return index.entities
-            .filter { it.isControllable }
+            .filter { it.isControllable && it.entityId != HOUSE_GOODNIGHT }
             .mapNotNull { entity ->
                 val score = when {
                     entity.friendlyName.startsWith(query, ignoreCase = true) -> 85

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import com.zeitlinfamily.openclawlauncher.data.TokenEndpointFailure
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -138,7 +139,7 @@ class OpenClawAuthManager(
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("Pocket ID token exchange failed (HTTP ${resp.code}): ${raw.take(160)}")
+                    throw TokenEndpointFailure(resp.code)
                 }
                 val obj = json.parseToJsonElement(raw).jsonObject
                 val token = obj["id_token"]?.jsonPrimitive?.contentOrNull

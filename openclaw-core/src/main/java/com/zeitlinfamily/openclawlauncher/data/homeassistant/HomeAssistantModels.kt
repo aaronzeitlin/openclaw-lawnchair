@@ -11,7 +11,8 @@ data class HaConnectionState(
     val status: HaConnectionStatus = HaConnectionStatus.DISCONNECTED,
     val detail: String = "Not configured",
     val haVersion: String? = null,
-    val isDemoMode: Boolean = false
+    val isDemoMode: Boolean = false,
+    val requiresSignIn: Boolean = false
 )
 
 data class HaEntity(

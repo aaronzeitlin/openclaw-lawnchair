@@ -1,0 +1,31 @@
+package com.zeitlinfamily.openclawlauncher.runtime
+
+import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdRoster
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
+
+internal data class ChatTarget(val agentId: String, val sessionKey: String?, val prompt: String)
+
+internal fun resolveChatTarget(
+    text: String,
+    selectedAgentId: String,
+    activeSessionKey: String?,
+    agents: List<OpenClawAgent>,
+    sessions: List<OpenClawSession>
+): ChatTarget? {
+    val handle = text.substringBefore(' ')
+    val mentioned = if (handle.startsWith('@') && handle.length > 1 && handle != text) {
+        HouseholdRoster.matchByHandleOrId(handle.drop(1), agents)
+    } else null
+    val agentId = mentioned?.id ?: selectedAgentId
+    if (agents.none { it.id == agentId && !it.isWorker }) return null
+    val session = if (agentId == selectedAgentId && activeSessionKey != null) {
+        if (sessions.none { it.key == activeSessionKey && it.agentId == agentId && !it.isBackgroundSession }) return null
+        activeSessionKey
+    } else {
+        sessions.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }?.key
+    }
+    return ChatTarget(agentId, session, if (mentioned == null) text else text.substringAfter(' ').trim())
+}
