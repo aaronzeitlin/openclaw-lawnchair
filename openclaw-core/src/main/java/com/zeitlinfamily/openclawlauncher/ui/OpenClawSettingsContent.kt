@@ -82,6 +82,7 @@ fun OpenClawSettingsContent(
     onSignInHomeAssistant: ((haUrl: String) -> Unit)? = null,
     onCheckForUpdates: ((feedUrl: String) -> Unit)? = null,
     onInstallUpdate: (() -> Unit)? = null,
+    shortcuts: List<ChatShortcut>? = null,
     onClose: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -381,6 +382,8 @@ fun OpenClawSettingsContent(
                             }
                         }
                     }
+
+                    if (shortcuts != null) ChatShortcutsCard(shortcuts)
 
                     // Collapsible Advanced / Server Setup
                     Surface(

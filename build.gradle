@@ -383,7 +383,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             def prefix = channel == "openclaw" ? "OpenClaw" : "Lawnchair"
             if (channel == "openclaw") {
-                output.versionCode.set(16_00_02_01_24)
+                output.versionCode.set(16_00_02_01_25)
             }
             output.outputFileName.set("${prefix}.${output.versionName.get()}.$channel.${variant.buildType}.apk")
         }

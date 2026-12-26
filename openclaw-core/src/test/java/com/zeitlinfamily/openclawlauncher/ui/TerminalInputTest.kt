@@ -19,6 +19,27 @@ class TerminalInputTest {
         assertEquals(command, terminalDraft(command))
     }
 
+    @Test fun tmuxPrefixOnlyModifiesFirstCharacterOfAnImeCommit() {
+        val modifiers = TerminalModifiers()
+        modifiers.ctrl = true
+        val keys = "ax".map { if (modifiers.takeCtrl()) it.code - 96 else it.code }
+        assertEquals(listOf(1, 120), keys)
+        assertFalse(modifiers.ctrl)
+        modifiers.alt = true
+        assertFalse(modifiers.takeCtrl())
+        assertTrue(modifiers.takeAlt())
+        assertFalse(modifiers.takeAlt())
+    }
+
+    @Test fun wheelTravelIsIndependentOfTouchSampling() {
+        val wheel = ScrollSteps(125)
+        assertEquals(-6, List(80) { wheel.move(-10f) }.sum())
+        assertEquals(-6, ScrollSteps(125).move(-800f))
+        assertEquals(0, wheel.move(50f))
+        assertEquals(1, wheel.move(125f))
+        assertEquals(32, ScrollSteps(25).move(800f))
+    }
+
     @Test fun keyboardSwipeRequiresClearUpwardIntent() {
         assertTrue(opensKeyboard(8f, -54f, 24f))
         assertFalse(opensKeyboard(1f, -8f, 24f))
