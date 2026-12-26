@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -34,6 +36,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 /**
@@ -52,7 +55,8 @@ class HomeAssistantClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val msgCounter = AtomicInteger(0)
-    private val pending = ConcurrentHashMap<Int, CompletableDeferred<JsonObject>>()
+    private class Pending(val type: String, val result: CompletableDeferred<JsonObject>)
+    private val pending = ConcurrentHashMap<Int, Pending>()
 
     @Volatile
     private var socket: WebSocket? = null
@@ -62,6 +66,10 @@ class HomeAssistantClient(
     @Volatile
     private var shouldReconnect: Boolean = false
     private var reconnectAttempt: Int = 0
+
+    @Volatile
+    internal var lastUpdateMs: Long? = null
+        private set
 
     @Volatile
     var onAuthInvalid: (() -> Unit)? = null
@@ -97,10 +105,10 @@ class HomeAssistantClient(
             HaEntity("lock.front_door", "locked", "Front Door", areaName = "Entry"),
             HaEntity("binary_sensor.back_door", "off", "Back Door", areaName = "Kitchen", deviceClass = "door"),
             HaEntity("binary_sensor.patio_door", "off", "Patio Door", areaName = "Patio", deviceClass = "door"),
-            HaEntity("binary_sensor.garage_door", "off", "Garage Door", areaName = "Garage", deviceClass = "garage_door"),
+            HaEntity("binary_sensor.garage_door_1", "on", "Garage Door 1", areaName = "Garage", deviceClass = "garage_door"),
             HaEntity(
-                "group.exterior_doors", "off", "Exterior Doors",
-                groupMembers = listOf("binary_sensor.back_door", "binary_sensor.patio_door", "binary_sensor.garage_door")
+                "group.exterior_doors", "on", "Exterior Doors",
+                groupMembers = listOf("binary_sensor.back_door", "binary_sensor.patio_door", "binary_sensor.garage_door_1")
             ),
             HaEntity("vacuum.roborock_qrevo_curv", "docked", "Roborock", areaName = "Main Floor", batteryLevel = 100),
             HaEntity(LIVING_ROOM_TV, "off", "Living Room TV", areaName = "Living Room"),
@@ -132,6 +140,7 @@ class HomeAssistantClient(
         )
     }
 
+    @Synchronized
     fun connect(baseUrl: String, accessToken: String) {
         val cleanUrl = baseUrl.trim().trimEnd('/')
         if (cleanUrl.isBlank() || accessToken.isBlank()) {
@@ -145,6 +154,7 @@ class HomeAssistantClient(
         openSocket()
     }
 
+    @Synchronized
     fun disconnect(clearState: Boolean = false) {
         shouldReconnect = false
         reconnectJob?.cancel()
@@ -154,6 +164,7 @@ class HomeAssistantClient(
         oldSocket?.close(1000, "Client disconnect")
         failPending("Disconnected")
         if (clearState) {
+            lastUpdateMs = null
             _accountGeneration.update { it + 1 }
             currentToken = ""
             _entities.value = emptyMap()
@@ -166,6 +177,7 @@ class HomeAssistantClient(
         }
     }
 
+    @Synchronized
     internal fun requireSignIn(detail: String = "Sign in again") {
         disconnect(clearState = true)
         _connectionState.value = HaConnectionState(
@@ -175,6 +187,7 @@ class HomeAssistantClient(
         )
     }
 
+    @Synchronized
     private fun openSocket() {
         val previous = socket
         socket = null
@@ -191,25 +204,31 @@ class HomeAssistantClient(
         socket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (socket !== webSocket) return
-                handleMessage(webSocket, text)
+                val frame = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+                synchronized(this@HomeAssistantClient) {
+                    if (socket !== webSocket) return
+                    handleMessage(webSocket, frame)
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (socket !== webSocket) return
-                socket = null
-                val code = response?.code
-                val msg = code?.let { "HTTP $it" } ?: (t.message ?: "Connection failed")
-                failPending(msg)
-                _connectionState.value = HaConnectionState(
-                    status = HaConnectionStatus.ERROR,
-                    detail = if (code == 401 || code == 403) "Checking sign-in…" else "Reconnecting…"
-                )
-                if (code == 401 || code == 403) {
-                    shouldReconnect = false
-                    reconnectJob?.cancel()
-                    onAuthInvalid?.invoke() ?: requireSignIn()
-                } else {
-                    scheduleReconnect()
+                synchronized(this@HomeAssistantClient) {
+                    if (socket !== webSocket) return
+                    socket = null
+                    val code = response?.code
+                    val msg = code?.let { "HTTP $it" } ?: (t.message ?: "Connection failed")
+                    failPending(msg)
+                    _connectionState.value = HaConnectionState(
+                        status = HaConnectionStatus.ERROR,
+                        detail = if (code == 401 || code == 403) "Checking sign-in…" else "Reconnecting…"
+                    )
+                    if (code == 401 || code == 403) {
+                        shouldReconnect = false
+                        reconnectJob?.cancel()
+                        onAuthInvalid?.invoke() ?: requireSignIn()
+                    } else {
+                        scheduleReconnect()
+                    }
                 }
             }
 
@@ -218,18 +237,57 @@ class HomeAssistantClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (socket !== webSocket) return
-                socket = null
-                failPending("Closed: $reason")
-                if (shouldReconnect) {
-                    _connectionState.value = HaConnectionState(
-                        status = HaConnectionStatus.DISCONNECTED,
-                        detail = "Reconnecting…"
-                    )
-                    scheduleReconnect()
+                synchronized(this@HomeAssistantClient) {
+                    if (socket !== webSocket) return
+                    socket = null
+                    failPending("Closed: $reason")
+                    if (shouldReconnect) {
+                        _connectionState.value = HaConnectionState(
+                            status = HaConnectionStatus.DISCONNECTED,
+                            detail = "Reconnecting…"
+                        )
+                        scheduleReconnect()
+                    }
                 }
             }
         })
+    }
+
+    // Keep the socket, its subscriptions and known data while the new route settles.
+    @Synchronized
+    internal fun markRouteUncertain() {
+        val state = _connectionState.value
+        if (shouldReconnect && socket != null && state.status == HaConnectionStatus.CONNECTED) {
+            _connectionState.value = state.copy(status = HaConnectionStatus.DISCONNECTED, detail = "Reconnecting…")
+        }
+    }
+
+    internal suspend fun checkRoute() {
+        val context = coroutineContext
+        val source = synchronized(this) {
+            if (!shouldReconnect || !context.isActive) return
+            val active = socket
+            if (active == null) {
+                openSocket() // Don't wait out the old route's backoff.
+                return
+            }
+            if (_connectionState.value.status != HaConnectionStatus.DISCONNECTED) return
+            active
+        }
+        val ready = withTimeoutOrNull(3_000L) {
+            sendCommand("get_states", source = source).isSuccess
+        }
+        synchronized(this) {
+            if (!context.isActive || !shouldReconnect || source !== socket) return
+            if (ready != true) {
+                openSocket()
+                return
+            }
+            _connectionState.value = _connectionState.value.copy(
+                status = HaConnectionStatus.CONNECTED,
+                detail = "Connected"
+            )
+        }
     }
 
     private fun scheduleReconnect() {
@@ -239,13 +297,15 @@ class HomeAssistantClient(
         reconnectAttempt++
         reconnectJob = scope.launch {
             delay(backoffMs)
-            if (shouldReconnect) openSocket()
+            synchronized(this@HomeAssistantClient) {
+                if (isActive && shouldReconnect && socket == null) openSocket()
+            }
         }
     }
 
-    private fun handleMessage(webSocket: WebSocket, raw: String) {
-        val frame = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
-        when (frame["type"]?.jsonPrimitive?.contentOrNull) {
+    private fun handleMessage(webSocket: WebSocket, frame: JsonObject) {
+        val type = frame["type"]?.jsonPrimitive?.contentOrNull
+        when (type) {
             "auth_required" -> {
                 val auth = buildJsonObject {
                     put("type", "auth")
@@ -257,17 +317,19 @@ class HomeAssistantClient(
                 val version = frame["ha_version"]?.jsonPrimitive?.contentOrNull
                 scope.launch {
                     val ready = loadRegistriesAndStates(webSocket)
-                    if (socket !== webSocket) return@launch
-                    if (!ready) {
-                        webSocket.cancel()
-                        return@launch
+                    synchronized(this@HomeAssistantClient) {
+                        if (socket !== webSocket) return@launch
+                        if (!ready) {
+                            webSocket.cancel()
+                            return@launch
+                        }
+                        reconnectAttempt = 0
+                        _connectionState.value = HaConnectionState(
+                            status = HaConnectionStatus.CONNECTED,
+                            detail = "Connected",
+                            haVersion = version
+                        )
                     }
-                    reconnectAttempt = 0
-                    _connectionState.value = HaConnectionState(
-                        status = HaConnectionStatus.CONNECTED,
-                        detail = "Connected",
-                        haVersion = version
-                    )
                     _entities.value.keys.filter { it.startsWith("todo.") }.take(4).forEach { todoId ->
                         if (socket === webSocket) launch { refreshTodoList(todoId) }
                     }
@@ -286,7 +348,21 @@ class HomeAssistantClient(
             }
             "result" -> {
                 val id = frame["id"]?.jsonPrimitive?.intOrNull ?: return
-                pending.remove(id)?.complete(frame)
+                val command = pending.remove(id) ?: return
+                // Apply snapshots in socket order, before any newer state_changed events.
+                if (command.type == "get_states" && frame["success"]?.jsonPrimitive?.booleanOrNull == true) {
+                    val states = frame["result"] as? JsonArray
+                    if (states == null) {
+                        command.result.completeExceptionally(IllegalStateException("Missing HA states"))
+                        return
+                    }
+                    val map = states.mapNotNull { (it as? JsonObject)?.let { obj -> parseEntity(obj, areaByEntityId) } }
+                        .associateBy { it.entityId }
+                    lastUpdateMs = System.currentTimeMillis()
+                    _entities.value = map
+                    _summary.value = computeSummary(map)
+                }
+                command.result.complete(frame)
             }
             "event" -> {
                 val eventObj = frame["event"]?.jsonObject ?: return
@@ -294,12 +370,14 @@ class HomeAssistantClient(
                     val data = eventObj["data"] as? JsonObject ?: return
                     if (data["new_state"] == kotlinx.serialization.json.JsonNull) {
                         val id = data["entity_id"]?.jsonPrimitive?.contentOrNull ?: return
+                        lastUpdateMs = System.currentTimeMillis()
                         _entities.update { it - id }
                         _summary.value = computeSummary(_entities.value)
                         return
                     }
                     val newState = data["new_state"] as? JsonObject ?: return
                     val parsed = parseEntity(newState, areaByEntityId) ?: return
+                    lastUpdateMs = System.currentTimeMillis()
                     _entities.update { map ->
                         val next = map + (parsed.entityId to parsed)
                         _summary.value = computeSummary(next)
@@ -310,23 +388,31 @@ class HomeAssistantClient(
         }
     }
 
-    private suspend fun sendCommand(type: String, extras: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap()): Result<JsonObject> {
-        if (type in setOf("call_service", "conversation/process") &&
-            _connectionState.value.status != HaConnectionStatus.CONNECTED
-        ) return Result.failure(IllegalStateException("Home Assistant is reconnecting"))
-        val activeSocket = socket ?: return Result.failure(IllegalStateException("Home Assistant not connected"))
-        val id = msgCounter.incrementAndGet()
+    private suspend fun sendCommand(
+        type: String,
+        extras: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
+        source: WebSocket? = socket
+    ): Result<JsonObject> {
         val deferred = CompletableDeferred<JsonObject>()
-        pending[id] = deferred
-
-        val payload = buildJsonObject {
-            put("id", id)
-            put("type", type)
-            extras.forEach { (k, v) -> put(k, v) }
-        }
-        if (!activeSocket.send(payload.toString())) {
-            pending.remove(id)
-            return Result.failure(IllegalStateException("WebSocket send failed"))
+        val id = synchronized(this) {
+            if ((type == "call_service" || type == "conversation/process") &&
+                _connectionState.value.status != HaConnectionStatus.CONNECTED
+            ) return Result.failure(IllegalStateException("Home Assistant is reconnecting"))
+            if (source == null || source !== socket) {
+                return Result.failure(IllegalStateException("Home Assistant not connected"))
+            }
+            // HA requires monotonically increasing IDs in wire order.
+            val id = msgCounter.incrementAndGet()
+            val payload = buildJsonObject {
+                put("id", id)
+                put("type", type)
+                extras.forEach { (k, v) -> put(k, v) }
+            }
+            if (!source.send(payload.toString())) {
+                return Result.failure(IllegalStateException("WebSocket send failed"))
+            }
+            pending[id] = Pending(type, deferred)
+            id
         }
 
         return try {
@@ -347,7 +433,7 @@ class HomeAssistantClient(
     private suspend fun loadRegistriesAndStates(source: WebSocket): Boolean {
         // Load areas & entity-area map (best-effort)
         if (source !== socket) return false
-        sendCommand("config/area_registry/list").onSuccess { res ->
+        sendCommand("config/area_registry/list", source = source).onSuccess { res ->
             if (source !== socket) return false
             val arr = res["result"] as? JsonArray ?: return@onSuccess
             areaById = arr.mapNotNull { el ->
@@ -358,7 +444,7 @@ class HomeAssistantClient(
             }.toMap()
         }
         if (source !== socket) return false
-        sendCommand("config/entity_registry/list").onSuccess { res ->
+        sendCommand("config/entity_registry/list", source = source).onSuccess { res ->
             if (source !== socket) return false
             val arr = res["result"] as? JsonArray ?: return@onSuccess
             areaByEntityId = arr.mapNotNull { el ->
@@ -370,25 +456,13 @@ class HomeAssistantClient(
             }.toMap()
         }
 
-        // A cached snapshot is read-only until this connection has fresh states.
-        if (source !== socket) return false
-        sendCommand("get_states").onSuccess { res ->
-            if (source !== socket) return false
-            val arr = res["result"] as? JsonArray ?: return false
-            val map = arr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                parseEntity(obj, areaByEntityId)
-            }.associateBy { it.entityId }
-            _entities.value = map
-            _summary.value = computeSummary(map)
-
-        }.getOrElse { return false }
-
-        // Subscribe to real-time state changes
-        return source === socket && sendCommand(
+        // Subscribe first so a transition just after the snapshot cannot fall in a gap.
+        val subscription = sendCommand(
             "subscribe_events",
-            mapOf("event_type" to JsonPrimitive("state_changed"))
-        ).isSuccess
+            mapOf("event_type" to JsonPrimitive("state_changed")),
+            source
+        )
+        return subscription.isSuccess && sendCommand("get_states", source = source).isSuccess
     }
 
     suspend fun powerLivingRoomTv(): Result<Unit> {
@@ -616,7 +690,7 @@ class HomeAssistantClient(
 
     private fun failPending(reason: String) {
         val err = IllegalStateException(reason)
-        pending.values.forEach { it.completeExceptionally(err) }
+        pending.values.forEach { it.result.completeExceptionally(err) }
         pending.clear()
     }
 
@@ -676,7 +750,12 @@ class HomeAssistantClient(
                         (it.deviceClass in setOf("door", "garage_door", "opening") || it.entityId.contains("door"))
                 }
             }
-            val openDoors = doorCandidates.filter { it.state.equals("on", ignoreCase = true) }
+            val openDoors = buildList {
+                // A cover may be absent from the exterior group. Show it once in both
+                // the dashboard alert and Smartspace, using the same confirmed state.
+                entities.values.openGarageOne()?.let { add(it) }
+                doorCandidates.filterTo(this) { !it.isGarageOne && it.state.equals("on", ignoreCase = true) }
+            }
 
             val unlockedLocks = entities.values.filter {
                 it.domain == "lock" && it.state.equals("unlocked", ignoreCase = true)

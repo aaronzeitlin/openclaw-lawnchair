@@ -136,8 +136,12 @@ internal fun terminalDraft(text: String): String = buildString(text.length) {
 internal fun opensKeyboard(dx: Float, dy: Float, threshold: Float): Boolean =
     dy <= -threshold && -dy > abs(dx) * 1.5f
 
-internal fun keyboardSwipeAllowed(topRow: Int, appOwnsScroll: Boolean, fromBottom: Boolean): Boolean =
-    topRow == 0 && (!appOwnsScroll || fromBottom)
+internal fun keyboardSwipeAllowed(
+    topRow: Int,
+    appOwnsScroll: Boolean,
+    fromBottom: Boolean,
+    atPrompt: Boolean = true
+): Boolean = topRow == 0 && atPrompt && (!appOwnsScroll || fromBottom)
 
 internal fun scrollbackAnchor(topRow: Int, newRows: Int, availableRows: Int): Int =
     if (topRow >= 0) 0 else (topRow - newRows.coerceAtLeast(0)).coerceAtLeast(-availableRows)

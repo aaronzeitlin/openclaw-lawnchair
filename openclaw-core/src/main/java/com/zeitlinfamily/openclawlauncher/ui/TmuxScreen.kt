@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -101,7 +102,12 @@ internal fun TmuxScreen(
     onResize: ((Int, Int) -> Unit)? = null,
     onTrustHost: (() -> Unit)? = null,
     onRetrySsh: (() -> Unit)? = null,
-    onEditSsh: (() -> Unit)? = null
+    onEditSsh: (() -> Unit)? = null,
+    onAskOpenClaw: (String) -> Unit,
+    reviewCode: String?,
+    terminalTargetLabel: String,
+    isReviewCurrent: () -> Boolean,
+    onReviewClosed: () -> Unit
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -111,7 +117,19 @@ internal fun TmuxScreen(
     val acceptsInput = isActivePage && isRunning && sshPrompt == null
     var composing by remember(terminalSession, acceptsInput) { mutableStateOf(false) }
     var confirmDisconnect by remember(terminalSession, acceptsInput) { mutableStateOf(false) }
-    val directInput = acceptsInput && !composing && !confirmDisconnect
+    var excerpt by remember(terminalSession, acceptsInput) { mutableStateOf<String?>(null) }
+    val reviewing = excerpt != null || reviewCode != null
+    val directInput = acceptsInput && !composing && !confirmDisconnect && !reviewing
+    var dismissed by rememberSaveable(isActivePage) { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var wasOpen by remember(directInput) { mutableStateOf(false) }
+    LaunchedEffect(directInput, imeVisible) {
+        if (directInput) {
+            if (wasOpen && !imeVisible) dismissed = true
+            if (imeVisible) dismissed = false
+            wasOpen = imeVisible
+        }
+    }
     val question = when {
         !isActivePage || sshPrompt != null -> null
         confirmDisconnect -> ShellPrompt.DISCONNECT
@@ -131,8 +149,17 @@ internal fun TmuxScreen(
     }
     // Only cancel inline editing. Back must never disconnect an active SSH session.
     DeckBackHandler(backDispatcher) {
-        if (!isActivePage || !(sshPrompt != null || composing || confirmDisconnect)) return@DeckBackHandler false
-        cancelInput()
+        when {
+            !isActivePage -> return@DeckBackHandler false
+            excerpt != null -> excerpt = null
+            reviewCode != null -> onReviewClosed()
+            imeVisible -> {
+                if (directInput) dismissed = true
+                keyboard?.hide()
+            }
+            sshPrompt != null || composing || confirmDisconnect -> cancelInput()
+            else -> return@DeckBackHandler false
+        }
         true
     }
     val activeInput by rememberUpdatedState(directInput)
@@ -150,6 +177,7 @@ internal fun TmuxScreen(
     val terminalViewHolder = remember {
         object {
             var view: TerminalView? = null
+            var selection: TerminalSelection? = null
             var scroll: TerminalScroll? = null
             var appliedSize = 0
             var lastRevision = -1
@@ -161,7 +189,6 @@ internal fun TmuxScreen(
         terminalViewHolder.view?.followPrompt()
     }
     val promptTop = remember { mutableIntStateOf(0) }
-    val keyboard = LocalSoftwareKeyboardController.current
     val prompting by rememberUpdatedState(sshPrompt != null)
     val editing by rememberUpdatedState(isActivePage && !directInput)
 
@@ -172,13 +199,32 @@ internal fun TmuxScreen(
         }
     }
 
-    LaunchedEffect(terminalSession, directInput) {
-        if (directInput) {
-            terminalViewHolder.view?.let { view ->
-                view.requestFocus()
-                context.getSystemService(InputMethodManager::class.java)
-                    ?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    fun focusTerminal(view: TerminalView) {
+        if (!activeInput || !view.isAttachedToWindow || !view.hasWindowFocus()) return
+        view.requestFocus()
+        if (!dismissed && view.hasFocus()) {
+            context.getSystemService(InputMethodManager::class.java)
+                ?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    DisposableEffect(terminalSession, directInput) {
+        val view = terminalViewHolder.view
+        if (directInput && view != null) {
+            // Arrival can precede the launcher window gaining focus. Retry on focus only
+            // while this page owns input, never on an output refresh or IME dismissal.
+            val listener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+                if (focused) focusTerminal(view)
             }
+            val request = Runnable { focusTerminal(view) }
+            view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+            view.post(request)
+            onDispose {
+                view.removeCallbacks(request)
+                view.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+            }
+        } else {
+            onDispose {}
         }
     }
 
@@ -197,6 +243,19 @@ internal fun TmuxScreen(
     val latestToast by rememberUpdatedState(onShowToast)
     val latestResize by rememberUpdatedState(onResize)
 
+    val preview by rememberUpdatedState<(String, String) -> Unit> { label, raw ->
+        val display = terminalSession.emulator
+        when {
+            !activeInput || display == null || display.credentialPrompt() -> latestToast("Sharing unavailable at this prompt")
+            raw.length > 32768 -> latestToast("Select a smaller excerpt")
+            else -> {
+                val cleaned = sanitizeTerminalExcerpt(raw)
+                if (cleaned.isBlank()) latestToast("No shareable text")
+                else excerpt = "Terminal · $label\n$cleaned"
+            }
+        }
+    }
+
     val sessionClient = remember(context, remote) {
         object : TerminalSessionClient {
             override fun onTextChanged(changedSession: TerminalSession) {
@@ -213,6 +272,10 @@ internal fun TmuxScreen(
 
             override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
                 if (text.isNullOrEmpty()) return
+                if (terminalViewHolder.selection?.capturing == true) {
+                    if (terminalViewHolder.view?.currentSession === session) preview("Selection", text)
+                    return
+                }
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("Terminal", text))
                 latestToast("Copied selection")
@@ -255,6 +318,11 @@ internal fun TmuxScreen(
         }
     }
 
+    val reopenKeyboard by rememberUpdatedState<(TerminalView) -> Unit> { view ->
+        dismissed = false
+        focusTerminal(view)
+    }
+
     val viewClient = remember(context) {
         object : TerminalViewClient {
             override fun onScale(scale: Float): Float {
@@ -268,9 +336,8 @@ internal fun TmuxScreen(
             override fun onSingleTapUp(e: MotionEvent) {
                 if (!activeInput) return
                 val view = terminalViewHolder.view ?: return
-                view.requestFocus()
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                if (view.topRow != 0 || view.isSelectingText) return
+                reopenKeyboard(view)
             }
 
             override fun shouldBackButtonBeMappedToEscape(): Boolean = false
@@ -330,7 +397,7 @@ internal fun TmuxScreen(
                     drawContent()
                 },
                 factory = { ctx ->
-                    TerminalView(ctx, null).apply {
+                    val terminal = TerminalView(ctx, null).apply {
                         setBackgroundColor(Color.Black.toArgb())
                         setTextSize(fontSizePx)
                         terminalViewHolder.appliedSize = fontSizePx
@@ -359,8 +426,11 @@ internal fun TmuxScreen(
                         }
                         terminalViewHolder.view = this
                     }
+                    TerminalSelection(ctx, terminal) { label, raw -> preview(label, raw) }
+                        .also { terminalViewHolder.selection = it }
                 },
-                update = { view ->
+                update = { container ->
+                    val view = container.terminal
                     terminalViewHolder.view = view
                     if (!directInput || view.currentSession !== terminalSession || terminalViewHolder.appliedSize != fontSizePx) {
                         terminalViewHolder.scroll?.stop()
@@ -396,8 +466,9 @@ internal fun TmuxScreen(
                     }
                     updatePromptPosition(view)
                 },
-                onRelease = { view ->
-                    if (terminalViewHolder.view === view) {
+                onRelease = { container ->
+                    if (terminalViewHolder.view === container.terminal) {
+                        terminalViewHolder.selection = null
                         terminalViewHolder.scroll?.stop()
                         terminalViewHolder.scroll = null
                         terminalViewHolder.view = null
@@ -422,7 +493,7 @@ internal fun TmuxScreen(
             }
         }
 
-        if (isActivePage && !directInput) {
+        if (isActivePage && !directInput && !reviewing) {
             // At large zoom, scroll long host details and their question together.
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 if (!isRunning && sshPrompt == null) {
@@ -506,6 +577,36 @@ internal fun TmuxScreen(
                     }
                 }
             )
+        }
+    }
+
+    if (reviewCode != null && acceptsInput) {
+        TerminalCodeReview(
+            code = reviewCode,
+            label = terminalTargetLabel,
+            session = terminalSession,
+            currentRevision = {
+                val rendered = screenRevision.value
+                sshOutputRevision?.value ?: rendered
+            },
+            isCurrent = isReviewCurrent,
+            close = onReviewClosed,
+            showToast = onShowToast
+        )
+    } else if (reviewCode != null && isActivePage) {
+        LaunchedEffect(reviewCode) {
+            onReviewClosed()
+            onShowToast("Terminal unavailable. Nothing inserted.")
+        }
+    } else {
+        excerpt?.let { attachment ->
+            TerminalExcerptReview(attachment, cancel = { excerpt = null }) {
+                if (excerpt == attachment && acceptsInput && terminalSession.isRunning &&
+                    terminalSession.emulator?.credentialPrompt() == false
+                ) onAskOpenClaw(attachment)
+                else onShowToast("Terminal changed. Nothing shared.")
+                excerpt = null
+            }
         }
     }
 }

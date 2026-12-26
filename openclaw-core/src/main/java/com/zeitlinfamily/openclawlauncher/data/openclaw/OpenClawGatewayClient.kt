@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.data.openclaw
 
+import com.zeitlinfamily.openclawlauncher.smartspace.HomeGlance
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,8 +14,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -39,6 +42,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.coroutineContext
 
 /**
  * Native OpenClaw Gateway WebSocket RPC client (protocol v3/v4).
@@ -71,6 +75,10 @@ class OpenClawGatewayClient(
     private var reconnectAttempt: Int = 0
 
     @Volatile
+    internal var lastUpdateMs: Long? = null
+        private set
+
+    @Volatile
     var onAuthFailure: ((httpCode: Int) -> Unit)? = null
 
     private val _connectionState = MutableStateFlow(GatewayConnectionState())
@@ -82,6 +90,7 @@ class OpenClawGatewayClient(
     private val _sessions = MutableStateFlow<List<OpenClawSession>>(emptyList())
     val sessions: StateFlow<List<OpenClawSession>> = _sessions.asStateFlow()
 
+    val glance = HomeGlance()
     private val _messagesBySession = MutableStateFlow<Map<String, List<OpenClawMessage>>>(emptyMap())
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = _messagesBySession.asStateFlow()
 
@@ -94,6 +103,9 @@ class OpenClawGatewayClient(
     private data class Watch(val key: String, val sessionId: String, val changes: Channel<Unit> = Channel(Channel.CONFLATED))
     @Volatile private var watch: Watch? = null
     @Volatile private var viewerId: String? = null
+    private val _reactionNotice = MutableStateFlow<ReactionNotice?>(null)
+    val reactionNotice = _reactionNotice.asStateFlow()
+    private val writingReactions = ConcurrentHashMap.newKeySet<Pair<String, String>>()
     private val _reactions = MutableStateFlow<Map<String, List<MessageReaction>>>(emptyMap())
     val reactions = _reactions.asStateFlow()
     private val endJobs = ConcurrentHashMap<String, Job>()
@@ -108,6 +120,7 @@ class OpenClawGatewayClient(
         val source = socket ?: return@coroutineScope
         val active = Watch(key, sessionId)
         watch = active
+        _reactionNotice.value = null
         _typingActor.value = null
         _reactions.value = emptyMap()
         val params = buildJsonObject {
@@ -144,7 +157,7 @@ class OpenClawGatewayClient(
                 _reactions.value = emptyMap()
             }
             if (source === socket) scope.launch {
-                if (source === socket) rpc("sessions.messages.unsubscribe", params)
+                if (source === socket) request(source, "sessions.messages.unsubscribe", params)
             }
         }
     }
@@ -195,8 +208,21 @@ class OpenClawGatewayClient(
             }
             return Result.success(Unit)
         }
+        val target = key to id
+        if (_reactionNotice.value?.let { it.key == key && it.readOnly } == true || !writingReactions.add(target)) {
+            return Result.failure(IllegalStateException("Reaction unavailable"))
+        }
+        try {
+            return writeReaction(requireNotNull(active), id, emoji, remove)
+        } finally {
+            writingReactions.remove(target)
+        }
+    }
+
+    private suspend fun writeReaction(active: Watch, id: String, emoji: String, remove: Boolean): Result<Unit> {
+        val key = active.key
         val before = _reactions.value[id]
-        return rpc("session.reactions.set", buildJsonObject {
+        val result = rpc("session.reactions.set", buildJsonObject {
             put("sessionKey", key)
             put("messageId", id)
             put("emoji", emoji)
@@ -208,6 +234,32 @@ class OpenClawGatewayClient(
                 if (watch === active && it[id] === before) it + (id to rows.reactionSummary(viewerId)) else it
             }
         }
+        if (watch !== active) return result
+        if (result.isSuccess) {
+            _reactionNotice.update { if (it?.messageId == id) null else it }
+            return result
+        }
+        val notice = reactionNotice(key, id, result.exceptionOrNull()?.message)
+        // A lost acknowledgement may follow a successful commit. Only read back,
+        // never send a second mutation. A newer event wins over this snapshot.
+        if (!notice.readOnly) {
+            val snapshot = rpc("session.reactions.list", buildJsonObject { put("sessionKey", key) }).getOrNull()
+            if (watch !== active) return result
+            val messages = snapshot?.get("reactions") as? JsonObject
+            if (snapshot?.string("sessionId") == active.sessionId && messages != null && viewerId != null) {
+                val rows = (messages[id] as? JsonArray)?.reactionSummary(viewerId).orEmpty()
+                _reactions.update {
+                    if (watch === active && it[id] === before) it + (id to rows) else it
+                }
+                val mine = _reactions.value[id].orEmpty().any { it.emoji == emoji && it.mine }
+                if (mine != remove) {
+                    _reactionNotice.update { if (it?.messageId == id) null else it }
+                    return Result.success(Unit)
+                }
+            }
+        }
+        if (watch === active) _reactionNotice.value = notice
+        return result
     }
 
     suspend fun resolvePortrait(agentId: String) {
@@ -272,7 +324,7 @@ class OpenClawGatewayClient(
                 OpenClawMessage(
                     id = "demo-1",
                     role = MessageRole.ASSISTANT,
-                    text = "Space Ghost online in preview mode. Configure your OpenClaw Gateway URL and credentials in Settings to connect live to claw.zeitlinfamily.com or your Tailscale/LAN endpoint."
+                    text = "I’m Space Ghost. In Preview you can try a chat or review this command to see your current directory.\n\n```sh\npwd\n```"
                 )
             ),
             "demo:resident-owner-forge:main" to listOf(
@@ -306,6 +358,7 @@ class OpenClawGatewayClient(
         )
     }
 
+    @Synchronized
     fun connect(
         rawUrl: String,
         authMode: OpenClawAuthMode,
@@ -326,6 +379,7 @@ class OpenClawGatewayClient(
         openSocket()
     }
 
+    @Synchronized
     fun disconnect(clearState: Boolean = false) {
         shouldReconnect = false
         reconnectJob?.cancel()
@@ -337,10 +391,12 @@ class OpenClawGatewayClient(
         oldSocket?.close(1000, "Client disconnect")
         failPending("Disconnected")
         if (clearState) {
+            lastUpdateMs = null
             currentCredential = ""
             _agents.value = HouseholdRoster.defaultAgents.take(9)
             _sessions.value = emptyList()
             _messagesBySession.value = emptyMap()
+            glance.clear()
             _streamingBySession.value = emptyMap()
             _pendingApprovals.value = emptyList()
             _connectionState.value = GatewayConnectionState(
@@ -350,6 +406,7 @@ class OpenClawGatewayClient(
         }
     }
 
+    @Synchronized
     internal fun requireSignIn(detail: String = "Sign in again") {
         disconnect(clearState = true)
         _connectionState.value = GatewayConnectionState(
@@ -359,6 +416,7 @@ class OpenClawGatewayClient(
         )
     }
 
+    @Synchronized
     private fun openSocket() {
         val previous = socket
         socket = null
@@ -398,28 +456,34 @@ class OpenClawGatewayClient(
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (socket !== webSocket) return
-                handleIncomingFrame(webSocket, text)
+                val frame = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+                synchronized(this@OpenClawGatewayClient) {
+                    if (socket !== webSocket) return
+                    handleIncomingFrame(webSocket, frame)
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (socket !== webSocket) return
-                socket = null
-                val code = response?.code
-                val msg = when (code) {
-                    401, 403 -> "Authentication required (HTTP $code)"
-                    else -> t.message ?: "Connection failed"
-                }
-                failPending(msg)
-                _connectionState.value = GatewayConnectionState(
-                    status = GatewayConnectionStatus.ERROR,
-                    detail = if (code == 401 || code == 403) "Checking sign-in…" else "Reconnecting…"
-                )
-                if (code == 401 || code == 403) {
-                    shouldReconnect = false
-                    reconnectJob?.cancel()
-                    onAuthFailure?.invoke(code) ?: requireSignIn()
-                } else {
-                    scheduleReconnect()
+                synchronized(this@OpenClawGatewayClient) {
+                    if (socket !== webSocket) return
+                    socket = null
+                    val code = response?.code
+                    val msg = when (code) {
+                        401, 403 -> "Authentication required (HTTP $code)"
+                        else -> t.message ?: "Connection failed"
+                    }
+                    failPending(msg)
+                    _connectionState.value = GatewayConnectionState(
+                        status = GatewayConnectionStatus.ERROR,
+                        detail = if (code == 401 || code == 403) "Checking sign-in…" else "Reconnecting…"
+                    )
+                    if (code == 401 || code == 403) {
+                        shouldReconnect = false
+                        reconnectJob?.cancel()
+                        onAuthFailure?.invoke(code) ?: requireSignIn()
+                    } else {
+                        scheduleReconnect()
+                    }
                 }
             }
 
@@ -428,18 +492,60 @@ class OpenClawGatewayClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (socket !== webSocket) return
-                socket = null
-                failPending("Socket closed: $reason")
-                if (shouldReconnect) {
-                    _connectionState.value = GatewayConnectionState(
-                        status = GatewayConnectionStatus.DISCONNECTED,
-                        detail = "Reconnecting…"
-                    )
-                    scheduleReconnect()
+                synchronized(this@OpenClawGatewayClient) {
+                    if (socket !== webSocket) return
+                    socket = null
+                    failPending("Socket closed: $reason")
+                    if (shouldReconnect) {
+                        _connectionState.value = GatewayConnectionState(
+                            status = GatewayConnectionStatus.DISCONNECTED,
+                            detail = "Reconnecting…"
+                        )
+                        scheduleReconnect()
+                    }
                 }
             }
         })
+    }
+
+    // Keep the socket, its subscriptions and known data while the new route settles.
+    @Synchronized
+    internal fun markRouteUncertain() {
+        val state = _connectionState.value
+        if (shouldReconnect && socket != null && state.status == GatewayConnectionStatus.CONNECTED) {
+            _connectionState.value = state.copy(status = GatewayConnectionStatus.DISCONNECTED, detail = "Reconnecting…")
+        }
+    }
+
+    internal suspend fun checkRoute() {
+        val context = coroutineContext
+        val source = synchronized(this) {
+            if (!shouldReconnect || !context.isActive) return
+            val active = socket
+            if (active == null) {
+                openSocket() // Don't wait out the old route's backoff.
+                return
+            }
+            if (_connectionState.value.status != GatewayConnectionStatus.DISCONNECTED) return
+            active
+        }
+        val ready = withTimeoutOrNull(3_000L) {
+            request(source, "sessions.list", buildJsonObject { put("limit", 1) }).isSuccess
+        }
+        synchronized(this) {
+            if (!context.isActive || !shouldReconnect || source !== socket) return
+            if (ready != true) {
+                openSocket()
+                return
+            }
+            _connectionState.value = _connectionState.value.copy(
+                status = GatewayConnectionStatus.CONNECTED,
+                detail = "Connected"
+            )
+            // A very quick check can complete between Compose frames, keeping the same watch.
+            watch?.changes?.trySend(Unit)
+            titleRefresh?.trySend(Unit)
+        }
     }
 
     private fun scheduleReconnect() {
@@ -449,13 +555,15 @@ class OpenClawGatewayClient(
         reconnectAttempt++
         reconnectJob = scope.launch {
             delay(backoffMs)
-            if (shouldReconnect) openSocket()
+            synchronized(this@OpenClawGatewayClient) {
+                if (isActive && shouldReconnect && socket == null) openSocket()
+            }
         }
     }
 
-    private fun handleIncomingFrame(webSocket: WebSocket, raw: String) {
-        val frame = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+    private fun handleIncomingFrame(webSocket: WebSocket, frame: JsonObject) {
         val type = frame["type"]?.jsonPrimitive?.contentOrNull
+        if (type == "event" || type == "res") lastUpdateMs = System.currentTimeMillis()
         val eventName = frame["event"]?.jsonPrimitive?.contentOrNull
 
         if (eventName == "connect.challenge") {
@@ -636,6 +744,11 @@ class OpenClawGatewayClient(
         }
         if (event != "agent" && event != "chat" && !event.startsWith("chat.")) return
         if (payload.string("controlUiVisible") == "false") return
+        val eventSession = payload.string("sessionId")
+        if (!eventSession.isNullOrBlank() && _sessions.value.any {
+                it.key == sessionKey && it.sessionId.isNotBlank() && it.sessionId != eventSession
+            }
+        ) return
         val state = payload.string("state") ?: event.substringAfter('.', "")
         val runId = payload.string("runId")
         val current = _streamingBySession.value[sessionKey]
@@ -701,7 +814,12 @@ class OpenClawGatewayClient(
                 } else {
                     rows.forEach { row ->
                         val last = _messagesBySession.value[sessionKey]?.lastOrNull()
-                        if (last?.role != row.role || last.text != row.text) appendMessage(sessionKey, row)
+                        if (last?.role != row.role || last.text != row.text) {
+                            appendMessage(sessionKey, row)
+                            _sessions.value.firstOrNull {
+                                it.key == sessionKey && (eventSession.isNullOrBlank() || it.sessionId == eventSession)
+                            }?.let { glance.completed(it, row) }
+                        }
                     }
                 }
             }
@@ -719,9 +837,12 @@ class OpenClawGatewayClient(
         val activeSocket = socket
             ?: return Result.failure(IllegalStateException("Not connected to OpenClaw Gateway"))
 
+        return request(activeSocket, method, params)
+    }
+
+    private suspend fun request(activeSocket: WebSocket, method: String, params: JsonObject): Result<JsonObject> {
         val id = "rpc-${reqCounter.incrementAndGet()}"
         val deferred = CompletableDeferred<JsonObject>()
-        pending[id] = deferred
 
         val req = buildJsonObject {
             put("type", "req")
@@ -729,9 +850,15 @@ class OpenClawGatewayClient(
             put("method", method)
             put("params", params)
         }
-        if (!activeSocket.send(req.toString())) {
-            pending.remove(id)
-            return Result.failure(IllegalStateException("WebSocket send failed"))
+        synchronized(this) {
+            if (activeSocket !== socket) return Result.failure(IllegalStateException("Connection changed"))
+            if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED &&
+                method != "sessions.list" && method != "sessions.messages.unsubscribe"
+            ) return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
+            if (!activeSocket.send(req.toString())) {
+                return Result.failure(IllegalStateException("WebSocket send failed"))
+            }
+            pending[id] = deferred
         }
 
         return try {

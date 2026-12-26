@@ -80,7 +80,13 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
             val row = (view.getPointY(1) - view.getPointY(0)).coerceAtLeast(1)
             steps = if (target == ScrollTarget.WHEEL) ScrollSteps(row * 5, roundFirstStep = true) else ScrollSteps(row)
             val bottom = startY >= view.height - 64 * view.resources.displayMetrics.density
-            keyboard = canOpenKeyboard && keyboardSwipeAllowed(view.topRow, target != ScrollTarget.HISTORY, bottom)
+            // A tall screen can contain many rows of history even at topRow == 0.
+            // Keep those drags in scrollback, including above a freshly cleared prompt.
+            val atPrompt = abs(startY - view.getPointY(screen.cursorRow) - row / 2f) <=
+                maxOf(2f * row, 24f * view.resources.displayMetrics.density)
+            keyboard = canOpenKeyboard && keyboardSwipeAllowed(
+                view.topRow, target != ScrollTarget.HISTORY, bottom, atPrompt
+            )
             velocity = VelocityTracker.obtain().apply { addMovement(event) }
             return false
         }

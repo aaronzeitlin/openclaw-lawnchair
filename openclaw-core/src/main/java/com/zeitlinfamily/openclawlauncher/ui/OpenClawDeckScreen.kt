@@ -94,7 +94,9 @@ internal fun Int.toRightDeckTab(): OpenClawDeckTab =
 @Composable
 fun OpenClawMinusOneScreen(
     runtime: OpenClawRuntime,
+    handoff: DeckHandoff,
     isOverlayVisible: Boolean,
+    fullyOpen: Boolean,
     backDispatcher: DeckBackDispatcher,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
@@ -108,6 +110,7 @@ fun OpenClawMinusOneScreen(
     val sessions by runtime.sessions.collectAsState()
     val activeSessionKey = runtime.activeSessionKey.collectAsState().value
     val messagesBySession by runtime.messagesBySession.collectAsState()
+    val reactionNotice by runtime.openClaw.reactionNotice.collectAsState()
     val reactions by runtime.openClaw.reactions.collectAsState()
     val typingActor by runtime.openClaw.typingActor.collectAsState()
     val streamingBySession by runtime.liveReplies.collectAsState()
@@ -156,6 +159,7 @@ fun OpenClawMinusOneScreen(
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val currentSession = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }
     val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED
+    val offline = prolongedOutage(isConnected)
     val observe = isOverlayVisible && isConnected && !openClawConnection.isDemoMode && !showOpenClawSignIn
     LaunchedEffect(observe, activeSessionKey, currentSession?.sessionId) {
         if (observe && activeSessionKey != null) runtime.observeConversation(activeSessionKey, currentSession?.sessionId.orEmpty())
@@ -237,7 +241,7 @@ fun OpenClawMinusOneScreen(
                             if (config.demoMode && keyboardVisible) {
                                 Text("Preview", style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
                             }
-                            if (currentSession == null || !isConnected) {
+                            if ((currentSession == null && isConnected) || openClawSignedOut) {
                                 Text(
                                     text = when {
                                         isConnected && activeSessionKey == null -> "New chat"
@@ -251,7 +255,14 @@ fun OpenClawMinusOneScreen(
                                 )
                             }
                         }
-                        if (currentSession != null && !openClawSignedOut) {
+                        if (offline && !openClawSignedOut) {
+                            Text(
+                                "Offline · last update ${shortTime(runtime.openClaw.lastUpdateMs)} · Retry",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LauncherColors.OpenClawCyan,
+                                modifier = Modifier.clickable(onClick = runtime::reconnectOpenClaw).padding(vertical = 8.dp)
+                            )
+                        } else if (currentSession != null && !openClawSignedOut) {
                             key(currentSession.key, currentSession.sessionId, isOverlayVisible) {
                                 ChatTitle(
                                     session = currentSession,
@@ -311,6 +322,10 @@ fun OpenClawMinusOneScreen(
                                 working = streaming?.working == true,
                                 typingActor = typingActor?.takeIf { it.first == activeSessionKey }?.second,
                                 reactions = reactions,
+                                reactionNotice = reactionNotice?.takeIf { it.key == activeSessionKey },
+                                handoff = handoff,
+                                glance = runtime.glance,
+                                fullyOpen = fullyOpen,
                                 onReact = runtime::react,
                                 streamingSessionKeys = streamingBySession.keys,
                                 onRefreshActivity = runtime::refreshActivity,
@@ -364,6 +379,7 @@ fun OpenClawMinusOneScreen(
 @Composable
 fun OpenClawRightDeckScreen(
     runtime: OpenClawRuntime,
+    handoff: DeckHandoff,
     isOverlayVisible: Boolean,
     canAcceptShellRequest: () -> Boolean,
     backDispatcher: DeckBackDispatcher,
@@ -406,7 +422,7 @@ fun OpenClawRightDeckScreen(
         pageCount = { RightDeckPagerOrder.size }
     )
 
-    val terminalActive = isOverlayVisible && !showHaSignIn && pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
+    val terminalActive = isOverlayVisible && !showHaSignIn && pagerState.settledPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
     LaunchedEffect(terminalActive) {
         if (!terminalActive) sshPrompt = null
     }
@@ -509,6 +525,7 @@ fun OpenClawRightDeckScreen(
         ) {
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !terminalActive || WindowInsets.ime.getBottom(LocalDensity.current) == 0,
                 key = { it.toRightDeckTab() },
                 beyondViewportPageCount = 1,
                 modifier = Modifier
@@ -551,6 +568,8 @@ fun OpenClawRightDeckScreen(
                                 },
                                 onCompleteTodoItem = runtime::completeTodoItem,
                                 onReconnect = runtime::reconnectHomeAssistant,
+                                lastUpdateMs = runtime.homeAssistant.lastUpdateMs,
+                                onAskOpenClaw = { handoff.ask(OpenClawDeckTab.HOME_ASSISTANT, it) },
                                 onShowToast = runtime::showBanner
                             )
                         }
@@ -572,6 +591,13 @@ fun OpenClawRightDeckScreen(
                                 }
                             }
                             val connection = sshConnection
+                            val terminalSession = ssh?.terminalSession?.collectAsState()?.value ?: session
+                            val review = handoff.pending?.takeIf { it.terminal != null }
+                            LaunchedEffect(review, terminalSession, connection?.status, activeTab) {
+                                if (review != null && handoff.pending === review &&
+                                    (!handoff.current(review) || runtime.activeDeckTab.value != OpenClawDeckTab.TMUX)
+                                ) handoff.clear()
+                            }
                             val hostKey = connection?.untrustedHostKey
                             val returnToShell = {
                                 runtime.selectDeckTab(OpenClawDeckTab.TMUX)
@@ -583,7 +609,15 @@ fun OpenClawRightDeckScreen(
                             }
                             TmuxScreen(
                                 backDispatcher = backDispatcher,
-                                terminalSession = ssh?.terminalSession?.collectAsState()?.value ?: session,
+                                terminalSession = terminalSession,
+                                onAskOpenClaw = { handoff.ask(OpenClawDeckTab.TMUX, it) },
+                                reviewCode = review?.takeIf { isActive && handoff.current(it) && terminalSession === it.terminal }?.text,
+                                onReviewClosed = handoff::clear,
+                                terminalTargetLabel = connection?.let { "${it.hostLabel} · ${it.target.label}" } ?: "Local shell",
+                                isReviewCurrent = {
+                                    isActive && review != null && handoff.current(review) &&
+                                        runtime.activeDeckTab.value == OpenClawDeckTab.TMUX
+                                },
                                 sshOutputRevision = ssh?.outputRevision,
                                 isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,
                                 isActivePage = isActive,

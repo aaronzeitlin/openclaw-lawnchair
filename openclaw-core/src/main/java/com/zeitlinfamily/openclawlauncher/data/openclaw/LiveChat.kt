@@ -59,3 +59,21 @@ internal fun JsonObject.inlinePortrait(): String? = sequenceOf(string("avatarUrl
             value.startsWith("data:image/$it;base64,", ignoreCase = true)
         }
     }
+
+data class ReactionNotice(val key: String, val messageId: String, val text: String, val readOnly: Boolean)
+
+internal fun reactionNotice(key: String, id: String, reason: String?): ReactionNotice {
+    val denied = reason in setOf(
+        "your operator role does not permit session reactions",
+        "your operator role permits viewing sessions only",
+        "Your invitation does not permit reactions.",
+        "identified reaction author required"
+    )
+    val text = when {
+        denied -> "Reactions are read-only for this chat."
+        reason == "unknown message" -> "This message is no longer available for reactions."
+        reason == "reaction limit reached" -> "Reaction limit reached."
+        else -> "Couldn’t confirm your reaction. Try again."
+    }
+    return ReactionNotice(key, id, text, denied)
+}

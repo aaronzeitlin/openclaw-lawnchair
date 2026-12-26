@@ -90,6 +90,7 @@ class OpenClawRuntime private constructor(
     val agents: StateFlow<List<OpenClawAgent>> = openClaw.agents
     val sessions: StateFlow<List<OpenClawSession>> = openClaw.sessions
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = openClaw.messagesBySession
+    val glance = openClaw.glance
     val liveReplies = openClaw.streamingBySession
     // Smartspace only needs activity. Keep partial message content inside chat.
     val streamingBySession = liveReplies.map { replies ->
@@ -101,9 +102,7 @@ class OpenClawRuntime private constructor(
     fun react(key: String, id: String, emoji: String, remove: Boolean) {
         if (_activeSessionKey.value != key) return
         scope.launch {
-            openClaw.react(key, id, emoji, remove).onFailure {
-                showBanner("Couldn’t update reaction. Check your connection or chat permissions.")
-            }
+            openClaw.react(key, id, emoji, remove)
         }
     }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -208,6 +207,18 @@ class OpenClawRuntime private constructor(
         }.getOrNull()
         appVersionName = pkgInfo?.versionName ?: "0.0.0"
         appVersionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 1
+
+        scope.observeDefaultNetwork(
+            appContext,
+            invalidate = {
+                openClaw.markRouteUncertain()
+                homeAssistant.markRouteUncertain()
+            },
+            verify = {
+                launch(Dispatchers.IO) { openClaw.checkRoute() }
+                launch(Dispatchers.IO) { homeAssistant.checkRoute() }
+            }
+        )
 
         openClaw.onAuthFailure = { _ ->
             scope.launch {
@@ -660,6 +671,12 @@ class OpenClawRuntime private constructor(
             showBanner("Select an available resident and conversation before sending.")
             return onComplete(false)
         }
+        sendToChat(target, onComplete)
+    }
+
+    internal fun sendToChat(target: ChatTarget, onComplete: (Boolean) -> Unit) {
+        val initialAgent = _selectedAgentId.value
+        val initialKey = _activeSessionKey.value
         scope.launch {
             openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt)
                 .onSuccess { resolvedKey ->

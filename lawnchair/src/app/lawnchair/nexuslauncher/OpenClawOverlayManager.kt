@@ -40,6 +40,7 @@ class OpenClawOverlayManager(
     private var lastFlingVelocity: Float = 0f
     private var animator: ValueAnimator? = null
     private var isAttachedToLauncher: Boolean = false
+    private val fullyOpen = mutableStateOf(false)
     private val contentVisible = mutableStateOf(false)
     val isVisible: Boolean
         get() = contentVisible.value
@@ -74,7 +75,9 @@ class OpenClawOverlayManager(
             setContent {
                 OpenClawMinusOneScreen(
                     runtime = runtime,
+                    handoff = launcher.deckHandoff,
                     isOverlayVisible = contentVisible.value,
+                    fullyOpen = fullyOpen.value,
                     backDispatcher = backDispatcher,
                     onInteractiveDismissDrag = { deltaPx ->
                         // Negative deltaPx = dragging left (dismissing -1 back to Home)
@@ -116,6 +119,7 @@ class OpenClawOverlayManager(
             launcher.dragLayer?.translationX = 0f
         }
         currentProgress = 0f
+        fullyOpen.value = false
         contentVisible.value = false
     }
 
@@ -130,6 +134,7 @@ class OpenClawOverlayManager(
         val wasVisible = previousProgress > 0.05f
         val isNowVisible = clamped > 0.05f
         currentProgress = clamped
+        fullyOpen.value = clamped == 1f
         contentVisible.value = isNowVisible
         val rtl = rtlOverride ?: isRtl
         val sign = if (rtl) 1f else -1f
@@ -140,6 +145,7 @@ class OpenClawOverlayManager(
         if (clamped > 0f || previousProgress > 0f) {
             launcher.dragLayer?.translationX = -sign * width * clamped
         }
+        if (wasVisible && !isNowVisible) launcher.deckHandoff.onHidden(chat = true)
         if (wasVisible != isNowVisible && isNowVisible) {
             OpenClawRuntime.getInstance(launcher).selectDeckTab(OpenClawDeckTab.OPENCLAW)
         }

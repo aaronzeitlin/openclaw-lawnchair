@@ -2,11 +2,14 @@ package app.lawnchair.smartspace.provider
 
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import app.lawnchair.LawnchairLauncher
-import app.lawnchair.nexuslauncher.OpenClawOverlayManager
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceTarget
 import com.android.launcher3.R
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
@@ -18,6 +21,9 @@ import com.zeitlinfamily.openclawlauncher.data.tmux.TmuxWindow
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
+import com.zeitlinfamily.openclawlauncher.smartspace.GlanceHome
+import com.zeitlinfamily.openclawlauncher.smartspace.GlanceResult
+import com.zeitlinfamily.openclawlauncher.smartspace.glanceHome
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -27,6 +33,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 
 enum class OpenClawSmartspaceCardKind {
+    LATE_GARAGE,
+    TASK_COMPLETE,
     PENDING_APPROVAL,
     ACTIVE_STREAM,
     HOME_ATTENTION,
@@ -47,6 +55,8 @@ data class OpenClawSmartspaceSnapshot(
     val tmuxWindows: List<TmuxWindow> = emptyList(),
     val updateState: UpdateState = UpdateState.Idle,
     val isDemoMode: Boolean = false,
+    val garageOpenLate: Boolean = false,
+    val result: GlanceResult? = null,
 )
 
 data class OpenClawSmartspaceCard(
@@ -56,6 +66,7 @@ data class OpenClawSmartspaceCard(
     val subtitle: String?,
     val score: Float,
     val targetTab: OpenClawDeckTab,
+    val result: GlanceResult? = null,
 )
 
 /**
@@ -92,9 +103,34 @@ object OpenClawSmartspaceMapper {
             cards.add(streamCard)
         }
 
-        val haAlertCard = buildHomeAttentionCard(snapshot.haSummary)
+        val haAlertCard = if (snapshot.garageOpenLate) {
+            OpenClawSmartspaceCard(
+                id = "openclaw_late_garage",
+                kind = OpenClawSmartspaceCardKind.LATE_GARAGE,
+                title = "Garage 1 open",
+                subtitle = null,
+                score = 15f,
+                targetTab = OpenClawDeckTab.HOME_ASSISTANT,
+            )
+        } else {
+            buildHomeAttentionCard(snapshot.haSummary)
+        }
         if (haAlertCard != null) {
-            cards.add(haAlertCard)
+            cards.add(if (snapshot.isDemoMode) haAlertCard.copy(title = "Preview · ${haAlertCard.title}") else haAlertCard)
+        }
+
+        snapshot.result?.let { result ->
+            cards.add(
+                OpenClawSmartspaceCard(
+                    id = "openclaw_task_complete",
+                    kind = OpenClawSmartspaceCardKind.TASK_COMPLETE,
+                    title = "Task complete",
+                    subtitle = null,
+                    score = 8f,
+                    targetTab = OpenClawDeckTab.OPENCLAW,
+                    result = result,
+                ),
+            )
         }
 
         val updateCard = buildUpdateCard(snapshot.updateState)
@@ -133,34 +169,14 @@ object OpenClawSmartspaceMapper {
         } else {
             "$count OpenClaw approvals pending"
         }
-        val first = pendingApprovals.first()
-        val subtitle = formatApprovalSubtitle(first)
         return OpenClawSmartspaceCard(
             id = "openclaw_pending_approvals",
             kind = OpenClawSmartspaceCardKind.PENDING_APPROVAL,
             title = title,
-            subtitle = subtitle,
+            subtitle = "Tap to review",
             score = SCORE_PENDING_APPROVAL,
             targetTab = OpenClawDeckTab.OPENCLAW,
         )
-    }
-
-    private fun formatApprovalSubtitle(request: ExecApprovalRequest): String {
-        val cleanCommand = normalizeSingleLine(request.command)
-        val cleanKind = normalizeSingleLine(request.kind)
-        val raw = when {
-            cleanCommand.isNotEmpty() &&
-                cleanKind.isNotEmpty() &&
-                !cleanKind.equals("exec", ignoreCase = true) &&
-                !cleanCommand.startsWith(cleanKind, ignoreCase = true) -> "$cleanKind: $cleanCommand"
-
-            cleanCommand.isNotEmpty() -> cleanCommand
-
-            cleanKind.isNotEmpty() -> cleanKind
-
-            else -> return "Tap to review"
-        }
-        return truncate(raw, MAX_SUBTITLE_LENGTH)
     }
 
     private fun buildActiveStreamCard(
@@ -201,10 +217,6 @@ object OpenClawSmartspaceMapper {
         }
         if (matchedAgent != null && matchedAgent.displayName.isNotBlank()) {
             return truncate(normalizeSingleLine(matchedAgent.displayName), MAX_SUBTITLE_LENGTH)
-        }
-        val sessionLabel = session?.label?.let(::normalizeSingleLine)?.takeIf { it.isNotEmpty() }
-        if (sessionLabel != null) {
-            return truncate(sessionLabel, MAX_SUBTITLE_LENGTH)
         }
         return null
     }
@@ -300,14 +312,7 @@ object OpenClawSmartspaceMapper {
         }
 
         val subtitle = if (tmuxWindows.isNotEmpty()) {
-            val countLabel = if (tmuxWindows.size == 1) "1 window" else "${tmuxWindows.size} windows"
-            val activeWindow = tmuxWindows.firstOrNull { it.active } ?: tmuxWindows.first()
-            val windowName = normalizeSingleLine(activeWindow.windowName)
-            if (windowName.isNotEmpty()) {
-                truncate("$countLabel · $windowName", MAX_SUBTITLE_LENGTH)
-            } else {
-                countLabel
-            }
+            if (tmuxWindows.size == 1) "1 window" else "${tmuxWindows.size} windows"
         } else {
             "Tap to open terminal"
         }
@@ -377,14 +382,14 @@ class OpenClawSmartspaceProvider(context: Context) :
             )
         }
         val environmentStateFlow = combine(
-            runtime.haSummary,
+            runtime.glanceHome(context),
             runtime.openClawConnection,
             runtime.tmuxConnection,
             runtime.tmuxWindows,
             runtime.updateState,
-        ) { haSummary, openClawConnection, tmuxConnection, tmuxWindows, updateState ->
+        ) { home, openClawConnection, tmuxConnection, tmuxWindows, updateState ->
             EnvironmentSlice(
-                haSummary = haSummary,
+                home = home,
                 openClawConnection = openClawConnection,
                 tmuxConnection = tmuxConnection,
                 tmuxWindows = tmuxWindows,
@@ -393,7 +398,7 @@ class OpenClawSmartspaceProvider(context: Context) :
         }
 
         emitAll(
-            combine(openClawStateFlow, environmentStateFlow, runtime.config) { claw, env, cfg ->
+            combine(openClawStateFlow, environmentStateFlow, runtime.config, runtime.glance.results) { claw, env, cfg, results ->
                 OpenClawSmartspaceMapper.map(
                     OpenClawSmartspaceSnapshot(
                         pendingApprovals = claw.pendingApprovals,
@@ -401,7 +406,9 @@ class OpenClawSmartspaceProvider(context: Context) :
                         sessions = claw.sessions,
                         agents = claw.agents,
                         selectedAgentId = claw.selectedAgentId,
-                        haSummary = env.haSummary,
+                        haSummary = env.home.summary,
+                        garageOpenLate = env.home.garageOpenLate,
+                        result = results.firstOrNull { it.sessionIn(claw.sessions) != null },
                         openClawConnection = env.openClawConnection,
                         tmuxConnection = env.tmuxConnection,
                         tmuxWindows = env.tmuxWindows,
@@ -426,32 +433,67 @@ class OpenClawSmartspaceProvider(context: Context) :
         card: OpenClawSmartspaceCard,
     ): SmartspaceTarget {
         val iconRes = when (card.kind) {
+            OpenClawSmartspaceCardKind.LATE_GARAGE,
+            OpenClawSmartspaceCardKind.TASK_COMPLETE,
+            -> null
+
             OpenClawSmartspaceCardKind.PENDING_APPROVAL -> R.drawable.ic_warning
+
             OpenClawSmartspaceCardKind.ACTIVE_STREAM -> R.drawable.ic_smartspace
+
             OpenClawSmartspaceCardKind.HOME_ATTENTION -> R.drawable.ic_warning
+
             OpenClawSmartspaceCardKind.OTA_UPDATE -> R.drawable.info_24px
+
             OpenClawSmartspaceCardKind.TMUX_LIVE -> R.drawable.info_24px
+
             OpenClawSmartspaceCardKind.HOUSEHOLD_GLANCE -> R.drawable.ic_home_screen
         }
         val featureType = when (card.kind) {
+            OpenClawSmartspaceCardKind.LATE_GARAGE,
             OpenClawSmartspaceCardKind.PENDING_APPROVAL,
             OpenClawSmartspaceCardKind.HOME_ATTENTION,
             -> SmartspaceTarget.FeatureType.FEATURE_SAFETY_CHECK
 
             else -> SmartspaceTarget.FeatureType.FEATURE_TIPS
         }
-        val clickHandler = if (card.kind == OpenClawSmartspaceCardKind.OTA_UPDATE) {
-            Runnable { handleUpdateTap(runtime) }
-        } else {
-            Runnable { openDeck(runtime, card.targetTab) }
+        val clickHandler = Runnable {
+            when (card.kind) {
+                OpenClawSmartspaceCardKind.OTA_UPDATE -> handleUpdateTap(runtime)
+
+                OpenClawSmartspaceCardKind.TASK_COMPLETE -> {
+                    val result = card.result ?: return@Runnable
+                    val session = runtime.glance.request(result, runtime.sessions.value) ?: return@Runnable
+                    runtime.selectSession(session)
+                    openDeck(runtime, card.targetTab)
+                }
+
+                OpenClawSmartspaceCardKind.LATE_GARAGE -> {
+                    runtime.setHaFilter(HaFilterCategory.SECURITY)
+                    openDeck(runtime, card.targetTab)
+                }
+
+                else -> openDeck(runtime, card.targetTab)
+            }
+        }
+        val accent = when (card.kind) {
+            OpenClawSmartspaceCardKind.LATE_GARAGE -> 0xFFFFB74D.toInt()
+            OpenClawSmartspaceCardKind.TASK_COMPLETE -> 0xFF38BDF8.toInt()
+            else -> null
         }
 
         return SmartspaceTarget(
             id = card.id,
             headerAction = SmartspaceAction(
                 id = "${card.id}_action",
-                icon = Icon.createWithResource(context, iconRes),
-                title = card.title,
+                icon = iconRes?.let { Icon.createWithResource(context, it) },
+                title = if (accent == null) {
+                    card.title
+                } else {
+                    SpannableString("•  ${card.title}").apply {
+                        setSpan(ForegroundColorSpan(accent), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                },
                 subtitle = card.subtitle,
                 onClick = clickHandler,
             ),
@@ -482,7 +524,7 @@ class OpenClawSmartspaceProvider(context: Context) :
     )
 
     private data class EnvironmentSlice(
-        val haSummary: HomeSummary,
+        val home: GlanceHome,
         val openClawConnection: GatewayConnectionState,
         val tmuxConnection: TmuxConnectionState,
         val tmuxWindows: List<TmuxWindow>,
