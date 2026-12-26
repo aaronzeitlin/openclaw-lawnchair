@@ -6,6 +6,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TerminalKeyEncoderTest {
+    @Test
+    fun encodesNavigationWithAndWithoutModifiers() {
+        assertArrayEquals("\u001B[H".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.HOME))
+        assertArrayEquals("\u001B[F".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.END))
+        assertArrayEquals("\u001B[5~".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.PAGE_UP))
+        assertArrayEquals("\u001B[6~".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.PAGE_DOWN))
+        assertArrayEquals("\u001B[5;5~".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.PAGE_UP, ctrlActive = true))
+        assertArrayEquals("\u001B[1;3F".toByteArray(), TerminalKeyEncoder.encode(TerminalExtraKey.END, altActive = true))
+    }
+
 
     @Test
     fun modifierKeysReturnNull() {
