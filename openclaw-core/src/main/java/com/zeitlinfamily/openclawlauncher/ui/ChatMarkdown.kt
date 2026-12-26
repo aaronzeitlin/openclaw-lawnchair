@@ -100,6 +100,7 @@ private fun addressAt(line: String, start: Int): WebLink? {
 internal fun chatMarkdown(source: String, autoLink: Boolean = true): AnnotatedString = buildAnnotatedString {
     var fenced = false
     var first = true
+    var blankLine = false
     var listStart = -1
     fun finishList() {
         if (listStart >= 0 && length > listStart) {
@@ -112,11 +113,14 @@ internal fun chatMarkdown(source: String, autoLink: Boolean = true): AnnotatedSt
             fenced = !fenced
             continue
         }
-        if (!first) append('\n')
-        // A paragraph style adds a layout break. Keep adjacent bullets in one
-        // paragraph range so the renderer does not double-space every item.
         val bullet = if (fenced) null else listMarker.find(line)
+        // Compose adds a break at both edges of a paragraph style. Keep the
+        // text newline for copying, but let the style supply the blank line
+        // around a list. Loose and tight bullets share one compact block.
+        if (listStart >= 0 && !fenced && line.isBlank()) continue
+        if (!first && !(blankLine && bullet != null)) append('\n')
         if (bullet == null) finishList()
+        blankLine = !fenced && line.isEmpty()
         first = false
         when {
             fenced -> withStyle(code) { append(line) }

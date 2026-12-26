@@ -10,7 +10,7 @@ import org.junit.Test
 class ChatMarkdownTest {
     @Test fun datesAndEmphasisRenderWithoutMarkers() {
         val body = chatMarkdown("Recent:\n\n- **2026-12-24** — Updates\n- **2026-12-23** — Notes\n\nWhat did *you* do?")
-        assertEquals("Recent:\n\n•  2026-12-24 — Updates\n•  2026-12-23 — Notes\n\nWhat did you do?", body.text)
+        assertEquals("Recent:\n•  2026-12-24 — Updates\n•  2026-12-23 — Notes\nWhat did you do?", body.text)
         assertEquals(2, body.spanStyles.count { it.item.fontWeight == FontWeight.Bold })
         assertTrue(body.spanStyles.any { it.item.fontStyle == FontStyle.Italic && body.text.substring(it.start, it.end) == "you" })
     }
@@ -75,8 +75,18 @@ class ChatMarkdownTest {
 
     @Test fun onlyBulletParagraphsIndentTheirWrappedLines() {
         val body = chatMarkdown("Daily brief\n- **Budget** overview\n- [Run](https://example.org)\n\nDone.")
-        assertEquals("Daily brief\n•  Budget overview\n•  Run\n\nDone.", body.text)
+        assertEquals("Daily brief\n•  Budget overview\n•  Run\nDone.", body.text)
         assertEquals(listOf("•  Budget overview\n•  Run\n"), body.paragraphStyles.map { body.text.substring(it.start, it.end) })
         assertTrue(body.paragraphStyles.all { it.item.textIndent != null })
+    }
+
+    @Test fun listSpacingStaysCompactWithoutCollapsingProseOrCode() {
+        val tight = chatMarkdown("Intro\n- One\n- Two\nNext")
+        val loose = chatMarkdown("Intro\n\n- One\n\n- Two\n\nNext")
+        assertEquals("Intro\n•  One\n•  Two\nNext", tight.text)
+        assertEquals(tight, loose)
+        val prose = chatMarkdown("Start\n\nEnd\n```\n- raw\n\n- code\n```")
+        assertEquals("Start\n\nEnd\n- raw\n\n- code", prose.text)
+        assertTrue(prose.paragraphStyles.isEmpty())
     }
 }
