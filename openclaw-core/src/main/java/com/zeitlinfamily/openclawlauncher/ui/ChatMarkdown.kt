@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
@@ -9,6 +10,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
@@ -29,6 +32,12 @@ private data class WebLink(val label: String, val url: String, val end: Int)
 
 // Preserve signed/encoded queries verbatim. Never launch an arbitrary Android intent
 // from a message or fetch anything while rendering a link.
+private fun isWebAddress(url: String): Boolean {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    return (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
+        !uri.host.isNullOrBlank() && uri.rawUserInfo == null
+}
+
 private fun webLinkAt(line: String, start: Int): WebLink? {
     val prefix = linkStart.matchAt(line, start) ?: return null
     val label = prefix.groupValues[1].trim()
@@ -40,8 +49,7 @@ private fun webLinkAt(line: String, start: Int): WebLink? {
             '(' -> depth++
             ')' -> if (--depth == 0) {
                 val url = line.substring(from, i).removeSurrounding("<", ">")
-                val uri = runCatching { URI(url) }.getOrNull() ?: return null
-                if (uri.scheme?.lowercase() !in setOf("https", "http") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) return null
+                if (!isWebAddress(url)) return null
                 return WebLink(label, url, i + 1)
             }
             else -> if (line[i].isWhitespace()) return null
@@ -50,37 +58,101 @@ private fun webLinkAt(line: String, start: Int): WebLink? {
     return null
 }
 
-internal fun chatMarkdown(source: String): AnnotatedString = buildAnnotatedString {
+// An address may contain balanced parentheses. Stop before an enclosing
+// sentence's punctuation, but preserve the exact destination inside <...>.
+private fun addressAt(line: String, start: Int): WebLink? {
+    val wrapped = line[start] == '<'
+    val from = if (wrapped) start + 1 else start
+    if (!line.startsWith("https://", from, ignoreCase = true) &&
+        !line.startsWith("http://", from, ignoreCase = true)
+    ) return null
+    val previous = line.getOrNull(start - 1)
+    if (previous != null && !previous.isWhitespace() && previous !in "(\"'“‘") return null
+    // Incomplete Markdown and images must never gain a nested active target.
+    if (previous == '(' && line.getOrNull(start - 2) == ']') return null
+
+    var end = from
+    var depth = 0
+    while (end < line.length) {
+        val ch = line[end]
+        if (ch.isWhitespace() || ch in "<>\"`“”‘’") break
+        if (!wrapped) {
+            if (ch == '(') depth++
+            if (ch == ')') {
+                if (depth == 0) break
+                depth--
+            }
+            if (ch == '\'' && previous == '\'') break
+        }
+        end++
+    }
+    if (wrapped) {
+        if (line.getOrNull(end) != '>') return null
+    } else {
+        if (depth != 0) return null
+        while (end > from && line[end - 1] in ".,;:!?") end--
+    }
+    val url = line.substring(from, end)
+    if (!isWebAddress(url)) return null
+    return WebLink(url, url, if (wrapped) end + 1 else end)
+}
+
+internal fun chatMarkdown(source: String, autoLink: Boolean = true): AnnotatedString = buildAnnotatedString {
     var fenced = false
     var first = true
+    var listStart = -1
+    fun finishList() {
+        if (listStart >= 0 && length > listStart) {
+            addStyle(ParagraphStyle(textIndent = TextIndent(restLine = 1.em)), listStart, length)
+            listStart = -1
+        }
+    }
     for (line in source.lineSequence()) {
         if (line.trimStart().startsWith("```")) {
             fenced = !fenced
             continue
         }
         if (!first) append('\n')
+        // A paragraph style adds a layout break. Keep adjacent bullets in one
+        // paragraph range so the renderer does not double-space every item.
+        val bullet = if (fenced) null else listMarker.find(line)
+        if (bullet == null) finishList()
         first = false
         when {
             fenced -> withStyle(code) { append(line) }
-            heading.containsMatchIn(line) -> withStyle(strong) { inlineText(line.replaceFirst(heading, "")) }
+            heading.containsMatchIn(line) -> withStyle(strong) { inlineText(line.replaceFirst(heading, ""), autoLink = autoLink) }
             else -> {
-                val bullet = listMarker.find(line)
-                if (bullet != null) append(bullet.groupValues[1] + "•  ")
-                inlineText(if (bullet == null) line else line.substring(bullet.range.last + 1))
+                if (bullet != null) {
+                    if (listStart < 0) listStart = length
+                    append(bullet.groupValues[1] + "•  ")
+                }
+                inlineText(if (bullet == null) line else line.substring(bullet.range.last + 1), autoLink = autoLink)
             }
         }
     }
+    finishList()
 }
 
-private fun AnnotatedString.Builder.inlineText(line: String, links: Boolean = true, styles: Boolean = true) {
+private fun AnnotatedString.Builder.inlineText(
+    line: String,
+    links: Boolean = true,
+    styles: Boolean = true,
+    autoLink: Boolean = true
+) {
     var i = 0
     var plain = 0
     while (i < line.length) {
-        if (links && line[i] == '[') {
-            val link = webLinkAt(line, i)
+        if (links) {
+            val link = when (line[i]) {
+                '[' -> webLinkAt(line, i)
+                '<', 'h', 'H' -> if (autoLink) addressAt(line, i) else null
+                else -> null
+            }
             if (link != null) {
                 if (i > plain) append(line.substring(plain, i))
-                withLink(LinkAnnotation.Url(link.url, linkStyle)) { inlineText(link.label, links = false) }
+                withLink(LinkAnnotation.Url(link.url, linkStyle)) {
+                    if (line[i] == '[') inlineText(link.label, links = false) else append(link.label)
+                }
                 i = link.end
                 plain = i
                 continue
@@ -107,7 +179,7 @@ private fun AnnotatedString.Builder.inlineText(line: String, links: Boolean = tr
         }
         withStyle(style) {
             val content = line.substring(start, end)
-            if (style == code || !links) append(content) else inlineText(content, styles = false)
+            if (style == code || !links) append(content) else inlineText(content, styles = false, autoLink = autoLink)
         }
         i = end + marker.length
         plain = i

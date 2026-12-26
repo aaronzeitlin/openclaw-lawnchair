@@ -605,7 +605,9 @@ private fun ChatBubble(message: OpenClawMessage) {
         return
     }
     if (message.role == MessageRole.ASSISTANT) {
-        val body = remember(message.text) { chatMarkdown(message.text) }
+        val body = remember(message.text, message.isStreaming) {
+            chatMarkdown(message.text, autoLink = !message.isStreaming)
+        }
         SelectionContainer {
             Text(
                 text = body,
