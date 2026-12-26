@@ -89,4 +89,20 @@ class ChatMarkdownTest {
         assertEquals("Start\n\nEnd\n- raw\n\n- code", prose.text)
         assertTrue(prose.paragraphStyles.isEmpty())
     }
+
+    @Test fun whitespaceInImageOrUnfinishedDestinationKeepsAddressesLiteral() {
+        for (url in listOf("https://example.org", "<https://example.org>")) {
+            for (line in listOf("![image]( $url )", "[unfinished]( $url", "[unfinished](\t$url")) {
+                val body = chatMarkdown(line)
+                assertTrue(line, body.getLinkAnnotations(0, body.length).isEmpty())
+            }
+        }
+    }
+
+    @Test fun codeInsideEmphasisStaysLiteralWhileNearbyAddressesWork() {
+        val url = "https://example.org"
+        val body = chatMarkdown("**Run `curl $url`** or ($url)")
+        assertEquals("Run curl $url or ($url)", body.text)
+        assertEquals(body.text.lastIndexOf(url), body.getLinkAnnotations(0, body.length).single().start)
+    }
 }
