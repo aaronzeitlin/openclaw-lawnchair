@@ -43,3 +43,22 @@ internal class ConversationHistory {
         return null
     }
 }
+
+/** Only remember an anchor, never the transcript or a previous screen's list state. */
+internal class ChatReadingPositions {
+    private data class Anchor(val id: String, val offset: Int)
+    private val anchors = linkedMapOf<Pair<String, String?>, Anchor>()
+
+    fun save(chat: Pair<String, String?>, id: String?, offset: Int) {
+        anchors.remove(chat)
+        if (chat.second == null || id == null || id == "streaming") return
+        anchors[chat] = Anchor(id, offset)
+        if (anchors.size > 16) anchors.remove(anchors.keys.first())
+    }
+
+    fun restore(chat: Pair<String, String?>, count: Int, streaming: Boolean, idAt: (Int) -> String): Pair<Int, Int>? {
+        val anchor = anchors[chat] ?: return null
+        val index = (0 until count).lastOrNull { idAt(it) == anchor.id } ?: return null
+        return (count - 1 - index + if (streaming) 1 else 0) to anchor.offset
+    }
+}

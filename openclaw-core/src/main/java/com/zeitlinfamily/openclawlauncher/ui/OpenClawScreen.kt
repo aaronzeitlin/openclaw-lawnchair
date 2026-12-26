@@ -122,7 +122,15 @@ fun OpenClawScreen(
             focusDraft = null
         }
     }
-    val listState = key(conversation) { rememberLazyListState() }
+    val positions = remember(connection.isDemoMode) { ChatReadingPositions() }
+    val hasStreaming = !streamingText.isNullOrBlank()
+    // Restore once when the transcript is available. New turns must not reset an active reader.
+    val listState = key(connection.isDemoMode, conversation, messages.isEmpty()) {
+        val start = remember {
+            positions.restore(conversation, messages.size, hasStreaming) { messages[it].id }
+        }
+        rememberLazyListState(start?.first ?: 0, start?.second ?: 0)
+    }
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     val currentAgent = remember(selectedAgentId, agents) {
@@ -136,8 +144,16 @@ fun OpenClawScreen(
     val canSend = canChat && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
     var panel by remember(connection.isDemoMode, isActive) { mutableStateOf<AgentSheet?>(null) }
     val history = remember(connection.isDemoMode, isActive) { ConversationHistory() }
+    fun rememberDeparture(addToHistory: Boolean = true) {
+        if (addToHistory) history.push(conversation)
+        if (messages.isEmpty()) return
+        val anchor = if (listState.canScrollBackward) {
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == listState.firstVisibleItemIndex }
+        } else null
+        positions.save(conversation, anchor?.key as? String, listState.firstVisibleItemScrollOffset)
+    }
     fun openSession(session: OpenClawSession) {
-        history.push(conversation)
+        rememberDeparture()
         onSelectSession(session)
     }
 
@@ -151,6 +167,7 @@ fun OpenClawScreen(
             if (session == null) agents.any { it.id == agent }
             else sessions.any { it.key == session && it.agentId == agent }
         } ?: return@DeckBackHandler false
+        rememberDeparture(addToHistory = false)
         if (key == null) onRestoreDraft(agentId)
         else onSelectSession(sessions.first { it.key == key && it.agentId == agentId })
         true
@@ -178,7 +195,7 @@ fun OpenClawScreen(
             onDismiss = { panel = null },
             onSelectAgent = {
                 panel = null
-                history.push(conversation)
+                rememberDeparture()
                 onSelectAgent(it)
             },
             onSelectSession = {
@@ -193,7 +210,6 @@ fun OpenClawScreen(
         )
     }
 
-    val hasStreaming = !streamingText.isNullOrBlank()
     val streamingMessage = remember(streamingText) {
         if (streamingText.isNullOrBlank()) null
         else if (isToolPreview(streamingText)) OpenClawMessage("streaming", MessageRole.TOOL, "")
@@ -207,7 +223,10 @@ fun OpenClawScreen(
 
     // A reversed lazy list anchors the previous first key when a new reply
     // arrives. Follow index zero only if the reader was already at the bottom.
-    val wasAtLatest = !showLatest
+    // A restored list has its saved offset before canScrollBackward is measured.
+    // Capture this now, before a new row can shift the previous first key.
+    val wasAtLatest = !showLatest && listState.firstVisibleItemIndex == 0 &&
+        listState.firstVisibleItemScrollOffset == 0
     LaunchedEffect(listState, streamingMessage?.id ?: messages.lastOrNull()?.id) {
         if (wasAtLatest && !listState.isScrollInProgress) listState.requestScrollToItem(0)
     }
@@ -365,7 +384,7 @@ fun OpenClawScreen(
                 onClick = {
                     // Stay local until Send. Reopening a draft must never create empty chats.
                     if (activeSessionKey != null) {
-                        history.push(conversation)
+                        rememberDeparture()
                         onRestoreDraft(selectedAgentId)
                     }
                     focusDraft = selectedAgentId to null
