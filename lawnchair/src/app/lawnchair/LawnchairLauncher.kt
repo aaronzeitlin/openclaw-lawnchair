@@ -274,6 +274,11 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
 
         super.onNewIntent(intent)
+        if (intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            rightOverlay.hideOverlay(false)
+            defaultOverlay.hideOverlay(false)
+            workspace.post { workspace.moveToScreen(0) }
+        }
     }
 
     override fun collectStateHandlers(out: MutableList<StateHandler<LauncherState>>) {

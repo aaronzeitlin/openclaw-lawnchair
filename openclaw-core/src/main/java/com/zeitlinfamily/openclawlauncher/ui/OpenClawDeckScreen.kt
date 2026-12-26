@@ -1,5 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
+import com.zeitlinfamily.openclawlauncher.data.tmux.parseSshDestination
+import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalConnectionStatus
 import android.content.Intent
@@ -386,6 +389,8 @@ fun OpenClawMinusOneScreen(
 @Composable
 fun OpenClawRightDeckScreen(
     runtime: OpenClawRuntime,
+    isOverlayVisible: Boolean,
+    canAcceptShellRequest: () -> Boolean,
     onCloseOverlay: () -> Unit,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
@@ -415,8 +420,21 @@ fun OpenClawRightDeckScreen(
     LaunchedEffect(config.lastSshCommand) {
         if (sshCommand.isBlank()) sshCommand = config.lastSshCommand
     }
-    var retrySsh by remember { mutableStateOf(false) }
-    var editSsh by remember { mutableStateOf(false) }
+    var sshPrompt by remember { mutableStateOf<SshDestination?>(null) }
+    LaunchedEffect(isOverlayVisible) {
+        if (!isOverlayVisible) sshPrompt = null
+    }
+
+    fun requestSsh(command: String) {
+        if (sshPrompt != null) return
+        val destination = parseSshDestination(command, config.sshUser, config.sshAlias, config.sshHost)
+        if (destination == null) {
+            runtime.showBanner("Enter ssh host or ssh user@host with a valid port.")
+        } else {
+            sshCommand = destination.command
+            sshPrompt = destination
+        }
+    }
     val pagerState = rememberPagerState(
         initialPage = activeTab.toRightPagerIndex(),
         pageCount = { RightDeckPagerOrder.size }
@@ -560,7 +578,17 @@ fun OpenClawRightDeckScreen(
                             val isRunning by runtime.localTerminalRunning.collectAsState()
                             if (sessionFlow != null) {
                                 val session by sessionFlow.collectAsState()
-                                val isActive = pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
+                                val isActive = isOverlayVisible &&
+                                    pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
+                                val acceptRequest by rememberUpdatedState(isActive)
+                                val requestFromShell by rememberUpdatedState<(String) -> Unit> { target ->
+                                    if (canAcceptShellRequest() && !runtime.showSshTerminal.value) requestSsh("ssh $target")
+                                }
+                                LaunchedEffect(sessionFlow) {
+                                    runtime.localTerminalSshRequests?.collect { target ->
+                                        if (acceptRequest) requestFromShell(target)
+                                    }
+                                }
                                 val connection = sshConnection
                                 val hostKey = connection?.untrustedHostKey
                                 val returnToShell = {
@@ -568,8 +596,8 @@ fun OpenClawRightDeckScreen(
                                     runtime.returnToLocalShell()
                                 }
                                 val retry = {
-                                    retrySsh = true
                                     returnToShell()
+                                    requestSsh(sshCommand)
                                 }
                                 TmuxScreen(
                                     terminalSession = ssh?.terminalSession ?: session,
@@ -600,23 +628,23 @@ fun OpenClawRightDeckScreen(
                                     ) retry else null,
                                     onEditSsh = if (ssh == null) null else {
                                         {
-                                            editSsh = true
                                             returnToShell()
+                                            runtime.sendTerminalBytes(sshCommand.toByteArray(Charsets.UTF_8))
                                         }
-                                    },
-                                    sshCommand = sshCommand,
-                                    onSshCommandChange = { sshCommand = it },
-                                    retrySsh = retrySsh,
-                                    onRetrySshHandled = { retrySsh = false },
-                                    editSsh = editSsh,
-                                    onEditSshHandled = { editSsh = false },
-                                    defaultSshUser = config.sshUser,
-                                    configuredSshHost = config.sshHost,
-                                    sshAlias = config.sshAlias,
-                                    onConnectSsh = if (ssh == null) {
-                                        { host, user, password -> runtime.connectTerminalSsh(sshCommand, host, user, password) }
-                                    } else null
+                                    }
                                 )
+                                if (isActive && ssh == null) {
+                                    sshPrompt?.let { destination ->
+                                        SshPasswordPrompt(
+                                            destination = destination,
+                                            onDismiss = { sshPrompt = null },
+                                            onConnect = { password ->
+                                                sshPrompt = null
+                                                runtime.connectTerminalSsh(destination.command, destination.host, destination.user, password)
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

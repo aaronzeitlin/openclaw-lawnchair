@@ -8,6 +8,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import app.lawnchair.LawnchairLauncher
 import app.lawnchair.ui.preferences.PreferenceActivity
@@ -36,6 +39,7 @@ class OpenClawRightOverlayManager(
     private var lastFlingVelocity: Float = 0f
     private var animator: ValueAnimator? = null
     private var isAttachedToLauncher: Boolean = false
+    private var contentVisible by mutableStateOf(false)
 
     private val rootLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         applyProgress(currentProgress)
@@ -66,6 +70,8 @@ class OpenClawRightOverlayManager(
             setContent {
                 OpenClawRightDeckScreen(
                     runtime = runtime,
+                    isOverlayVisible = contentVisible,
+                    canAcceptShellRequest = launcher::hasWindowFocus,
                     onCloseOverlay = { hideOverlay(true) },
                     onInteractiveDismissDrag = { deltaPx ->
                         // Positive deltaPx = dragging right (dismissing right overlay back to Home)
@@ -114,6 +120,7 @@ class OpenClawRightOverlayManager(
             launcher.dragLayer?.translationX = 0f
         }
         currentProgress = 0f
+        contentVisible = false
     }
 
     private fun cancelAnimator() {
@@ -127,6 +134,7 @@ class OpenClawRightOverlayManager(
         val wasVisible = previousProgress > 0.05f
         val isNowVisible = clamped > 0.05f
         currentProgress = clamped
+        contentVisible = isNowVisible
         val rtl = rtlOverride ?: isRtl
         // Slides in from the right edge in LTR (+width -> 0), left edge in RTL (-width -> 0)
         val sign = if (rtl) -1f else 1f

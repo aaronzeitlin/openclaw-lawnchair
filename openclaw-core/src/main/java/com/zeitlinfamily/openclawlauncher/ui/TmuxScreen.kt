@@ -70,8 +70,7 @@ import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalExtraKey
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalKeyEncoder
-import com.zeitlinfamily.openclawlauncher.data.tmux.isValidSshCommandHost
-import com.zeitlinfamily.openclawlauncher.data.tmux.resolveSshShortcut
+import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import kotlin.math.roundToInt
 
@@ -91,17 +90,7 @@ fun TmuxScreen(
     onResize: ((Int, Int) -> Unit)? = null,
     onTrustHost: (() -> Unit)? = null,
     onRetrySsh: (() -> Unit)? = null,
-    onEditSsh: (() -> Unit)? = null,
-    sshCommand: String = "",
-    onSshCommandChange: (String) -> Unit = {},
-    retrySsh: Boolean = false,
-    onRetrySshHandled: () -> Unit = {},
-    editSsh: Boolean = false,
-    onEditSshHandled: () -> Unit = {},
-    defaultSshUser: String = "",
-    configuredSshHost: String = "",
-    sshAlias: String = "",
-    onConnectSsh: ((String, String, String) -> Unit)? = null
+    onEditSsh: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -114,6 +103,7 @@ fun TmuxScreen(
 
     LaunchedEffect(isActivePage) {
         if (!isActivePage) {
+            showLineInput = false
             terminalViewHolder.view?.let { tv ->
                 tv.clearFocus()
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -299,7 +289,11 @@ fun TmuxScreen(
             }
 
             IconButton(enabled = isRunning, onClick = { showLineInput = true }) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Type or paste a line")
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "Type or paste a line",
+                    tint = if (isRunning) LauncherColors.TextSecondary else LauncherColors.TextMuted
+                )
             }
             if (onSwitchTerminal != null) {
                 TextButton(onClick = onSwitchTerminal) { Text(switchLabel) }
@@ -318,21 +312,6 @@ fun TmuxScreen(
                     modifier = Modifier.size(18.dp)
                 )
             }
-        }
-
-        if (onConnectSsh != null) {
-            SshCommandPrompt(
-                command = sshCommand,
-                onCommandChange = onSshCommandChange,
-                defaultUser = defaultSshUser,
-                configuredHost = configuredSshHost,
-                alias = sshAlias,
-                retry = retrySsh,
-                onRetryHandled = onRetrySshHandled,
-                edit = editSsh,
-                onEditHandled = onEditSshHandled,
-                onConnect = onConnectSsh
-            )
         }
 
         if (!isRunning && terminalDetail != null) {
@@ -425,7 +404,7 @@ fun TmuxScreen(
         )
     }
 
-    if (showLineInput && isRunning) {
+    if (showLineInput && isRunning && isActivePage) {
         TerminalLineInput(
             onDismiss = { showLineInput = false },
             onSend = { line ->
@@ -461,106 +440,43 @@ private fun TerminalLineInput(onDismiss: () -> Unit, onSend: (String) -> Unit) {
 }
 
 @Composable
-private fun SshCommandPrompt(
-    command: String,
-    onCommandChange: (String) -> Unit,
-    defaultUser: String,
-    configuredHost: String,
-    alias: String,
-    retry: Boolean,
-    onRetryHandled: () -> Unit,
-    edit: Boolean,
-    onEditHandled: () -> Unit,
-    onConnect: (String, String, String) -> Unit
+internal fun SshPasswordPrompt(
+    destination: SshDestination,
+    onDismiss: () -> Unit,
+    onConnect: (String) -> Unit
 ) {
-    var destination by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var invalidCommand by remember { mutableStateOf(false) }
-    val submitCommand = {
-        val parts = command.trim().split(Regex("""\s+"""))
-        val target = parts.getOrNull(1).orEmpty()
-        val user = target.substringBefore('@', defaultUser)
-        val typedHost = target.substringAfter('@')
-        val host = resolveSshShortcut(typedHost, alias, configuredHost)
-        if (command.length <= 512 && parts.size == 2 && parts.first() == "ssh" &&
-            user.matches(Regex("[A-Za-z0-9_.-]+")) &&
-            isValidSshCommandHost(typedHost) && isValidSshCommandHost(host)
-        ) {
-            destination = host to user
-            invalidCommand = false
-        } else {
-            invalidCommand = true
-        }
+    var password by remember(destination) { mutableStateOf("") }
+    val passwordFocus = remember { FocusRequester() }
+    fun connect() {
+        if (password.isEmpty()) return
+        val submittedPassword = password
+        password = ""
+        onConnect(submittedPassword)
     }
 
-    val commandFocus = remember { FocusRequester() }
-    LaunchedEffect(edit) {
-        if (edit) {
-            commandFocus.requestFocus()
-            onEditHandled()
-        }
-    }
-    LaunchedEffect(retry) {
-        if (retry) {
-            submitCommand()
-            onRetryHandled()
-        }
-    }
-
-    OutlinedTextField(
-        value = command,
-        onValueChange = {
-            onCommandChange(it)
-            invalidCommand = false
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Connect to ${destination.user}@${destination.host}") },
+        text = {
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                modifier = Modifier.focusRequester(passwordFocus),
+                label = { Text("SSH password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { connect() })
+            )
+            LaunchedEffect(Unit) { passwordFocus.requestFocus() }
         },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(commandFocus),
-        label = { Text("SSH command") },
-        placeholder = { Text("ssh nacho-idea") },
-        singleLine = true,
-        isError = invalidCommand,
-        supportingText = when {
-            invalidCommand -> ({ Text("Enter ssh host or ssh user@host") })
-            command.isBlank() -> ({ Text("Example: ssh nacho-idea") })
-            else -> null
+        confirmButton = {
+            TextButton(enabled = password.isNotEmpty(), onClick = ::connect) { Text("Connect") }
         },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { submitCommand() }),
-        trailingIcon = { TextButton(onClick = submitCommand) { Text("Go") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
     )
-
-    destination?.let { (host, user) ->
-        var password by remember { mutableStateOf("") }
-        val passwordFocus = remember { FocusRequester() }
-        fun connect() {
-            if (password.isEmpty()) return
-            onConnect(host, user, password)
-            password = ""
-            destination = null
-        }
-
-        AlertDialog(
-            onDismissRequest = { destination = null },
-            title = { Text("Connect to $user@$host") },
-            text = {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    modifier = Modifier.focusRequester(passwordFocus),
-                    label = { Text("SSH password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { connect() })
-                )
-                LaunchedEffect(Unit) { passwordFocus.requestFocus() }
-            },
-            confirmButton = {
-                TextButton(enabled = password.isNotEmpty(), onClick = ::connect) { Text("Connect") }
-            },
-            dismissButton = {
-                TextButton(onClick = { destination = null }) { Text("Cancel") }
-            }
-        )
-    }
 }
 
 @Composable

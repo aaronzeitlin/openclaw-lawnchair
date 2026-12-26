@@ -1,12 +1,16 @@
 package com.zeitlinfamily.openclawlauncher.data.tmux
 
 import android.content.Context
+import android.os.FileObserver
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import java.io.File
+import java.io.IOException
 
 /**
  * Persistent local Android phone shell powered by Termux's native [TerminalSession] PTY.
@@ -18,6 +22,32 @@ class LocalTerminalManager(context: Context) {
     private val appContext = context.applicationContext
     private val homeDir: String = File(appContext.filesDir, "home").apply { mkdirs() }.absolutePath
     private val tmpDir: String = appContext.cacheDir.absolutePath
+    private val sshDirectory = File(appContext.cacheDir, "terminal-ssh").apply { mkdirs() }
+    private val shellProfile = File(sshDirectory, "profile").apply {
+        appContext.assets.open("openclaw-terminal.sh").use { source ->
+            outputStream().use { destination -> source.copyTo(destination) }
+        }
+    }
+
+    private val sshRequestChannel = Channel<String>(Channel.CONFLATED)
+    val sshRequests = sshRequestChannel.receiveAsFlow()
+    private val requestName = Regex("command\\.[A-Za-z0-9]{8}\\.ready")
+
+    @Suppress("DEPRECATION") // The File constructor requires Android 10.
+    private val requestObserver = object : FileObserver(sshDirectory.absolutePath, MOVED_TO) {
+        override fun onEvent(event: Int, path: String?) {
+            if (path == null || !requestName.matches(path)) return
+            val request = File(sshDirectory, path)
+            val target = try {
+                if (request.length() in 1L..500L) request.readText() else null
+            } catch (_: IOException) {
+                null
+            } finally {
+                request.delete()
+            }
+            target?.let { sshRequestChannel.trySend(it) }
+        }
+    }.apply { startWatching() }
 
     @Volatile
     private var uiClient: TerminalSessionClient? = null
@@ -110,7 +140,8 @@ class LocalTerminalManager(context: Context) {
             "HOME=$homeDir",
             "TMPDIR=$tmpDir",
             "PATH=$pathParts",
-            "PS1=\$ "
+            "ENV=${shellProfile.absolutePath}",
+            "OPENCLAW_SSH_DIR=${sshDirectory.absolutePath}"
         )
 
         return TerminalSession(

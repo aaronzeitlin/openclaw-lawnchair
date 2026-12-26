@@ -61,4 +61,15 @@ class TerminalKeyEncoderTest {
         assertEquals(false, isValidSshCommandHost("desk:65536"))
     }
 
+    @Test
+    fun shellSshRequestResolvesOnlyOneValidatedDestination() {
+        assertEquals(
+            SshDestination("ssh az@desk", "100.76.0.20", "az"),
+            parseSshDestination("ssh az@desk", "default", "desk", "100.76.0.20")
+        )
+        assertEquals(null, parseSshDestination("ssh az@desk other", "az", "desk", "100.76.0.20"))
+        assertEquals(null, parseSshDestination("ssh az@desk;exit", "az", "desk", "100.76.0.20"))
+        assertEquals(null, parseSshDestination("ssh az@desk", "az", "desk", "100.76.0.20:0"))
+    }
+
 }
