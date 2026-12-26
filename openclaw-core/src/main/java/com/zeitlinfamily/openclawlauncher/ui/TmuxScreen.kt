@@ -54,7 +54,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.inputText
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -429,7 +432,14 @@ private fun SshPasswordPrompt(
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focus)
-                    .semantics { contentDescription = "SSH password" }
+                    .semantics {
+                        contentDescription = "SSH password"
+                        // BasicSecureTextField masks drawing but exposes the original
+                        // text to accessibility. Keep selection offsets and edit actions.
+                        val masked = AnnotatedString("•".repeat(password.text.length))
+                        editableText = masked
+                        inputText = masked
+                    }
                     .onPreviewKeyEvent { event ->
                         val key = event.nativeKeyEvent
                         if (key.action == KeyEvent.ACTION_DOWN &&
