@@ -253,21 +253,25 @@ private fun AgentRow(
         shape = RoundedCornerShape(14.dp),
         border = if (active) BorderStroke(1.dp, accent.copy(alpha = 0.6f)) else null
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(
-                text = heading,
-                color = accent,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = detail,
-                color = LauncherColors.TextSecondary,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            AgentPortrait(agent, Modifier.size(38.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = heading,
+                    color = accent,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = detail,
+                    color = LauncherColors.TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

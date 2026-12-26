@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,11 +85,144 @@ class OpenClawGatewayClient(
     private val _messagesBySession = MutableStateFlow<Map<String, List<OpenClawMessage>>>(emptyMap())
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = _messagesBySession.asStateFlow()
 
-    private val _streamingBySession = MutableStateFlow<Map<String, String>>(emptyMap())
-    val streamingBySession: StateFlow<Map<String, String>> = _streamingBySession.asStateFlow()
+    private val _streamingBySession = MutableStateFlow<Map<String, LiveReply>>(emptyMap())
+    val streamingBySession: StateFlow<Map<String, LiveReply>> = _streamingBySession.asStateFlow()
 
     private val _pendingApprovals = MutableStateFlow<List<ExecApprovalRequest>>(emptyList())
     val pendingApprovals: StateFlow<List<ExecApprovalRequest>> = _pendingApprovals.asStateFlow()
+
+    private data class Watch(val key: String, val sessionId: String, val changes: Channel<Unit> = Channel(Channel.CONFLATED))
+    @Volatile private var watch: Watch? = null
+    @Volatile private var viewerId: String? = null
+    private val _reactions = MutableStateFlow<Map<String, List<MessageReaction>>>(emptyMap())
+    val reactions = _reactions.asStateFlow()
+    private val endJobs = ConcurrentHashMap<String, Job>()
+    private val _typingActor = MutableStateFlow<Pair<String, String>?>(null)
+    val typingActor = _typingActor.asStateFlow()
+    private var typingExpiry: Job? = null
+    private val demoJobs = ConcurrentHashMap<String, Job>()
+
+    // The roster subscription is metadata only. Hold exactly one message subscription
+    // for the visible thread and give each instance a unique name for rapid A/B/A switches.
+    suspend fun observeConversation(key: String, sessionId: String) = coroutineScope {
+        val source = socket ?: return@coroutineScope
+        val active = Watch(key, sessionId)
+        watch = active
+        _typingActor.value = null
+        _reactions.value = emptyMap()
+        val params = buildJsonObject {
+            put("key", key)
+            put("subscriptionId", UUID.randomUUID().toString())
+        }
+        try {
+            rpc("sessions.messages.subscribe", params)
+            ensureActive()
+            if (socket !== source || watch !== active) return@coroutineScope
+            launch {
+                if (viewerId == null) {
+                    val profile = rpc("users.self").getOrNull()?.get("profile") as? JsonObject
+                    if (socket !== source || watch !== active) return@launch
+                    viewerId = profile?.string("id")
+                }
+                val result = rpc("session.reactions.list", buildJsonObject { put("sessionKey", key) }).getOrNull()
+                if (watch !== active || socket !== source || result?.string("sessionId") != sessionId) return@launch
+                val rows = result["reactions"] as? JsonObject ?: return@launch
+                val read = rows.mapValues { (_, v) -> (v as? JsonArray)?.reactionSummary(viewerId).orEmpty() }
+                // A push received while listing always wins, including a removal.
+                _reactions.update { if (watch === active) read + it else it }
+            }
+            loadHistory(key)
+            for (change in active.changes) {
+                delay(220)
+                if (socket !== source || watch !== active) break
+                loadHistory(key)
+            }
+        } finally {
+            if (watch === active) {
+                watch = null
+                _typingActor.value = null
+                _reactions.value = emptyMap()
+            }
+            if (source === socket) scope.launch {
+                if (source === socket) rpc("sessions.messages.unsubscribe", params)
+            }
+        }
+    }
+
+    private fun transcriptChanged(key: String) {
+        watch?.takeIf { it.key == key }?.changes?.trySend(Unit)
+    }
+
+    private fun receiveTyping(payload: JsonObject) {
+        val active = watch ?: return
+        if (payload.string("sessionKey") != active.key || payload.string("sessionId") != active.sessionId) return
+        val actor = payload["actor"] as? JsonObject ?: return
+        if (actor.string("id") == viewerId) return
+        // Never display another person's draft preview. Lost stop events must expire.
+        typingExpiry?.cancel()
+        if (payload.string("typing") != "true") {
+            _typingActor.value = null
+            return
+        }
+        val name = actor.string("label")?.takeIf { it.isNotBlank() }?.take(40) ?: "Someone"
+        val indicator = active.key to name
+        _typingActor.value = indicator
+        typingExpiry = scope.launch {
+            delay(6500)
+            if (watch === active) _typingActor.compareAndSet(indicator, null)
+        }
+    }
+
+    private fun receiveReaction(payload: JsonObject) {
+        val active = watch ?: return
+        if (payload.string("sessionKey") != active.key || payload.string("sessionId") != active.sessionId) return
+        val id = payload.string("messageId") ?: return
+        val rows = payload["reactions"] as? JsonArray ?: return
+        _reactions.update { if (watch === active) it + (id to rows.reactionSummary(viewerId)) else it }
+    }
+
+    suspend fun react(key: String, id: String, emoji: String, remove: Boolean): Result<Unit> {
+        val demo = _connectionState.value.isDemoMode
+        val active = watch
+        val session = _sessions.value.firstOrNull { it.key == key }
+        if (session == null || (!demo && (active?.key != key || active.sessionId != session.sessionId || !session.isDashboardChat)) ||
+            _messagesBySession.value[key]?.none { (if (demo) it.id else it.messageId) == id && it.role == MessageRole.ASSISTANT } != false
+        ) return Result.failure(IllegalStateException("Conversation changed"))
+        if (demo) {
+            _reactions.update { all ->
+                val other = all[id].orEmpty().filterNot { it.emoji == emoji }
+                all + (id to if (remove) other else other + MessageReaction(emoji, 1, true))
+            }
+            return Result.success(Unit)
+        }
+        val before = _reactions.value[id]
+        return rpc("session.reactions.set", buildJsonObject {
+            put("sessionKey", key)
+            put("messageId", id)
+            put("emoji", emoji)
+            put("remove", remove)
+        }).mapCatching { result ->
+            require(result.string("messageId") == id)
+            val rows = result["reactions"] as JsonArray
+            _reactions.update {
+                if (watch === active && it[id] === before) it + (id to rows.reactionSummary(viewerId)) else it
+            }
+        }
+    }
+
+    suspend fun resolvePortrait(agentId: String) {
+        val source = socket ?: return
+        if (_agents.value.any { it.id == agentId && it.portrait != null }) return
+        val profile = rpc("agent.identity.get", buildJsonObject { put("agentId", agentId) }).getOrNull() ?: return
+        if (socket !== source || profile.string("agentId") != agentId) return
+        val avatar = profile.inlinePortrait()
+        _agents.update { agents ->
+            agents.map {
+                if (it.id == agentId) it.copy(portrait = avatar ?: it.portrait, emoji = profile.string("emoji") ?: it.emoji)
+                else it
+            }
+        }
+    }
 
     fun enableDemoMode() {
         disconnect(clearState = false)
@@ -336,6 +471,7 @@ class OpenClawGatewayClient(
                 if (ok) {
                     reconnectAttempt = 0
                     val payload = frame["payload"]?.jsonObject
+                    viewerId = (payload?.get("auth") as? JsonObject)?.string("profileActivityViewerId")
                     val proto = payload?.get("protocol")?.jsonPrimitive?.intOrNull ?: 4
                     _connectionState.value = GatewayConnectionState(
                         status = GatewayConnectionStatus.CONNECTED,
@@ -430,11 +566,33 @@ class OpenClawGatewayClient(
         webSocket.send(frame.toString())
     }
 
+    // A missed terminal event must not leave Stop replacing Send forever. Use a
+    // single sleeper per active session rather than allocating a timer per token.
+    private fun monitorReply(key: String) {
+        endJobs.computeIfAbsent(key) {
+            scope.launch {
+                var last = _streamingBySession.value[key]
+                while (last != null) {
+                    delay(120_000)
+                    val now = _streamingBySession.value[key]
+                    if (now === last) {
+                        _streamingBySession.update { if (it[key] === now) it - key else it }
+                        transcriptChanged(key)
+                        break
+                    }
+                    last = now
+                }
+                endJobs.remove(key, requireNotNull(coroutineContext[Job]))
+            }
+        }
+    }
+
     private fun handleGatewayEvent(event: String, payload: JsonObject) {
         when (event) {
             "sessions.changed" -> {
                 val snapshot = payload["session"] as? JsonObject ?: payload
                 val key = payload.string("sessionKey") ?: snapshot.string("key") ?: return
+                if (payload.string("reason") in setOf("message", "history", "reset", "compact", "chat.final")) transcriptChanged(key)
                 val known = _sessions.value.any { it.key == key }
                 _sessions.update { rows -> rows.map { if (it.key == key) it.withTitleEvent(payload) else it } }
                 // New web threads and sparse patch events need the authorized list projection.
@@ -464,62 +622,92 @@ class OpenClawGatewayClient(
                 return
             }
         }
-        if (!event.startsWith("chat") && event != "agent") return
-        val sessionKey = payload["sessionKey"]?.jsonPrimitive?.contentOrNull ?: return
-        val state = payload["state"]?.jsonPrimitive?.contentOrNull ?: event.substringAfter('.', "")
-
-        val message = payload["message"] as? JsonObject
-        if (payload.isToolRecord() || message?.isToolRecord() == true) {
-            if (event.startsWith("chat") && state in setOf("final", "done", "completed", "aborted", "error")) {
-                _streamingBySession.update { it - sessionKey }
+        if (event == "session.typing") return receiveTyping(payload)
+        if (event == "session.reaction") return receiveReaction(payload)
+        val sessionKey = payload.string("sessionKey") ?: return
+        if (event == "session.message") {
+            // Canonical history includes client-independent message IDs, tool grouping
+            // and any turns sent from the web app. Coalesce bursts, never poll tokens.
+            if ((payload["message"] as? JsonObject)?.string("role") == "user") {
+                _typingActor.update { it?.takeUnless { actor -> actor.first == sessionKey } }
             }
-            val tool = message?.takeIf { it.isToolRecord() } ?: (payload["data"] as? JsonObject) ?: payload
+            transcriptChanged(sessionKey)
+            return
+        }
+        if (event != "agent" && event != "chat" && !event.startsWith("chat.")) return
+        if (payload.string("controlUiVisible") == "false") return
+        val state = payload.string("state") ?: event.substringAfter('.', "")
+        val runId = payload.string("runId")
+        val current = _streamingBySession.value[sessionKey]
+        val data = payload["data"] as? JsonObject ?: payload
+        val stream = payload.string("stream")
+        val ending = state in setOf("final", "done", "completed", "aborted", "error")
+        if (current?.runId != null && runId != null && current.runId != runId) {
+            if (ending) transcriptChanged(sessionKey)
+            return
+        }
+        val reply = current ?: LiveReply(runId)
+        fun live(value: LiveReply) {
+            _streamingBySession.update { it + (sessionKey to value.copy(runId = value.runId ?: runId)) }
+            monitorReply(sessionKey)
+        }
+        if (event == "agent") {
+            when (stream) {
+                "assistant" -> if (data.string("phase") != "commentary") live(reply.advance(data, agent = true))
+                "lifecycle" -> when (data.string("phase")) {
+                    "start" -> live(reply)
+                    "end", "error" -> {
+                        // chat.final normally follows lifecycle.end. Recover if it was lost.
+                        endJobs.remove(sessionKey)?.cancel()
+                        endJobs[sessionKey] = scope.launch {
+                            delay(1200)
+                            _streamingBySession.update {
+                                if (it[sessionKey]?.runId == runId) it - sessionKey else it
+                            }
+                            transcriptChanged(sessionKey)
+                            endJobs.remove(sessionKey, requireNotNull(coroutineContext[Job]))
+                        }
+                    }
+                }
+                "tool" -> Unit
+                else -> return // Never render reasoning, logs or raw tool output.
+            }
+            if (stream != "tool") return
+        }
+        val message = payload["message"] as? JsonObject
+        if (ending) {
+            endJobs.remove(sessionKey)?.cancel()
+            _streamingBySession.update { it - sessionKey }
+            transcriptChanged(sessionKey)
+        }
+        if (payload.isToolRecord() || message?.isToolRecord() == true) {
+            val tool = message?.takeIf { it.isToolRecord() } ?: data
+            if (!ending) live(reply.copy(working = true))
             val name = tool.toolLabel()
             val last = _messagesBySession.value[sessionKey]?.lastOrNull()
             if (last?.role != MessageRole.TOOL || name.isNotBlank() && name !in last.text.split(", ")) {
-                appendMessage(sessionKey, OpenClawMessage(
-                    id = UUID.randomUUID().toString(),
-                    role = MessageRole.TOOL,
-                    text = name
-                ))
+                appendMessage(sessionKey, OpenClawMessage(UUID.randomUUID().toString(), MessageRole.TOOL, name))
             }
             return
         }
-        val deltaText = extractTextFromPayload(payload)
         when (state) {
-            "delta", "chunk", "streaming" -> {
-                if (deltaText.isNotEmpty()) {
-                    _streamingBySession.update { map ->
-                        val prev = map[sessionKey].orEmpty()
-                        // OpenClaw chat events can carry either cumulative text or incremental deltas
-                        val updated = if (deltaText.startsWith(prev) && prev.isNotEmpty()) deltaText else prev + deltaText
-                        map + (sessionKey to updated)
+            "started", "accepted", "status" -> live(reply)
+            "delta", "chunk", "streaming" -> live(reply.advance(payload, agent = false))
+            "final", "done", "completed" -> {
+                val text = extractTextFromPayload(payload).ifBlank { reply.text }
+                val rows = chatRows(message ?: JsonObject(emptyMap()), UUID.randomUUID().toString(), text)
+                if (rows.isEmpty() && watch?.key != sessionKey) {
+                    scope.launch { loadHistory(sessionKey) }
+                } else {
+                    rows.forEach { row ->
+                        val last = _messagesBySession.value[sessionKey]?.lastOrNull()
+                        if (last?.role != row.role || last.text != row.text) appendMessage(sessionKey, row)
                     }
                 }
             }
-            "final", "done", "completed" -> {
-                val finalText = deltaText.ifBlank { _streamingBySession.value[sessionKey].orEmpty() }
-                _streamingBySession.update { it - sessionKey }
-                val rows = chatRows(message ?: JsonObject(emptyMap()), UUID.randomUUID().toString(), finalText)
-                if (rows.isEmpty()) {
-                    scope.launch { loadHistory(sessionKey) }
-                } else {
-                    rows.forEach { appendMessage(sessionKey, it.copy(id = UUID.randomUUID().toString())) }
-                }
-            }
             "error", "aborted" -> {
-                _streamingBySession.update { it - sessionKey }
-                val errText = payload["errorMessage"]?.jsonPrimitive?.contentOrNull
-                    ?: payload.string("message")
-                    ?: "Run $state"
-                appendMessage(
-                    sessionKey,
-                    OpenClawMessage(
-                        id = UUID.randomUUID().toString(),
-                        role = MessageRole.SYSTEM,
-                        text = errText
-                    )
-                )
+                val errText = payload.string("errorMessage") ?: payload.string("message") ?: "Run $state"
+                appendMessage(sessionKey, OpenClawMessage(UUID.randomUUID().toString(), MessageRole.SYSTEM, errText))
             }
         }
     }
@@ -563,7 +751,9 @@ class OpenClawGatewayClient(
 
     suspend fun refreshAgents(): Result<List<OpenClawAgent>> {
         if (_connectionState.value.isDemoMode) return Result.success(_agents.value)
+        val source = socket
         return rpc("agents.list").map { payload ->
+            if (socket !== source) return@map _agents.value
             val arr = payload["agents"]?.jsonArray ?: JsonArray(emptyList())
             val parsed = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
@@ -573,7 +763,12 @@ class OpenClawGatewayClient(
                 val prompts = obj["recommendedPrompts"]?.jsonArray
                     ?.mapNotNull { it.jsonPrimitive.contentOrNull }
                     ?: emptyList()
-                HouseholdRoster.enrich(id, name, desc, prompts)
+                val identity = obj["identity"] as? JsonObject
+                val old = _agents.value.firstOrNull { it.id == id }
+                HouseholdRoster.enrich(id, name, desc, prompts).copy(
+                    portrait = identity?.inlinePortrait() ?: old?.portrait,
+                    emoji = identity?.string("emoji") ?: old?.emoji
+                )
             }
             if (parsed.isNotEmpty()) {
                 _agents.value = parsed
@@ -704,12 +899,19 @@ class OpenClawGatewayClient(
         if (_connectionState.value.isDemoMode) {
             return Result.success(_messagesBySession.value[sessionKey].orEmpty())
         }
+        val source = socket
+        val before = _messagesBySession.value[sessionKey]
+        val active = watch
         return rpc("chat.history", buildJsonObject { put("sessionKey", sessionKey) }).map { payload ->
             val arr = payload["messages"]?.jsonArray ?: JsonArray(emptyList())
             val msgs = arr.flatMapIndexed { idx, el ->
                 (el as? JsonObject)?.let { chatRows(it, "$sessionKey-$idx") }.orEmpty()
-            }.groupToolRows()
-            _messagesBySession.update { it + (sessionKey to msgs) }
+            }.distinctBy { it.id }.groupToolRows()
+            _messagesBySession.update {
+                if (source !== socket || watch !== active || it[sessionKey] !== before) it
+                else if (msgs.isEmpty() && _streamingBySession.value.containsKey(sessionKey)) it
+                else it + (sessionKey to msgs)
+            }
             msgs
         }
     }
@@ -729,29 +931,24 @@ class OpenClawGatewayClient(
         // different thread just because it appeared at the top of the list.
         val targetKey = sessionKey ?: createSession(agentId).getOrElse { return Result.failure(it) }.key
 
-        appendMessage(
-            targetKey,
-            OpenClawMessage(
-                id = UUID.randomUUID().toString(),
-                role = MessageRole.USER,
-                text = trimmed
-            )
-        )
+        val requestId = UUID.randomUUID().toString()
+        val user = OpenClawMessage(requestId, MessageRole.USER, trimmed)
+        val waiting = LiveReply()
+        _streamingBySession.update { it + (targetKey to waiting) }
+        appendMessage(targetKey, user)
 
         if (_connectionState.value.isDemoMode) {
             val agent = _agents.value.firstOrNull { it.id == agentId } ?: HouseholdRoster.enrich(agentId)
-            scope.launch {
-                _streamingBySession.update { it + (targetKey to "Thinking...") }
-                delay(450)
+            demoJobs[targetKey] = scope.launch {
+                delay(650)
+                val reply = "[${agent.displayName} — Demo Mode] Received: \"$trimmed\". Connect your OpenClaw Gateway in Settings to send live requests."
+                for (end in 12 until reply.length step 12) {
+                    _streamingBySession.update { it + (targetKey to LiveReply(text = reply.take(end))) }
+                    delay(70)
+                }
+                appendMessage(targetKey, OpenClawMessage(UUID.randomUUID().toString(), MessageRole.ASSISTANT, reply))
                 _streamingBySession.update { it - targetKey }
-                appendMessage(
-                    targetKey,
-                    OpenClawMessage(
-                        id = UUID.randomUUID().toString(),
-                        role = MessageRole.ASSISTANT,
-                        text = "[${agent.displayName} — Demo Mode] Received: \"$trimmed\". Connect your OpenClaw Gateway in Settings to send live requests."
-                    )
-                )
+                demoJobs.remove(targetKey)
             }
             return Result.success(targetKey)
         }
@@ -760,15 +957,32 @@ class OpenClawGatewayClient(
             put("sessionKey", targetKey)
             put("message", trimmed)
             put("deliver", false)
-            put("idempotencyKey", UUID.randomUUID().toString())
+            put("idempotencyKey", requestId)
         }
-        return rpc("chat.send", params).map { targetKey }
+        monitorReply(targetKey)
+        return rpc("chat.send", params).onFailure {
+            _streamingBySession.update { if (it[targetKey] === waiting) it - targetKey else it }
+            _messagesBySession.update { rows ->
+                if (targetKey in rows) rows + (targetKey to rows[targetKey].orEmpty().filterNot { it.id == requestId }) else rows
+            }
+            transcriptChanged(targetKey)
+        }.map { targetKey }
     }
 
     suspend fun abortChat(sessionKey: String): Result<Unit> {
-        _streamingBySession.update { it - sessionKey }
-        if (_connectionState.value.isDemoMode) return Result.success(Unit)
-        return rpc("chat.abort", buildJsonObject { put("sessionKey", sessionKey) }).map { Unit }
+        demoJobs.remove(sessionKey)?.cancel()
+        if (_connectionState.value.isDemoMode) {
+            _streamingBySession.update { it - sessionKey }
+            return Result.success(Unit)
+        }
+        val run = _streamingBySession.value[sessionKey]
+        return rpc("chat.abort", buildJsonObject {
+            put("sessionKey", sessionKey)
+            run?.runId?.let { put("runId", it) }
+        }).map {
+            _streamingBySession.update { if (it[sessionKey]?.runId == run?.runId) it - sessionKey else it }
+            transcriptChanged(sessionKey)
+        }
     }
 
     suspend fun refreshPendingApprovals(): Result<List<ExecApprovalRequest>> {
@@ -846,12 +1060,22 @@ class OpenClawGatewayClient(
 
     private fun appendMessage(sessionKey: String, message: OpenClawMessage) {
         _messagesBySession.update { map ->
-            val rows = map[sessionKey].orEmpty() + message
+            val rows = map[sessionKey].orEmpty().filterNot { it.id == message.id } + message
             map + (sessionKey to if (message.role == MessageRole.TOOL) rows.groupToolRows() else rows)
         }
     }
 
     private fun failPending(reason: String) {
+        watch?.changes?.close()
+        watch = null
+        viewerId = null
+        typingExpiry?.cancel()
+        _typingActor.value = null
+        _reactions.value = emptyMap()
+        endJobs.values.forEach { it.cancel() }
+        endJobs.clear()
+        demoJobs.values.forEach { it.cancel() }
+        demoJobs.clear()
         _streamingBySession.value = emptyMap()
         val err = IllegalStateException(reason)
         pending.values.forEach { it.completeExceptionally(err) }
@@ -883,14 +1107,13 @@ class OpenClawGatewayClient(
         }
 
         fun extractTextFromPayload(payload: JsonObject): String {
-            payload.string("delta")?.let { if (it.isNotEmpty()) return it }
             payload.string("text")?.let { if (it.isNotEmpty()) return it }
             val msgObj = payload["message"] as? JsonObject
             if (msgObj != null) {
                 extractTextFromContent(msgObj["content"]).let { if (it.isNotEmpty()) return it }
                 msgObj.string("text")?.let { if (it.isNotEmpty()) return it }
             }
-            return ""
+            return payload.string("deltaText") ?: payload.string("delta").orEmpty()
         }
 
         fun extractTextFromContent(content: JsonElement?): String {

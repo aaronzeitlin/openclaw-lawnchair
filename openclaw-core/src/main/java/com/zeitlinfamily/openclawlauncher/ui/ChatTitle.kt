@@ -48,7 +48,7 @@ internal fun ChatTitle(
         modifier = Modifier.clickable(enabled = editable, onClickLabel = "Rename chat") {
             val initial = if (session.isDashboardChat) session.label.ifBlank { session.topic } else session.visibleLabel().orEmpty()
             draft = TextFieldValue(initial, TextRange(0, initial.length))
-        }.padding(start = 16.dp, top = 2.dp, bottom = 4.dp)
+        }.padding(top = 2.dp, bottom = 4.dp)
     )
     val value = draft ?: return
     val label = value.text.trim()

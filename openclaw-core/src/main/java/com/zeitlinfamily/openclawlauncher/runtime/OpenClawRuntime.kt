@@ -51,7 +51,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import java.io.File
@@ -88,7 +90,22 @@ class OpenClawRuntime private constructor(
     val agents: StateFlow<List<OpenClawAgent>> = openClaw.agents
     val sessions: StateFlow<List<OpenClawSession>> = openClaw.sessions
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = openClaw.messagesBySession
-    val streamingBySession: StateFlow<Map<String, String>> = openClaw.streamingBySession
+    val liveReplies = openClaw.streamingBySession
+    // Smartspace only needs activity. Keep partial message content inside chat.
+    val streamingBySession = liveReplies.map { replies ->
+        replies.mapValues { if (it.value.working) "Working…" else "Typing…" }
+    }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    suspend fun observeConversation(key: String, sessionId: String) =
+        withContext(Dispatchers.Default) { openClaw.observeConversation(key, sessionId) }
+
+    fun react(key: String, id: String, emoji: String, remove: Boolean) {
+        if (_activeSessionKey.value != key) return
+        scope.launch {
+            openClaw.react(key, id, emoji, remove).onFailure {
+                showBanner("Couldn’t update reaction. Check your connection or chat permissions.")
+            }
+        }
+    }
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val pendingApprovals: StateFlow<List<ExecApprovalRequest>> = openClaw.pendingApprovals
         .transformLatest { requests ->
@@ -591,9 +608,6 @@ class OpenClawRuntime private constructor(
         _selectedAgentId.value = agentId
         val matchingSession = sessions.value.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }
         _activeSessionKey.value = matchingSession?.key
-        if (matchingSession != null) {
-            scope.launch { openClaw.loadHistory(matchingSession.key) }
-        }
     }
 
     // Back to an unsent draft must restore the null key, even if a new chat now exists.
@@ -605,7 +619,6 @@ class OpenClawRuntime private constructor(
     fun selectSession(session: OpenClawSession) {
         _selectedAgentId.value = session.agentId
         _activeSessionKey.value = session.key
-        scope.launch { openClaw.loadHistory(session.key) }
     }
 
     fun renameSession(session: OpenClawSession, title: String) {
@@ -662,7 +675,7 @@ class OpenClawRuntime private constructor(
 
     fun abortActiveChat() {
         val key = _activeSessionKey.value ?: return
-        scope.launch { openClaw.abortChat(key) }
+        scope.launch { openClaw.abortChat(key).onFailure { showBanner("Couldn’t stop the reply") } }
     }
 
     fun resolveApproval(approval: ExecApprovalRequest, decision: ExecApprovalDecision) {
