@@ -694,9 +694,10 @@ public class Launcher extends StatefulActivity<LauncherState>
             reapplyUi();
             mDragLayer.recreateControllers();
 
-            // Calling onSaveInstanceState ensures that static cache used by listWidgets is
-            // initialized properly.
-            onSaveInstanceState(new Bundle());
+            // Refresh widget state without dispatching an Activity save. A synthetic save
+            // moves the live lifecycle back to CREATED and pauses the Compose frame clock.
+            saveLauncherState(new Bundle());
+            getWindow().saveHierarchyState(); // Populate the cache for hosted list widgets.
             mModel.rebindCallbacks();
             updateDisallowBack();
         } finally {
@@ -1752,6 +1753,11 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
+        saveLauncherState(outState);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void saveLauncherState(Bundle outState) {
         outState.putIntArray(RUNTIME_STATE_CURRENT_SCREEN_IDS,
                 mWorkspace.getCurrentPageScreenIds().getArray().toArray());
         outState.putInt(RUNTIME_STATE, mStateManager.getState().ordinal);
@@ -1780,8 +1786,6 @@ public class Launcher extends StatefulActivity<LauncherState>
         if (mPendingActivityResult != null) {
             outState.putParcelable(RUNTIME_STATE_PENDING_ACTIVITY_RESULT, mPendingActivityResult);
         }
-
-        super.onSaveInstanceState(outState);
     }
 
     @Override
