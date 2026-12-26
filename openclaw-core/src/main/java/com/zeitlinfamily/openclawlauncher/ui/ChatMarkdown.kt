@@ -69,7 +69,9 @@ private fun addressAt(line: String, start: Int): WebLink? {
     val previous = line.getOrNull(start - 1)
     if (previous != null && !previous.isWhitespace() && previous !in "(\"'“‘") return null
     // Incomplete Markdown and images must never gain a nested active target.
-    if (previous == '(' && line.getOrNull(start - 2) == ']') return null
+    var prefix = start
+    while (prefix > 0 && line[prefix - 1].isWhitespace()) prefix--
+    if (line.startsWith("](", prefix - 2)) return null
 
     var end = from
     var depth = 0
@@ -163,8 +165,8 @@ private fun AnnotatedString.Builder.inlineText(
             }
         }
         val marker = when {
-            !styles -> { i++; continue }
             line[i] == '`' -> "`"
+            !styles -> { i++; continue }
             line.startsWith("**", i) -> "**"
             line[i] == '*' -> "*"
             else -> { i++; continue }
