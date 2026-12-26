@@ -59,6 +59,15 @@ internal fun buildAgentPanel(
     return AgentPanel(frequent, specialists, workers, activity)
 }
 
-// Never fall back to raw keys, which may contain external recipient identifiers.
-internal fun OpenClawSession.visibleLabel(): String? =
-    label.trim().takeUnless { it.isEmpty() || it == key || it == sessionId || it.startsWith("agent:") }
+internal enum class ActivityFilter(val title: String) { ALL("All"), CHATS("Chats"), BACKGROUND("Background") }
+
+internal fun List<SessionUpdate>.activityGroups(filter: ActivityFilter): List<Pair<String, List<SessionUpdate>>> {
+    val visible = when (filter) {
+        ActivityFilter.ALL -> this
+        ActivityFilter.CHATS -> filter { it.kind == null }
+        ActivityFilter.BACKGROUND -> filter { it.kind != null }
+    }
+    val (live, remaining) = visible.partition { it.streaming }
+    val (unread, recent) = remaining.partition { it.session.unread }
+    return listOf("Live now" to live, "Unread" to unread, "Recent" to recent).filter { it.second.isNotEmpty() }
+}

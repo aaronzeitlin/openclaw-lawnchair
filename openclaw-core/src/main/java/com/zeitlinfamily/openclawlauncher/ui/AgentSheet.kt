@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -19,6 +20,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -82,7 +88,10 @@ internal fun AgentSheetContent(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = LauncherColors.SolidObsidian
     ) {
+        var filter by remember { mutableStateOf(ActivityFilter.ALL) }
+        val listState = key(filter) { rememberLazyListState() }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -122,26 +131,13 @@ internal fun AgentSheetContent(
                         ExecApprovalCard(approval, connected) { onResolveApproval(approval, it) }
                     }
                 }
-                if (directory.activity.isEmpty()) item { PanelHeading("No session updates available") }
-                val (background, chats) = directory.activity.partition { it.kind != null }
-                listOf("Automations & subagents" to background, "Recent chats" to chats).forEach { (title, group) ->
-                    if (group.isNotEmpty()) {
-                        item { PanelHeading(title) }
-                        items(group, key = { "session:${it.session.key}" }) { update ->
-                            val session = update.session
-                            val status = listOfNotNull(
-                                update.description,
-                                if (update.streaming) "Streaming" else session.updateTime()
-                            ).joinToString(" · ")
-                            AgentRow(
-                                agent = update.agent,
-                                heading = listOfNotNull(update.agent.displayName, session.visibleLabel())
-                                    .joinToString(" · "),
-                                detail = status,
-                                active = update.streaming || session.unread,
-                                onClick = if (connected && update.kind == null) ({ onSelectSession(session) }) else null
-                            )
-                        }
+                item { ActivityFilters(filter) { filter = it } }
+                val groups = directory.activity.activityGroups(filter)
+                if (groups.isEmpty()) item { PanelHeading("No recent activity here") }
+                groups.forEach { (title, group) ->
+                    item { PanelHeading(if (title == "Recent") title else "$title · ${group.size}") }
+                    items(group, key = { "session:${it.session.key}" }) { update ->
+                        ActivityRow(update, connected) { onSelectSession(update.session) }
                     }
                 }
             }
@@ -199,4 +195,4 @@ private fun OpenClawSession.updateTime() = updatedAtMs.takeIf { it > 0L }?.let {
     DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))
 }
 
-internal fun OpenClawSession.displayTitle() = visibleLabel() ?: updateTime() ?: "Conversation"
+internal fun OpenClawSession.displayTitle() = topic.ifBlank { null } ?: visibleLabel() ?: updateTime() ?: "Conversation"

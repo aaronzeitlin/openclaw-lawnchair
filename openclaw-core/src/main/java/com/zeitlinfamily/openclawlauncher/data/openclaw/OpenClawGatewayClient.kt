@@ -103,7 +103,9 @@ class OpenClawGatewayClient(
                 sessionId = "demo-rosie-1",
                 agentId = "household-group",
                 label = "Dinners & groceries",
-                updatedAtMs = System.currentTimeMillis() - 900_000L
+                updatedAtMs = System.currentTimeMillis() - 900_000L,
+                unread = true,
+                preview = "What should we add to the grocery list?"
             ),
             OpenClawSession(
                 key = "demo:resident-owner-forge:main",
@@ -111,6 +113,19 @@ class OpenClawGatewayClient(
                 agentId = "resident-owner-forge",
                 label = "Lab health check",
                 updatedAtMs = System.currentTimeMillis() - 3_600_000L
+            ),
+            OpenClawSession(
+                key = "agent:resident-owner-forge:cron:preview",
+                agentId = "resident-owner-forge",
+                label = "Automation: resident-owner-forge",
+                topic = "Daily lab health report",
+                updatedAtMs = System.currentTimeMillis() - 2_400_000L
+            ),
+            OpenClawSession(
+                key = "agent:owner:subagent:preview",
+                agentId = "owner",
+                label = "Subagent: Gather calendar updates",
+                updatedAtMs = System.currentTimeMillis() - 7_200_000L
             )
         )
         _sessions.value = demoSessions
@@ -133,7 +148,7 @@ class OpenClawGatewayClient(
                     id = "demo-report",
                     role = MessageRole.ASSISTANT,
                     text = "I can check two things for you:\n\n- **Network** — Can the phone reach the lab?\n" +
-                        "- **Home Assistant** — Are devices reporting fresh state?\n\n" +
+                        "- [**Home Assistant**](https://www.home-assistant.io/docs/) — Are devices reporting fresh state?\n\n" +
                         "*Preview only.* No live checks were run."
                 )
             ),
@@ -141,7 +156,7 @@ class OpenClawGatewayClient(
                 OpenClawMessage(
                     id = "demo-2",
                     role = MessageRole.ASSISTANT,
-                    text = "Rosie here! Once connected, I can check Home Assistant status, weekly dinner menus, groceries, and household tasks."
+                    text = "What should we add to the grocery list?"
                 )
             )
         )
@@ -327,6 +342,8 @@ class OpenClawGatewayClient(
                         refreshAgents()
                         refreshSessions()
                         refreshPendingApprovals()
+                        // Metadata only. Unsupported gateways still refresh via sessions.list.
+                        rpc("sessions.subscribe", buildJsonObject { put("includeMessageBodies", false) })
                     }
                 } else {
                     val error = frame["error"] as? JsonObject
@@ -400,6 +417,22 @@ class OpenClawGatewayClient(
 
     private fun handleGatewayEvent(event: String, payload: JsonObject) {
         when (event) {
+            "sessions.changed" -> {
+                if (payload.string("reason") != "chat.title") return
+                val snapshot = payload["session"] as? JsonObject
+                val key = payload.string("sessionKey") ?: snapshot?.string("key") ?: return
+                val id = payload.string("sessionId") ?: snapshot?.string("sessionId")
+                val name = snapshot?.string("displayName") ?: payload.string("displayName") ?: return
+                if (name.isBlank()) return
+                _sessions.update { rows ->
+                    rows.map { session ->
+                        if (session.key != key || (id != null && session.sessionId.isNotBlank() && id != session.sessionId) ||
+                            session.isBackgroundSession
+                        ) session else session.copy(topic = name.take(240))
+                    }
+                }
+                return
+            }
             "exec.approval.requested", "plugin.approval.requested", "openclaw.approval.requested" -> {
                 val kind = when (event) {
                     "plugin.approval.requested" -> "plugin"
@@ -537,25 +570,43 @@ class OpenClawGatewayClient(
         }
     }
 
-    suspend fun refreshSessions(): Result<List<OpenClawSession>> {
+    suspend fun refreshSessions(includePreviews: Boolean = false): Result<List<OpenClawSession>> {
         if (_connectionState.value.isDemoMode) return Result.success(_sessions.value)
-        return rpc("sessions.list", buildJsonObject { put("limit", 40) }).map { payload ->
+        // Ask for summaries only when Activity opens. No per-session history requests.
+        val basic = buildJsonObject { put("limit", 40) }
+        val params = if (!includePreviews) basic else buildJsonObject {
+            put("limit", 40)
+            put("includeDerivedTitles", true)
+            put("includeLastMessage", true)
+        }
+        val response = rpc("sessions.list", params)
+        val error = response.exceptionOrNull()?.message.orEmpty()
+        val unsupported = error.contains("invalid params", true) || error.contains("unexpected property", true) ||
+            error.contains("invalid sessions.list params", true)
+        val sessions = if (includePreviews && unsupported) rpc("sessions.list", basic) else response
+        return sessions.map { payload ->
             val arr = payload["sessions"]?.jsonArray ?: JsonArray(emptyList())
             val parsed = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val key = obj["key"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val dashboard = key.contains(":dashboard:")
                 OpenClawSession(
                     key = key,
                     sessionId = obj["sessionId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     agentId = obj["agentId"]?.jsonPrimitive?.contentOrNull
                         ?: key.substringAfter("agent:", "").substringBefore(':', "owner"),
-                    label = obj["label"]?.jsonPrimitive?.contentOrNull
-                        ?: obj["title"]?.jsonPrimitive?.contentOrNull
-                        ?: "",
+                    label = obj.string("label").orEmpty(),
                     updatedAtMs = obj["updatedAtMs"]?.jsonPrimitive?.longOrNull
                         ?: obj["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
                     unread = obj["unread"]?.jsonPrimitive?.booleanOrNull == true,
-                    pinned = obj["pinned"]?.jsonPrimitive?.booleanOrNull == true
+                    pinned = obj["pinned"]?.jsonPrimitive?.booleanOrNull == true,
+                    topic = listOfNotNull(
+                        obj.string("autoLabel"),
+                        if (dashboard) obj.string("displayName") else null,
+                        obj.string("derivedTitle"),
+                        obj.string("title")
+                    ).firstOrNull { it.isNotBlank() }.orEmpty().take(240),
+                    preview = obj.string("lastMessagePreview").orEmpty().take(480)
                 )
             }
             _sessions.value = parsed
@@ -620,7 +671,7 @@ class OpenClawGatewayClient(
 
         val targetKey = sessionKey ?: run {
             val existing = _sessions.value.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }
-            existing?.key ?: createSession(agentId, trimmed.take(36)).getOrElse {
+            existing?.key ?: createSession(agentId).getOrElse {
                 return Result.failure(it)
             }.key
         }

@@ -575,7 +575,7 @@ class OpenClawRuntime private constructor(
     }
 
     fun refreshActivity() {
-        scope.launch { openClaw.refreshSessions() }
+        scope.launch { openClaw.refreshSessions(includePreviews = true) }
         scope.launch { openClaw.refreshPendingApprovals() }
     }
 
