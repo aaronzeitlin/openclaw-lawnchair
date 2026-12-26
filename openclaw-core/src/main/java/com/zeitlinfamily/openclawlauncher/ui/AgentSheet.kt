@@ -2,7 +2,9 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Search
@@ -37,8 +40,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
@@ -59,6 +67,7 @@ internal fun AgentPanelButton(
     icon: ImageVector,
     accent: Color,
     modifier: Modifier,
+    count: Int = 0,
     onClick: () -> Unit
 ) {
     Surface(
@@ -68,13 +77,40 @@ internal fun AgentPanelButton(
         color = LauncherColors.Surface,
         border = BorderStroke(1.dp, LauncherColors.Border)
     ) {
-        Row(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        BoxWithConstraints(
+            Modifier.padding(horizontal = 6.dp).heightIn(min = 48.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Text(label, color = accent, style = MaterialTheme.typography.labelLarge)
+            // The Latest and New chat actions can leave little room for labels.
+            // Remove decorative icons before reducing the text to fit.
+            val style = MaterialTheme.typography.labelLarge
+            val title = if (count > 0) "$label ($count)" else label
+            val measure = rememberTextMeasurer()
+            val labelWidth = measure.measure(title, style, maxLines = 1).size.width
+            val iconWidth = with(LocalDensity.current) { 24.dp.roundToPx() }
+            val fitsIcon = labelWidth + iconWidth <= constraints.maxWidth
+            val compact = count > 0 && labelWidth > constraints.maxWidth &&
+                measure.measure(title, style.copy(fontSize = 9.sp), maxLines = 1).size.width > constraints.maxWidth
+            Row(
+                modifier = if (compact) Modifier.clearAndSetSemantics { contentDescription = title } else Modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (compact || fitsIcon) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    when {
+                        !compact -> title
+                        count > 99 -> "99+"
+                        else -> count.toString()
+                    },
+                    color = accent,
+                    style = style,
+                    maxLines = 1,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = style.fontSize)
+                )
+            }
         }
     }
 }
@@ -149,7 +185,9 @@ internal fun AgentSheetContent(
                         onValueChange = { query = it },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        placeholder = { Text("Search activity") },
+                        placeholder = {
+                            Text(if (LocalDensity.current.fontScale > 1.5f) "Search" else "Search activity", maxLines = 1)
+                        },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
