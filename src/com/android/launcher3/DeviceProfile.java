@@ -224,6 +224,7 @@ public class DeviceProfile {
     /** Number of horizontally scrollable dock pages (1 = classic single dock). */
     public int numHotseatPages;
     public int hotseatCellHeightPx;
+    public int hotseatIconSizePx;
     private int mHotseatColumnSpan;
     private int mHotseatWidthPx; // not used in vertical bar layout
     // In portrait: size = height, in landscape: size = width
@@ -664,6 +665,9 @@ public class DeviceProfile {
                     responsiveAspectRatio,
                     mResponsiveAllAppsHeightSpec.getAvailableSpace(),
                     mResponsiveWorkspaceCellSpec);
+            mResponsiveAllAppsCellSpec = preferenceManager2.getIconSizing().drawerSpec(
+                    mResponsiveAllAppsCellSpec, PreferenceCacheExtensionsKt.firstCached(
+                            preferenceManager2.getDrawerIconSizeFactor()));
         }
 
         desiredWorkspaceHorizontalMarginPx = getHorizontalMarginPx(inv, res);
@@ -895,7 +899,9 @@ public class DeviceProfile {
     }
 
     /** Updates hotseatCellHeightPx and hotseatBarSizePx */
-    private void updateHotseatSizes(int hotseatIconSizePx) {
+    private void updateHotseatSizes(int workspaceIconSizePx) {
+        hotseatIconSizePx = preferenceManager2.getIconSizing().dockSizePx(workspaceIconSizePx,
+                PreferenceCacheExtensionsKt.firstCached(preferenceManager2.getHomeIconSizeFactor()));
         int iconTextHeight = Utilities.calculateTextHeight(iconTextSizePx);
         boolean isLabelInDock = PreferenceCacheExtensionsKt.firstCached(preferenceManager2.getEnableLabelInDock());
         HotseatMode hotseatMode = PreferenceCacheExtensionsKt.firstCached(preferenceManager2.getHotseatMode());
@@ -2194,7 +2200,7 @@ public class DeviceProfile {
             case CellLayout.HOTSEAT:
                 // The hotseat is the only container where the cell height is going to be
                 // different from the content within that cell.
-                return iconSizePx;
+                return hotseatIconSizePx;
             default:
                 // ??
                 return 0;

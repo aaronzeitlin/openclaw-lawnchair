@@ -3,7 +3,6 @@ package app.lawnchair.nexuslauncher
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.content.Intent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -13,14 +12,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import app.lawnchair.LawnchairLauncher
-import app.lawnchair.ui.preferences.PreferenceActivity
-import app.lawnchair.ui.preferences.navigation.OpenClaw
 import com.android.launcher3.InsettableFrameLayout
 import com.android.launcher3.Utilities
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayCallbacks
 import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverlayTouchProxy
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
+import com.zeitlinfamily.openclawlauncher.ui.DeckBackDispatcher
 import com.zeitlinfamily.openclawlauncher.ui.DeckMotion
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawRightDeckScreen
 import java.io.PrintWriter
@@ -34,6 +32,7 @@ class OpenClawRightOverlayManager(
     private val launcher: LawnchairLauncher,
 ) : LauncherOverlayTouchProxy {
 
+    private val backDispatcher = DeckBackDispatcher()
     private var overlayView: ComposeView? = null
     private var callbacks: LauncherOverlayCallbacks? = null
     private var currentProgress: Float = 0f
@@ -51,6 +50,10 @@ class OpenClawRightOverlayManager(
 
     val isVisible: Boolean
         get() = currentProgress > 0.05f
+
+    fun onBack() {
+        if (!backDispatcher.dispatchBack()) hideOverlay(true)
+    }
 
     private fun overlayWidthPx(): Float {
         val w = overlayView?.width?.takeIf { it > 0 }
@@ -73,7 +76,7 @@ class OpenClawRightOverlayManager(
                     runtime = runtime,
                     isOverlayVisible = contentVisible,
                     canAcceptShellRequest = launcher::hasWindowFocus,
-                    onCloseOverlay = { hideOverlay(true) },
+                    backDispatcher = backDispatcher,
                     onInteractiveDismissDrag = { deltaPx ->
                         // Positive deltaPx = dragging right (dismissing right overlay back to Home)
                         val width = overlayWidthPx()
@@ -85,10 +88,6 @@ class OpenClawRightOverlayManager(
                         val outwardVelocity = velocityPxPerSec
                         val dismiss = DeckMotion.shouldDismiss(currentProgress, outwardVelocity)
                         animateTo(if (dismiss) 0f else 1f, DEFAULT_ANIM_DURATION_MS, outwardVelocity)
-                    },
-                    onOpenSettings = {
-                        hideOverlay(false)
-                        launcher.startActivity(PreferenceActivity.createIntent(launcher, OpenClaw))
                     },
                 )
             }

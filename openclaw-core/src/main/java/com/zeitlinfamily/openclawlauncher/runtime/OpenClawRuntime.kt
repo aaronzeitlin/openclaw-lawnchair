@@ -596,10 +596,24 @@ class OpenClawRuntime private constructor(
         }
     }
 
+    // Back to an unsent draft must restore the null key, even if a new chat now exists.
+    fun restoreDraft(agentId: String) {
+        _selectedAgentId.value = agentId
+        _activeSessionKey.value = null
+    }
+
     fun selectSession(session: OpenClawSession) {
         _selectedAgentId.value = session.agentId
         _activeSessionKey.value = session.key
         scope.launch { openClaw.loadHistory(session.key) }
+    }
+
+    fun renameSession(session: OpenClawSession, title: String) {
+        scope.launch {
+            openClaw.renameSession(session, title).onFailure {
+                showBanner("Rename failed. Check your connection or try a different title.")
+            }
+        }
     }
 
     fun startNewSession(agentId: String = _selectedAgentId.value) {

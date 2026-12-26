@@ -1,6 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.data.openclaw
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -16,6 +18,35 @@ import org.junit.Test
 
 class OpenClawGatewayClientTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test fun freshDraftCreatesItsOwnConversationEvenIfAnotherIsAvailable() = runBlocking {
+        val client = OpenClawGatewayClient()
+        client.enableDemoMode()
+        val existing = client.sessions.value.map { it.key }
+        val target = client.sendMessage("owner", null, "Fresh draft").getOrThrow()
+        assertTrue(target !in existing)
+        assertEquals("Fresh draft", client.messagesBySession.value.getValue(target).first().text)
+        client.disconnect()
+    }
+
+    @Test
+    fun webAndLauncherUseTheSameTitleAndHandleManualRenameAndClear() {
+        fun row(s: String) = json.parseToJsonElement(s).jsonObject
+        val name = row("""{"autoLabel":"old","displayName":"Trip ideas","derivedTitle":"first line"}""")
+        assertEquals("Trip ideas", name.sessionTopic(true))
+        assertEquals("old", name.sessionTopic(false))
+        val session = OpenClawSession("agent:owner:dashboard:a", "id", "owner", topic = "Trip ideas", updatedAtMs = 9)
+        fun event(fields: String) = row("""{"sessionKey":"${session.key}","sessionId":"id","reason":"patch",$fields}""")
+        val latest = session.withTitleEvent(event("\"updatedAt\":12,\"label\":\"New name\""))
+        assertEquals(12L, latest.updatedAtMs)
+        assertEquals(latest, latest.withTitleEvent(event("\"updatedAt\":10,\"label\":\"Stale\"")))
+        val renamed = session.withTitleEvent(event(""""label":"Hiking","displayName":"Hiking""""))
+        assertEquals("Hiking", renamed.label)
+        assertEquals(renamed, renamed.withTitleEvent(event(""""pinned":true""")))
+        assertEquals(renamed, renamed.withTitleEvent(event(""""updatedAt":7,"label":"stale"""")))
+        assertEquals(session, renamed.withTitleEvent(event(""""label":null,"displayName":"Trip ideas"""")))
+        assertEquals(session, session.withTitleEvent(row("""{"sessionKey":"other","label":"wrong"}""")))
+    }
 
     @Test
     fun normalizesWebSocketUrls() {
@@ -56,6 +87,53 @@ class OpenClawGatewayClientTest {
         assertEquals("household-group", HouseholdRoster.matchByHandleOrId("@rosie", agents)?.id)
         assertEquals("resident-owner-forge", HouseholdRoster.matchByHandleOrId("moltar", agents)?.id)
         assertEquals("resident-owner-advisor", HouseholdRoster.matchByHandleOrId("@burns", agents)?.id)
+    }
+
+    @Test fun webChatsCreatedWhileListingTriggerATrailingRead() = runBlocking {
+        val client = OpenClawGatewayClient()
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                var subscribed = false
+                var reads = 0
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"event","event":"connect.challenge","payload":{}}""")
+                }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                }
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val frame = json.parseToJsonElement(text).jsonObject
+                    val id = frame["id"]
+                    val payload = when (frame.string("method")) {
+                        "sessions.subscribe" -> {
+                            subscribed = true
+                            """{"subscribed":true}"""
+                        }
+                        "sessions.list" -> {
+                            check(subscribed)
+                            reads++
+                            if (reads <= 2) {
+                                webSocket.send("""{"type":"event","event":"sessions.changed","payload":{"sessionKey":"agent:owner:dashboard:$reads","reason":"create"}}""")
+                            }
+                            val rows = (1 until reads).joinToString(",") {
+                                """{"key":"agent:owner:dashboard:$it","displayName":"Web $it","sessionId":"id$it"}"""
+                            }
+                            """{"sessions":[$rows]}"""
+                        }
+                        else -> "{}"
+                    }
+                    webSocket.send("""{"type":"res","id":$id,"ok":true,"payload":$payload}""")
+                }
+            }))
+            server.start()
+            try {
+                client.connect(server.url("/").toString(), OpenClawAuthMode.TOKEN, "fixture")
+                val chats = withTimeout(5000) { client.sessions.first { it.size == 2 } }
+                assertEquals(listOf("Web 1", "Web 2"), chats.map { it.topic })
+            } finally {
+                client.disconnect()
+            }
+        }
     }
 
     @Test
@@ -106,6 +184,14 @@ class OpenClawGatewayClientTest {
                         "sessions.create" -> {
                             assertTrue("label" !in frame["params"]!!.jsonObject)
                             webSocket.send("""{"type":"res","id":"$id","ok":true,"payload":{"key":"agent:owner:dashboard:test","sessionId":"active"}}""")
+                        }
+                        "sessions.patch" -> {
+                            val patch = frame["params"]!!.jsonObject
+                            assertEquals(setOf("key", "expectedSessionId", "label"), patch.keys)
+                            assertEquals("active", patch["expectedSessionId"]!!.jsonPrimitive.content)
+                            assertEquals("agent:owner:dashboard:test", patch["key"]!!.jsonPrimitive.content)
+                            val denied = patch["label"]!!.jsonPrimitive.content == "Duplicate"
+                            webSocket.send("""{"type":"res","id":"$id","ok":${!denied},"payload":{}}""")
                         }
                         "exec.approval.list" -> webSocket.send(
                             """{"type":"res","id":"$id","ok":true,"payload":{"approvals":[]}}"""
@@ -162,6 +248,12 @@ class OpenClawGatewayClientTest {
             delay(150)
 
             assertEquals("Architecture review", client.sessions.value.single { it.key == created.key }.topic)
+            assertTrue(client.renameSession(created.copy(sessionId = "stale"), "Wrong").isFailure)
+            assertTrue(client.renameSession(summary, "Wrong").isFailure)
+            assertTrue(client.renameSession(created, "Duplicate").isFailure)
+            assertEquals("", client.sessions.value.single { it.key == created.key }.label)
+            client.renameSession(created, "Quarterly plan").getOrThrow()
+            assertEquals("Quarterly plan", client.sessions.value.single { it.key == created.key }.label)
             val msgs = client.messagesBySession.value["agent:owner:main"].orEmpty()
             assertEquals(3, msgs.size)
             assertEquals(MessageRole.TOOL, msgs[1].role)

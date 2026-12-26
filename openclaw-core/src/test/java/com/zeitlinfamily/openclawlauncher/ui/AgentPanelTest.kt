@@ -29,7 +29,7 @@ class AgentPanelTest {
 
     @Test fun scheduledSessionsAreNeverChatRecipients() {
         val sessions = listOf(cron, regular)
-        assertEquals(regular.key, resolveChatTarget("hello", "owner", null, agents, sessions)?.sessionKey)
+        assertEquals(regular.key, resolveChatTarget("@ghost hello", "household-group", null, agents, sessions)?.sessionKey)
         assertNull(resolveChatTarget("hello", "owner", cron.key, agents, sessions))
         assertNull(resolveChatTarget("@owner-email hello", "owner", regular.key, agents, sessions))
     }
@@ -68,10 +68,13 @@ class AgentPanelTest {
         val latest = first + user("Now plan the weekend hike") + user("yes") +
             OpenClawMessage("tools", MessageRole.TOOL, "internal") +
             OpenClawMessage("answer", MessageRole.ASSISTANT, "I can look up trail conditions.")
-        val evolved = session.forDisplay(latest)
+        assertEquals(session.topic, session.forDisplay(latest).topic)
+        val evolved = regular.forDisplay(latest)
         assertEquals("Plan the weekend hike", evolved.topic)
         assertEquals(session.key, evolved.key)
         assertEquals("Pinned title", session.copy(label = "Pinned title").forDisplay(latest).topic)
         assertEquals("Civic Sound architecture review", session.topic)
+        val web = session.copy(key = "agent:owner:dashboard:abc", label = "Main")
+        assertEquals("Main", web.forDisplay(latest).topic)
     }
 }

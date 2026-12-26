@@ -3,7 +3,6 @@ package app.lawnchair.nexuslauncher
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.content.Intent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -12,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import app.lawnchair.LawnchairLauncher
 import app.lawnchair.preferences2.PreferenceManager2
-import app.lawnchair.ui.preferences.PreferenceActivity
-import app.lawnchair.ui.preferences.navigation.OpenClaw
 import app.lawnchair.utility.NativeUtilityPlatformBridge
 import app.lawnchair.utility.NativeUtilityRegistry
 import com.android.launcher3.InsettableFrameLayout
@@ -26,6 +23,7 @@ import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverla
 import com.patrykmichalik.opto.core.firstBlocking
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
+import com.zeitlinfamily.openclawlauncher.ui.DeckBackDispatcher
 import com.zeitlinfamily.openclawlauncher.ui.DeckMotion
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawMinusOneScreen
 import com.zeitlinfamily.openclawlauncher.ui.QuickUtilityAction
@@ -41,12 +39,17 @@ class OpenClawOverlayManager(
     LauncherOverlay,
     LauncherOverlayTouchProxy {
 
+    private val backDispatcher = DeckBackDispatcher()
     private var overlayView: ComposeView? = null
     private var callbacks: LauncherOverlayCallbacks? = null
     private var currentProgress: Float = 0f
     private var lastFlingVelocity: Float = 0f
     private var animator: ValueAnimator? = null
     private var isAttachedToLauncher: Boolean = false
+    private val contentVisible = mutableStateOf(false)
+    val isVisible: Boolean
+        get() = contentVisible.value
+
     private val quickUtilitiesState = mutableStateOf<List<QuickUtilityAction>>(emptyList())
 
     private val rootLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -55,6 +58,10 @@ class OpenClawOverlayManager(
 
     private val isRtl: Boolean
         get() = Utilities.isRtl(launcher.resources)
+
+    fun onBack() {
+        if (!backDispatcher.dispatchBack()) hideOverlay(true)
+    }
 
     private fun overlayWidthPx(): Float {
         val w = overlayView?.width?.takeIf { it > 0 }
@@ -76,7 +83,8 @@ class OpenClawOverlayManager(
             setContent {
                 OpenClawMinusOneScreen(
                     runtime = runtime,
-                    onCloseOverlay = { hideOverlay(true) },
+                    isOverlayVisible = contentVisible.value,
+                    backDispatcher = backDispatcher,
                     onInteractiveDismissDrag = { deltaPx ->
                         // Negative deltaPx = dragging left (dismissing -1 back to Home)
                         val width = overlayWidthPx()
@@ -88,10 +96,6 @@ class OpenClawOverlayManager(
                         val outwardVelocity = -velocityPxPerSec
                         val dismiss = DeckMotion.shouldDismiss(currentProgress, outwardVelocity)
                         animateTo(if (dismiss) 0f else 1f, DEFAULT_ANIM_DURATION_MS, outwardVelocity)
-                    },
-                    onOpenSettings = {
-                        hideOverlay(false)
-                        launcher.startActivity(PreferenceActivity.createIntent(launcher, OpenClaw))
                     },
                     onVoiceInput = launcher::startOpenClawVoiceInput,
                     quickUtilities = quickUtilitiesState.value,
@@ -149,6 +153,7 @@ class OpenClawOverlayManager(
             launcher.dragLayer?.translationX = 0f
         }
         currentProgress = 0f
+        contentVisible.value = false
     }
 
     private fun cancelAnimator() {
@@ -162,6 +167,7 @@ class OpenClawOverlayManager(
         val wasVisible = previousProgress > 0.05f
         val isNowVisible = clamped > 0.05f
         currentProgress = clamped
+        contentVisible.value = isNowVisible
         val rtl = rtlOverride ?: isRtl
         val sign = if (rtl) 1f else -1f
         val width = overlayWidthPx()

@@ -4,6 +4,7 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isToolPreview
 
 private val internalId = Regex("""(?i)(?:\bagent:|\bresident-(?:owner|parent)-|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)""")
@@ -48,10 +49,10 @@ private fun String.shortTitle(): String {
 private fun String.topicTerms(): Set<String> =
     lowercase().split(spaces).map { it.trim('.', ',', '?', '!') }.filter { it.length >= 2 && it !in filler }.toSet()
 
-// Keep the native title until the user introduces a different subject. Only look at
+// Offline demos and older gateways without native titles get a fallback. Only look at
 // user turns, so acknowledgements, model responses and tools cannot rename chats.
-private fun OpenClawSession.promptTitle(messages: List<OpenClawMessage>, generated: String?): String? {
-    var title = generated
+private fun OpenClawSession.promptTitle(messages: List<OpenClawMessage>): String? {
+    var title: String? = null
     var terms = emptySet<String>()
     for (message in messages) {
         if (message.role != MessageRole.USER) continue
@@ -76,10 +77,13 @@ internal fun OpenClawSession.forDisplay(messages: List<OpenClawMessage>): OpenCl
     val last = messages.lastOrNull { it.role == MessageRole.ASSISTANT || it.role == MessageRole.USER }
     val current = last?.takeIf { it.timestampMs >= updatedAtMs }?.let { clean(it.text) }
     val summary = current ?: clean(preview) ?: last?.let { clean(it.text) }
-    val manual = visibleLabel()
-    val generated = clean(topic)?.takeUnless { it.lowercase() in placeholders }
-    val prompt = if (!isBackgroundSession && manual == null) promptTitle(messages, generated) else null
-    val title = manual ?: prompt ?: generated ?: summary?.takeIf { it.topicTerms().size >= 2 }
+    val shared = if (isDashboardChat) {
+        label.ifBlank { topic }.takeIf { it.isNotBlank() }
+    } else {
+        visibleLabel() ?: clean(topic)?.takeUnless { it.lowercase() in placeholders }
+    }
+    val title = shared ?: (if (isBackgroundSession) null else promptTitle(messages))
+        ?: summary?.takeIf { it.topicTerms().size >= 2 }
     return copy(
         topic = title?.shortTitle().orEmpty(),
         preview = summary?.takeUnless { it == title }.orEmpty(),

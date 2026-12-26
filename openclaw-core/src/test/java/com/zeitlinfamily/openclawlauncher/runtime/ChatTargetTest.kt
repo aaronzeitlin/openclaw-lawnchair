@@ -19,6 +19,11 @@ class ChatTargetTest {
         assertEquals(ChatTarget("household-group", "family", "test"), resolve("@rosie test"))
     }
 
+    @Test fun restoredDraftDoesNotAttachToAThreadOpenedInTheMeantime() {
+        assertEquals(ChatTarget("owner", null, "draft"),
+            resolveChatTarget("draft", "owner", null, HouseholdRoster.defaultAgents, sessions))
+    }
+
     @Test fun newRecipientNeverInheritsOldSession() {
         assertEquals(ChatTarget("resident-owner-forge", null, "test"), resolve("@moltar test"))
     }

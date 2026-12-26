@@ -73,6 +73,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun OpenClawScreen(
+    backDispatcher: DeckBackDispatcher,
+    isActive: Boolean,
     connection: GatewayConnectionState,
     agents: List<OpenClawAgent>,
     selectedAgentId: String,
@@ -84,6 +86,7 @@ fun OpenClawScreen(
     onResolveApproval: (ExecApprovalRequest, ExecApprovalDecision) -> Unit = { _, _ -> },
     onSelectAgent: (String) -> Unit,
     onSelectSession: (OpenClawSession) -> Unit,
+    onRestoreDraft: (String) -> Unit,
     onNewSession: () -> Unit,
     onSendMessage: (String, (Boolean) -> Unit) -> Unit,
     onAbort: () -> Unit,
@@ -110,7 +113,28 @@ fun OpenClawScreen(
     val connected = connection.status == GatewayConnectionStatus.CONNECTED
     val canChat = connected && currentAgent != null && !currentAgent.isWorker
     val canSend = canChat && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
-    var panel by remember(connection.isDemoMode) { mutableStateOf<AgentSheet?>(null) }
+    var panel by remember(connection.isDemoMode, isActive) { mutableStateOf<AgentSheet?>(null) }
+    val history = remember(connection.isDemoMode, isActive) { ConversationHistory() }
+    fun openSession(session: OpenClawSession) {
+        history.push(conversation)
+        onSelectSession(session)
+    }
+
+    DeckBackHandler(backDispatcher) {
+        if (!isActive) return@DeckBackHandler false
+        if (panel != null) {
+            panel = null
+            return@DeckBackHandler true
+        }
+        val (agentId, key) = history.pop(conversation) { (agent, session) ->
+            if (session == null) agents.any { it.id == agent }
+            else sessions.any { it.key == session && it.agentId == agent }
+        } ?: return@DeckBackHandler false
+        if (key == null) onRestoreDraft(agentId)
+        else onSelectSession(sessions.first { it.key == key && it.agentId == agentId })
+        true
+    }
+
     val directory = remember(agents, sessions, streamingSessionKeys, connected) {
         buildAgentPanel(agents, sessions, if (connected) streamingSessionKeys else emptySet())
     }
@@ -135,8 +159,15 @@ fun OpenClawScreen(
             connection = connection,
             approvals = approvals,
             onDismiss = { panel = null },
-            onSelectAgent = { panel = null; onSelectAgent(it) },
-            onSelectSession = { panel = null; onSelectSession(it) },
+            onSelectAgent = {
+                panel = null
+                history.push(conversation)
+                onSelectAgent(it)
+            },
+            onSelectSession = {
+                panel = null
+                openSession(it)
+            },
             onResolveApproval = { approval, decision ->
                 if (connected && (approval.expiresAtMs <= 0L || approval.expiresAtMs > System.currentTimeMillis())) {
                     onResolveApproval(approval, decision)
@@ -252,7 +283,7 @@ fun OpenClawScreen(
                             1.dp,
                             if (active) LauncherColors.OpenClawCyan.copy(alpha = 0.5f) else LauncherColors.Border
                         ),
-                        modifier = Modifier.clickable(enabled = connected) { onSelectSession(session) }
+                        modifier = Modifier.clickable(enabled = connected) { openSession(session) }
                     ) {
                         Text(
                             text = session.displayTitle(),
@@ -288,7 +319,13 @@ fun OpenClawScreen(
                     Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
                 }
             }
-            IconButton(onClick = onNewSession, enabled = canChat) {
+            IconButton(
+                onClick = {
+                    history.push(conversation)
+                    onNewSession()
+                },
+                enabled = canChat
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.AddComment,
                     contentDescription = "New conversation",

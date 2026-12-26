@@ -195,7 +195,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
 
     private boolean mLayoutHorizontal;
     private final boolean mIsRtl;
-    private final int mIconSize;
+    private int mIconSize;
 
     @ViewDebug.ExportedProperty(category = "launcher")
     private boolean mHideBadge = false;
@@ -1209,6 +1209,17 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         return mDisplay == DISPLAY_WORKSPACE && shouldTextBeVisible()
                 && PillColorProvider.getInstance(getContext()).isMatchaEnabled()
                 && enableContrastTiles();
+    }
+
+    /** A dragged shortcut can move between Home and the dock without being reinflated. */
+    void setInHotseat(boolean inHotseat) {
+        if (mDisplay != DISPLAY_WORKSPACE
+                || mDeviceProfile.hotseatIconSizePx == mDeviceProfile.iconSizePx) return;
+        int size = inHotseat ? mDeviceProfile.hotseatIconSizePx : mDeviceProfile.iconSizePx;
+        if (mIconSize == size) return;
+        mIconSize = size;
+        applyCompoundDrawables(getIconOrTransparentColor());
+        requestLayout();
     }
 
     public void setTextVisibility(boolean visible) {

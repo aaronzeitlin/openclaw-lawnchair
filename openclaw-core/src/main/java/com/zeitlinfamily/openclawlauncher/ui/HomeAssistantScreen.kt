@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,13 +27,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -49,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,8 +84,7 @@ fun HomeAssistantScreen(
     connection: HaConnectionState,
     homeAssistantUrl: String,
     onLivingRoomTvPower: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onCloseOverlay: () -> Unit,
+    isActive: Boolean,
     summary: HomeSummary,
     entities: Map<String, HaEntity>,
     pinnedEntityIds: Set<String>,
@@ -103,7 +102,7 @@ fun HomeAssistantScreen(
     onShowToast: (String) -> Unit = {}
 ) {
     val dashboard = remember(entities, connection) { HomeAssistantDashboard(entities, connection) }
-    var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight) {
+    var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight, isActive) {
         mutableStateOf(false)
     }
     // Keep confirmation in the common path, including pinned and all-device tiles.
@@ -210,16 +209,10 @@ fun HomeAssistantScreen(
                 TextButton(onClick = onPreviewSignIn) {
                     Text("Sign in", color = LauncherColors.HomeEmerald)
                 }
-            } else {
+            } else if (connection.status == HaConnectionStatus.ERROR || connection.status == HaConnectionStatus.DISCONNECTED) {
                 IconButton(onClick = onReconnect) {
                     Icon(Icons.Rounded.Refresh, "Reconnect Home Assistant", tint = LauncherColors.TextSecondary)
                 }
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Rounded.Settings, "Settings", tint = LauncherColors.TextSecondary)
-            }
-            IconButton(onClick = onCloseOverlay) {
-                Icon(Icons.Rounded.Close, "Return to launcher", tint = LauncherColors.TextSecondary)
             }
         }
 
@@ -227,6 +220,7 @@ fun HomeAssistantScreen(
 
         // Entity / Todo List
         LazyColumn(
+            state = key(selectedFilter) { rememberLazyListState() },
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 12.dp)
