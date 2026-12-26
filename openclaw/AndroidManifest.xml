@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <queries>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
@@ -20,6 +22,15 @@
     </queries>
 
     <application>
+        <service
+            android:name="com.zeitlinfamily.openclawlauncher.data.tmux.SshSessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintain the user-initiated interactive SSH shell while switching apps, until the session ends" />
+        </service>
+
         <activity android:name="app.lawnchair.LawnchairLauncher">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

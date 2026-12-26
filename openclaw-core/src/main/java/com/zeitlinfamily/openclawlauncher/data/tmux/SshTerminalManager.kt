@@ -73,21 +73,36 @@ class SshTerminalManager(
         override fun logStackTrace(tag: String?, e: Exception?) = Unit
     }
 
-    val bridge: SshTerminalBridge = SshTerminalBridge(
+    private fun newBridge(generation: Long) = SshTerminalBridge(
         initialCols = lastCols,
         initialRows = lastRows,
-        onSendBytes = { bytes, offset, length -> handleLocalInput(bytes, offset, length) },
+        onSendBytes = { bytes, offset, length -> handleLocalInput(generation, bytes, offset, length) },
         client = defaultSessionClient
     )
 
-    val terminalSession: TerminalSession get() = bridge.session
+    private var bridge = newBridge(connectionGen.get())
+    private val _terminalSession = MutableStateFlow(bridge.session)
+    val terminalSession = _terminalSession.asStateFlow()
 
-    fun attachUiClient(client: TerminalSessionClient?) {
-        bridge.updateClient(client ?: defaultSessionClient)
+    // Input queues and their writer threads belong to one connection. A delayed write
+    // from a lost socket must never reach a shell opened by a later retry.
+    private fun replaceBridge(generation: Long): SshTerminalBridge {
+        val previous = bridge
+        bridge = newBridge(generation)
+        _terminalSession.value = bridge.session
+        previous.close()
+        return bridge
     }
+
+    private val binding = TerminalUiBinding<TerminalSessionClient> {
+        bridge.updateClient(it ?: defaultSessionClient)
+    }
+
+    fun attachUiClient(client: TerminalSessionClient) = binding.attach(client)
 
     fun enableDemoMode() {
         disconnect(clearStatus = false)
+        val bridge = replaceBridge(connectionGen.get())
         val target = _activeTarget.value
         val (user, host) = synchronized(lock) { sshUser to resolveHostLocked(target) }
         _connectionState.value = TerminalConnectionState(
@@ -97,7 +112,6 @@ class SshTerminalManager(
             target = target,
             isDemoMode = true
         )
-        bridge.clearScreen()
         bridge.appendLocalAnsi(
             "\u001B[36mOpenClaw Embedded Terminal\u001B[0m \u001B[90m(demo preview)\u001B[0m\n" +
                 "\u001B[32m$user@$host\u001B[0m:\u001B[34m~\u001B[0m$ ${target.startupCommand ?: "bash"}\n" +
@@ -124,6 +138,7 @@ class SshTerminalManager(
 
         if (!snapshot.hasCreds) {
             disconnect(clearStatus = false)
+            val bridge = replaceBridge(connectionGen.get())
             val target = _activeTarget.value
             val label = "${snapshot.user}@${target.overrideHost ?: snapshot.host}"
             _connectionState.value = TerminalConnectionState(
@@ -133,7 +148,6 @@ class SshTerminalManager(
                 target = target,
                 isDemoMode = false
             )
-            bridge.clearScreen()
             bridge.appendLocalAnsi(
                 "\u001B[33m[ssh]\u001B[0m Not configured for \u001B[1m$label\u001B[0m.\n" +
                     "\u001B[90mOpen Settings → Embedded Terminal (SSH) to add your Ed25519 private key or password.\u001B[0m\n"
@@ -231,13 +245,13 @@ class SshTerminalManager(
 
         disconnect(clearStatus = false)
         val myGen = connectionGen.incrementAndGet()
+        val bridge = replaceBridge(myGen)
         _connectionState.value = TerminalConnectionState(
             status = TerminalConnectionStatus.CONNECTING,
             detail = "Connecting to $hostLabel…",
             hostLabel = hostLabel,
             target = target
         )
-        bridge.clearScreen()
         if (passwordOverride == null) {
             bridge.appendLocalAnsi("\u001B[90m[ssh] Connecting to $hostLabel (${target.label})…\u001B[0m\n")
         }
@@ -300,8 +314,10 @@ class SshTerminalManager(
                         put("PreferredAuthentications", "publickey,keyboard-interactive,password")
                     }
                     setConfig(config)
-                    serverAliveInterval = 20_000
-                    serverAliveCountMax = 3
+                    // Keep the original TCP connection through short network handoffs.
+                    // Never replay credentials or commands into a replacement shell.
+                    serverAliveInterval = 15_000
+                    serverAliveCountMax = 12
                     connect(12_000)
                 }
                 attemptSession = session
@@ -346,7 +362,8 @@ class SshTerminalManager(
                 }
 
                 val buffer = ByteArray(4096)
-                while (isActive && connectionGen.get() == myGen && !channel.isClosed) {
+                // A closed channel may still have unread PTY output. Drain through EOF.
+                while (isActive && connectionGen.get() == myGen) {
                     val n = input.read(buffer)
                     if (n <= 0) break
                     if (connectionGen.get() == myGen) {
@@ -355,10 +372,15 @@ class SshTerminalManager(
                 }
 
                 if (isActive && connectionGen.get() == myGen) {
-                    bridge.appendLocalAnsi("\n\u001B[33m[ssh] Session closed.\u001B[0m\n")
+                    val exit = channel.exitStatus
+                    val detail = when {
+                        exit < 0 -> "SSH connection lost. Retry to open a new shell."
+                        exit == 0 -> "Session closed"
+                        else -> "Shell exited with status $exit"
+                    }
                     _connectionState.value = TerminalConnectionState(
                         status = TerminalConnectionStatus.DISCONNECTED,
-                        detail = "Session closed",
+                        detail = detail,
                         hostLabel = hostLabel,
                         target = target
                     )
@@ -440,14 +462,18 @@ class SshTerminalManager(
         }
     }
 
-    private fun handleLocalInput(bytes: ByteArray, offset: Int, length: Int) {
+    private fun handleLocalInput(generation: Long, bytes: ByteArray, offset: Int, length: Int) {
+        if (generation != connectionGen.get()) return
         if (_connectionState.value.isDemoMode) {
             val text = String(bytes, offset, length, Charsets.UTF_8)
             val echoed = text.replace("\r", "\n\u001B[33m[${_activeTarget.value.label}]\u001B[0m $ ")
             bridge.appendLocalAnsi(echoed)
             return
         }
-        val out = synchronized(lock) { remoteOut } ?: return
+        val out = synchronized(lock) {
+            if (generation != connectionGen.get()) return
+            remoteOut
+        } ?: return
         runCatching {
             out.write(bytes, offset, length)
             out.flush()

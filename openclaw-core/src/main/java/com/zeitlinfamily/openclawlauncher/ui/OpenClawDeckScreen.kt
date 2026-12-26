@@ -398,7 +398,6 @@ fun OpenClawRightDeckScreen(
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
     onOpenSettings: () -> Unit,
-    onVoiceAssist: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -409,7 +408,6 @@ fun OpenClawRightDeckScreen(
     val haEntities by runtime.haEntities.collectAsState()
     val haFilter by runtime.haFilter.collectAsState()
     val haTodoItems by runtime.haTodoItems.collectAsState()
-    val lastAssistResult by runtime.lastAssistResult.collectAsState()
     val statusBanner by runtime.statusBanner.collectAsState()
 
     val showSsh by runtime.showSshTerminal.collectAsState()
@@ -564,7 +562,6 @@ fun OpenClawRightDeckScreen(
                                 pinnedEntityIds = config.pinnedEntityIds.toSet(),
                                 selectedFilter = haFilter,
                                 todoItems = haTodoItems,
-                                lastAssistResult = lastAssistResult,
                                 onSelectFilter = runtime::setHaFilter,
                                 onToggleEntity = runtime::toggleHaEntity,
                                 onSetLightBrightness = runtime::setLightBrightness,
@@ -572,8 +569,6 @@ fun OpenClawRightDeckScreen(
                                 onTogglePin = runtime::togglePinnedEntity,
                                 onAddTodoItem = runtime::addTodoItem,
                                 onCompleteTodoItem = runtime::completeTodoItem,
-                                onSendAssist = runtime::sendHaAssist,
-                                onVoiceAssist = onVoiceAssist,
                                 onReconnect = runtime::reconnectHomeAssistant,
                                 onShowToast = runtime::showBanner
                             )
@@ -606,7 +601,7 @@ fun OpenClawRightDeckScreen(
                                 requestSsh(sshCommand)
                             }
                             TmuxScreen(
-                                terminalSession = ssh?.terminalSession ?: session,
+                                terminalSession = ssh?.terminalSession?.collectAsState()?.value ?: session,
                                 isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,
                                 isActivePage = isActive,
                                 onAttachSessionClient = if (ssh == null) runtime::attachTerminalUiClient else ssh::attachUiClient,

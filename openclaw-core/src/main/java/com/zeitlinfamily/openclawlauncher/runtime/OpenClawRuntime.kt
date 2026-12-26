@@ -5,13 +5,13 @@ import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.termux.terminal.TerminalSessionClient
 import com.zeitlinfamily.openclawlauncher.data.tmux.LocalTerminalManager
+import com.zeitlinfamily.openclawlauncher.data.tmux.SshSessionService
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshTerminalManager
 import com.zeitlinfamily.openclawlauncher.preferences.KeystoreSecretStore
 import android.content.Context
 import android.net.Uri
 import android.webkit.CookieManager
 import androidx.core.content.pm.PackageInfoCompat
-import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaAssistResult
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionState
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaEntity
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
@@ -62,11 +62,6 @@ enum class OpenClawDeckTab(val label: String) {
     TMUX("Terminal")
 }
 
-enum class CommandTarget {
-    OPENCLAW,
-    HOME_ASSISTANT
-}
-
 /**
  * Process-wide, ViewModel-free runtime for `:openclaw-core`.
  *
@@ -110,7 +105,6 @@ class OpenClawRuntime private constructor(
     val haEntities: StateFlow<Map<String, HaEntity>> = homeAssistant.entities
     val haSummary: StateFlow<HomeSummary> = homeAssistant.summary
     val haTodoItems: StateFlow<Map<String, List<HaTodoItem>>> = homeAssistant.todoItems
-    val lastAssistResult: StateFlow<HaAssistResult?> = homeAssistant.lastAssistResult
 
     val tmuxConnection: StateFlow<TmuxConnectionState> = tmux.connectionState
     val tmuxWindows: StateFlow<List<TmuxWindow>> = tmux.windows
@@ -131,6 +125,9 @@ class OpenClawRuntime private constructor(
         val terminal = sshTerminal ?: return
         _showSshTerminal.value = true
         terminal.connectWithPassword(host, user, password)
+        if (!SshSessionService.start(appContext)) {
+            showBanner("Android restricted background SSH. Keep Terminal open.")
+        }
         scope.launch {
             configRepository.applyPatch(OpenClawConfigPatch(lastSshCommand = command))
         }
@@ -622,19 +619,17 @@ class OpenClawRuntime private constructor(
      * Unified launcher command router:
      * - "/ha <cmd>" -> Home Assistant Assist
      * - "@<resident> <prompt>" -> OpenClaw resident chat
-     * - Otherwise routes to the chosen target (OpenClaw selected resident or HA Assist).
+     * - Otherwise routes to the selected OpenClaw resident.
      */
     fun submitCommand(
         rawInput: String,
-        defaultTarget: CommandTarget = CommandTarget.OPENCLAW,
         onComplete: (Boolean) -> Unit = {}
     ) {
         val text = rawInput.trim()
         if (text.isEmpty()) return onComplete(false)
 
-        val assist = text.startsWith("/ha ", ignoreCase = true)
-        if (assist || defaultTarget == CommandTarget.HOME_ASSISTANT) {
-            val command = if (assist) text.drop(4).trim() else text
+        if (text.startsWith("/ha ", ignoreCase = true)) {
+            val command = text.drop(4).trim()
             scope.launch {
                 homeAssistant.sendAssistCommand(command)
                     .onSuccess { showBanner("Assist: ${it.speech}") }
@@ -719,14 +714,6 @@ class OpenClawRuntime private constructor(
         scope.launch {
             homeAssistant.completeTodoItem(todoEntityId, itemSummary)
                 .onFailure { showBanner(it.message ?: "Failed to complete item") }
-        }
-    }
-
-    fun sendHaAssist(text: String) {
-        scope.launch {
-            homeAssistant.sendAssistCommand(text)
-                .onSuccess { showBanner("Assist: ${it.speech}") }
-                .onFailure { showBanner(it.message ?: "Home Assistant Assist failed") }
         }
     }
 
@@ -841,9 +828,8 @@ class OpenClawRuntime private constructor(
         _statusBanner.value = null
     }
 
-    fun attachTerminalUiClient(client: TerminalSessionClient?) {
-        localTerminal?.attachUiClient(client)
-    }
+    fun attachTerminalUiClient(client: TerminalSessionClient): () -> Unit =
+        localTerminal?.attachUiClient(client) ?: {}
 
     fun restartLocalTerminal() {
         localTerminal?.restartSession()

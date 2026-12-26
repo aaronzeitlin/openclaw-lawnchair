@@ -90,9 +90,6 @@ class OpenClawRightOverlayManager(
                         hideOverlay(false)
                         launcher.startActivity(PreferenceActivity.createIntent(launcher, OpenClaw))
                     },
-                    onVoiceAssist = {
-                        launcher.startOpenClawVoiceInput(LawnchairLauncher.OpenClawVoiceTarget.HOME_ASSISTANT)
-                    },
                 )
             }
         }

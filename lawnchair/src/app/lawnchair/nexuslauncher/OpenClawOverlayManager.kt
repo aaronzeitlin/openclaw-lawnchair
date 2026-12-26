@@ -93,9 +93,7 @@ class OpenClawOverlayManager(
                         hideOverlay(false)
                         launcher.startActivity(PreferenceActivity.createIntent(launcher, OpenClaw))
                     },
-                    onVoiceInput = {
-                        launcher.startOpenClawVoiceInput(LawnchairLauncher.OpenClawVoiceTarget.OPENCLAW)
-                    },
+                    onVoiceInput = launcher::startOpenClawVoiceInput,
                     quickUtilities = quickUtilitiesState.value,
                 )
             }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -81,7 +82,7 @@ internal fun TmuxScreen(
     terminalSession: TerminalSession,
     isRunning: Boolean,
     isActivePage: Boolean = true,
-    onAttachSessionClient: (TerminalSessionClient?) -> Unit,
+    onAttachSessionClient: (TerminalSessionClient) -> (() -> Unit),
     onRestartSession: (() -> Unit)?,
     onSendBytes: (ByteArray) -> Unit,
     onShowToast: (String) -> Unit,
@@ -101,7 +102,11 @@ internal fun TmuxScreen(
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val acceptsInput = isActivePage && isRunning && sshPrompt == null
-    val activeInput by rememberUpdatedState(acceptsInput)
+    var composing by remember(terminalSession, acceptsInput) { mutableStateOf(false) }
+    val directInput = acceptsInput && !composing
+    val activeInput by rememberUpdatedState(directInput)
+    val keyboardOpen by rememberUpdatedState(imeVisible)
+    val screenRevision = remember { mutableIntStateOf(0) }
     var ctrlArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
     var altArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
     var fontSizePx by remember(density) { mutableIntStateOf(with(density) { 13.sp.roundToPx() }) }
@@ -116,8 +121,8 @@ internal fun TmuxScreen(
         }
     }
 
-    LaunchedEffect(terminalSession, acceptsInput) {
-        if (acceptsInput) {
+    LaunchedEffect(terminalSession, directInput) {
+        if (directInput) {
             terminalViewHolder.view?.let { view ->
                 view.requestFocus()
                 context.getSystemService(InputMethodManager::class.java)
@@ -147,7 +152,10 @@ internal fun TmuxScreen(
         object : TerminalSessionClient {
             override fun onTextChanged(changedSession: TerminalSession) {
                 terminalViewHolder.view?.let { view ->
+                    if (view.currentSession !== changedSession) return
                     view.onScreenUpdated()
+                    // Also invalidate the Compose layer that caches the AndroidView.
+                    screenRevision.intValue++
                     updatePromptPosition(view)
                 }
             }
@@ -194,10 +202,11 @@ internal fun TmuxScreen(
         }
     }
 
-    DisposableEffect(sessionClient, terminalSession) {
-        onAttachSessionClient(sessionClient)
-        onDispose {
-            onAttachSessionClient(null)
+    if (isActivePage) {
+        DisposableEffect(sessionClient, terminalSession) {
+            val detach = onAttachSessionClient(sessionClient)
+            terminalViewHolder.view?.onScreenUpdated()
+            onDispose(detach)
         }
     }
 
@@ -280,7 +289,10 @@ internal fun TmuxScreen(
     ) {
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().drawWithContent {
+                    screenRevision.intValue
+                    drawContent()
+                },
                 factory = { ctx ->
                     TerminalView(ctx, null).apply {
                         setBackgroundColor(Color.Black.toArgb())
@@ -292,13 +304,16 @@ internal fun TmuxScreen(
                             updatePromptPosition(this)
                             currentSession?.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                         }
+                        val swipe = KeyboardSwipe(this)
                         setOnTouchListener { v, event ->
                             if (prompting) return@setOnTouchListener true
                             val tv = v as? TerminalView
                             if (tv != null && (tv.isSelectingText || event.pointerCount > 1)) {
                                 tv.parent?.requestDisallowInterceptTouchEvent(true)
                             }
-                            false
+                            swipe.consume(event, activeInput && !keyboardOpen) {
+                                viewClient.onSingleTapUp(event)
+                            }
                         }
                         terminalViewHolder.view = this
                     }
@@ -308,8 +323,8 @@ internal fun TmuxScreen(
                     if (view.isSelectingText && (!acceptsInput || view.currentSession !== terminalSession)) {
                         view.stopTextSelectionMode()
                     }
-                    view.isFocusableInTouchMode = acceptsInput
-                    view.isFocusable = acceptsInput
+                    view.isFocusableInTouchMode = directInput
+                    view.isFocusable = directInput
                     if (view.currentSession !== terminalSession) {
                         view.attachSession(terminalSession)
                         terminalSession.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
@@ -377,8 +392,23 @@ internal fun TmuxScreen(
                 containerColor = LauncherColors.SolidObsidian
             )
         }
-        if (acceptsInput && imeVisible) {
+        if (acceptsInput && composing) {
+            TerminalTextInput(
+                onCancel = { composing = false },
+                onInsert = { text ->
+                    if (composing && terminalViewHolder.view?.currentSession === terminalSession) {
+                        terminalSession.emulator?.paste(text)
+                        composing = false
+                    }
+                }
+            )
+        } else if (acceptsInput && imeVisible) {
             TerminalExtraKeysBar(
+                onCompose = {
+                    ctrlArmed = false
+                    altArmed = false
+                    composing = true
+                },
                 onDisconnect = if (onSwitchTerminal != null) ({ confirmDisconnect = true }) else null,
                 ctrlArmed = ctrlArmed,
                 altArmed = altArmed,
@@ -479,6 +509,7 @@ private val terminalKeys = listOf(
 
 @Composable
 private fun TerminalExtraKeysBar(
+    onCompose: () -> Unit,
     ctrlArmed: Boolean,
     altArmed: Boolean,
     onDisconnect: (() -> Unit)?,
@@ -505,6 +536,14 @@ private fun TerminalExtraKeysBar(
                     color = if (armed) LauncherColors.OpenClawCyan else LauncherColors.TextSecondary
                 )
             }
+        }
+        Box(
+            modifier = Modifier.weight(1f).height(44.dp)
+                .semantics { contentDescription = "Type, swipe or dictate" }
+                .combinedClickable(onClick = onCompose),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Aa", color = LauncherColors.OpenClawCyan, fontSize = 14.sp)
         }
     }
 }
