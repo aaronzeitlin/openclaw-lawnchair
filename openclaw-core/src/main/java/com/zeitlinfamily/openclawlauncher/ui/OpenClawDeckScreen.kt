@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +55,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -148,6 +151,7 @@ fun OpenClawMinusOneScreen(
 
     val openClawSignedOut = !config.demoMode && openClawConnection.requiresSignIn
 
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val currentSession = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }
     val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED
     val statusDotColor = when {
@@ -195,62 +199,67 @@ fun OpenClawMinusOneScreen(
                 }
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor)
-                    )
-                    Text(
-                        text = currentAgent?.displayName ?: "OpenClaw",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = LauncherColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isConnected && currentSession != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(statusDotColor))
+                        Text(
+                            text = currentAgent?.displayName ?: "OpenClaw",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = LauncherColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (config.demoMode && keyboardVisible) {
+                            Text("Preview", style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
+                        }
+                        if (currentSession == null || !isConnected) {
+                            Text(
+                                text = when {
+                                    isConnected && activeSessionKey == null -> "New chat"
+                                    isConnected || openClawSignedOut -> openClawConnection.detail
+                                    else -> "Reconnecting…"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LauncherColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (currentSession != null && !openClawSignedOut) {
                         key(currentSession.key, currentSession.sessionId, isOverlayVisible) {
                             ChatTitle(
                                 session = currentSession,
                                 messages = messagesBySession[currentSession.key].orEmpty(),
+                                connected = isConnected,
                                 onRename = runtime::renameSession
                             )
                         }
-                    } else {
-                        Text(
-                            text = when {
-                                isConnected && activeSessionKey == null -> "New chat"
-                                isConnected || openClawSignedOut -> openClawConnection.detail
-                                else -> "Reconnecting…"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LauncherColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
 
-                DeckUpdateBanner(
-                    updateState = updateState,
-                    onDownload = { manifest -> runtime.downloadAndInstallUpdate(context, manifest) },
-                    onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
-                )
-
-                if (config.demoMode) {
-                    PreviewSignInPill(
-                        accent = LauncherColors.OpenClawCyan,
-                        label = if (config.openClawOidcClientId.isNotBlank()) "Sign in with Passkey →" else "Sign in →",
-                        onClick = ::launchOpenClawSignIn
+                if (!keyboardVisible) {
+                    DeckUpdateBanner(
+                        updateState = updateState,
+                        onDownload = { manifest -> runtime.downloadAndInstallUpdate(context, manifest) },
+                        onInstall = { apkFile -> runtime.installDownloadedUpdate(context, apkFile) }
                     )
+
+                    if (config.demoMode) {
+                        PreviewSignInPill(
+                            accent = LauncherColors.OpenClawCyan,
+                            label = if (config.openClawOidcClientId.isNotBlank() && LocalDensity.current.fontScale <= 1.2f) {
+                                "Sign in with Passkey →"
+                            } else "Sign in →",
+                            onClick = ::launchOpenClawSignIn
+                        )
+                    }
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -633,7 +642,7 @@ private fun PreviewSignInPill(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Preview mode",
+                text = if (LocalDensity.current.fontScale <= 1.2f) "Preview mode" else "Preview",
                 style = MaterialTheme.typography.labelMedium,
                 color = LauncherColors.TextSecondary
             )
@@ -731,26 +740,22 @@ private fun DeckUpdateBanner(
 ) {
     val bannerText: String
     val actionLabel: String
-    val notes: String
     val onClick: () -> Unit
 
     when (updateState) {
         is UpdateState.Available -> {
-            bannerText = "OpenClaw update v${updateState.manifest.versionName} available"
+            bannerText = "Update available"
             actionLabel = "Download"
-            notes = updateState.manifest.notes.trim()
             onClick = { onDownload(updateState.manifest) }
         }
         is UpdateState.Downloading -> {
-            bannerText = "Downloading v${updateState.manifest.versionName}… ${updateState.progressPct}%"
+            bannerText = "Downloading…"
             actionLabel = "${updateState.progressPct}%"
-            notes = updateState.manifest.notes.trim()
             onClick = {}
         }
         is UpdateState.ReadyToInstall -> {
-            bannerText = "Update v${updateState.manifest.versionName} ready to install"
+            bannerText = "Update ready"
             actionLabel = "Install"
-            notes = updateState.manifest.notes.trim()
             onClick = { onInstall(updateState.apkFile) }
         }
         else -> return
@@ -765,44 +770,31 @@ private fun DeckUpdateBanner(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(enabled = updateState !is UpdateState.Downloading, onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        // Full release notes and build details remain in launcher settings.
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SystemUpdate,
-                    contentDescription = null,
-                    tint = LauncherColors.OpenClawCyan,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = bannerText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LauncherColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LauncherColors.OpenClawCyan
-                )
-            }
-            if (notes.isNotBlank()) {
-                Text(
-                    text = notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LauncherColors.TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 28.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = LauncherColors.OpenClawCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = bannerText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = LauncherColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = LauncherColors.OpenClawCyan
+            )
         }
     }
 }

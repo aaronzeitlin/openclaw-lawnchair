@@ -32,9 +32,10 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 internal fun ChatTitle(
     session: OpenClawSession,
     messages: List<OpenClawMessage>,
+    connected: Boolean,
     onRename: (OpenClawSession, String) -> Unit
 ) {
-    val editable = session.sessionId.isNotBlank() && (session.isDashboardChat || session.key.startsWith("demo:"))
+    val editable = connected && session.sessionId.isNotBlank() && (session.isDashboardChat || session.key.startsWith("demo:"))
     val title = remember(session, messages) { session.forDisplay(messages).topic.ifBlank { "New chat" } }
     // Close the editor if another client renames this conversation while it is open.
     var draft by remember(session.label) { mutableStateOf<TextFieldValue?>(null) }
@@ -47,11 +48,11 @@ internal fun ChatTitle(
         modifier = Modifier.clickable(enabled = editable, onClickLabel = "Rename chat") {
             val initial = if (session.isDashboardChat) session.label.ifBlank { session.topic } else session.visibleLabel().orEmpty()
             draft = TextFieldValue(initial, TextRange(0, initial.length))
-        }.padding(vertical = 6.dp)
+        }.padding(start = 16.dp, top = 2.dp, bottom = 4.dp)
     )
     val value = draft ?: return
     val label = value.text.trim()
-    val valid = label.isNotEmpty() && label != session.label && label.none { it.isISOControl() }
+    val valid = editable && label.isNotEmpty() && label != session.label && label.none { it.isISOControl() }
     fun save() {
         if (!valid) return
         draft = null

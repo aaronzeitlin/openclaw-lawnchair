@@ -2,6 +2,8 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
@@ -56,7 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -154,11 +161,7 @@ fun OpenClawScreen(
     }
     val approvals = pendingApprovals
     val unread = directory.activity.count { it.session.unread }
-    val activityLabel = when {
-        approvals.isNotEmpty() -> "Review (${approvals.size})"
-        unread > 0 -> "Activity ($unread)"
-        else -> "Activity"
-    }
+    val activityLabel = if (approvals.isNotEmpty()) "Review" else "Activity"
     val activityColor = when {
         approvals.isNotEmpty() -> LauncherColors.AlertCoral
         directory.activity.any { it.streaming } -> LauncherColors.HomeEmerald
@@ -202,6 +205,13 @@ fun OpenClawScreen(
         )
     }
 
+    // A reversed lazy list anchors the previous first key when a new reply
+    // arrives. Follow index zero only if the reader was already at the bottom.
+    val wasAtLatest = !showLatest
+    LaunchedEffect(listState, streamingMessage?.id ?: messages.lastOrNull()?.id) {
+        if (wasAtLatest && !listState.isScrollInProgress) listState.requestScrollToItem(0)
+    }
+
     fun sendDraft() {
         val text = drafts[conversation]?.text.orEmpty()
         if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || !canSend) return
@@ -210,7 +220,7 @@ fun OpenClawScreen(
             pending.remove(conversation)
             if (accepted) {
                 drafts.remove(conversation)
-                scope.launch { listState.scrollToItem(0) }
+                listState.requestScrollToItem(0)
             }
         }
     }
@@ -287,9 +297,18 @@ fun OpenClawScreen(
             }
         }
 
-        if (agentSessions.size > 1) {
+        // Keep the reading area while typing. Activity still opens every conversation.
+        val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        if (agentSessions.size > 1 && !keyboardVisible) {
+            val sessionList = rememberLazyListState()
+            val activeIndex = agentSessions.indexOfFirst { it.key == activeSessionKey }
+            LaunchedEffect(activeSessionKey, activeIndex) {
+                sessionList.scrollToItem(activeIndex.coerceAtLeast(0))
+            }
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(
+                modifier = Modifier.selectableGroup(),
+                state = sessionList,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(end = 8.dp)
             ) {
@@ -302,12 +321,14 @@ fun OpenClawScreen(
                             1.dp,
                             if (active) LauncherColors.OpenClawCyan.copy(alpha = 0.5f) else LauncherColors.Border
                         ),
-                        modifier = Modifier.clickable(enabled = connected) { openSession(session) }
+                        modifier = Modifier.selectable(selected = active, enabled = connected, role = Role.Tab) {
+                            if (!active) openSession(session)
+                        }
                     ) {
                         Text(
                             text = session.displayTitle(),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (active) LauncherColors.TextPrimary else LauncherColors.TextMuted,
+                            color = if (active) LauncherColors.TextPrimary else LauncherColors.TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 10.dp, vertical = 5.dp)
@@ -328,7 +349,9 @@ fun OpenClawScreen(
                 "Agents", Icons.Rounded.Groups, LauncherColors.OpenClawCyan, Modifier.weight(1f)
             ) { panel = AgentSheet.AGENTS }
             AgentPanelButton(
-                activityLabel, Icons.Rounded.History, activityColor, Modifier.weight(1.12f)
+                activityLabel, if (approvals.isEmpty()) Icons.Rounded.History else Icons.Rounded.FactCheck,
+                activityColor, Modifier.weight(1.12f),
+                count = if (approvals.isNotEmpty()) approvals.size else unread
             ) {
                 panel = AgentSheet.ACTIVITY
                 if (connected && !connection.isDemoMode) onRefreshActivity()
@@ -380,16 +403,16 @@ fun OpenClawScreen(
                     placeholder = {
                         Text(
                             text = when {
-                                !connected -> "Offline · save a draft"
+                                !connected -> "Draft…"
                                 !canSend -> "Choose a conversation"
-                                else -> "Message ${currentAgent?.displayName ?: "OpenClaw"}…"
+                                else -> "Message…"
                             },
                             color = LauncherColors.TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    maxLines = 4,
+                    maxLines = if (keyboardVisible && LocalDensity.current.fontScale > 1.3f) 2 else 4,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,

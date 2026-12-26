@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -79,7 +80,11 @@ internal fun ActivityRow(update: SessionUpdate, connected: Boolean, onSelect: ()
     }
     val source = update.source
     val title = session.topic.ifBlank { agent.displayName }
-    val detail = if (title == agent.displayName) source else "${agent.displayName} · $source"
+    val detail = when {
+        title == agent.displayName -> source
+        source == "Chat" -> agent.displayName
+        else -> "${agent.displayName} · $source"
+    }
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
             .background(if (session.unread) LauncherColors.SurfaceElevated else LauncherColors.Surface)
@@ -105,10 +110,11 @@ internal fun ActivityRow(update: SessionUpdate, connected: Boolean, onSelect: ()
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Let the timestamp wrap before it can displace the agent or channel.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     detail, style = MaterialTheme.typography.labelMedium, color = LauncherColors.TextSecondary,
-                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.padding(end = 6.dp)
                 )
                 if (time != null) Text(time, style = MaterialTheme.typography.labelMedium, color = LauncherColors.TextSecondary)
             }
