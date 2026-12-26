@@ -91,7 +91,9 @@ internal fun ActivityRow(update: SessionUpdate, connected: Boolean, onSelect: ()
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        if (update.kind == null) {
+            AgentPortrait(agent, Modifier.size(34.dp))
+        } else Box(
             Modifier.size(34.dp).background(accent.copy(alpha = 0.15f), CircleShape),
             contentAlignment = Alignment.Center
         ) {

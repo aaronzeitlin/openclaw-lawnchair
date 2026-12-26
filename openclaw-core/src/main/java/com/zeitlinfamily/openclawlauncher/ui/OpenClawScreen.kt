@@ -74,6 +74,8 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
+import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageReaction
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isToolPreview
@@ -94,6 +96,10 @@ fun OpenClawScreen(
     activeSessionKey: String?,
     messages: List<OpenClawMessage>,
     streamingText: String?,
+    working: Boolean = false,
+    typingActor: String? = null,
+    reactions: Map<String, List<MessageReaction>> = emptyMap(),
+    onReact: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     pendingApprovals: List<ExecApprovalRequest> = emptyList(),
     onResolveApproval: (ExecApprovalRequest, ExecApprovalDecision) -> Unit = { _, _ -> },
     onSelectAgent: (String) -> Unit,
@@ -123,11 +129,11 @@ fun OpenClawScreen(
         }
     }
     val positions = remember(connection.isDemoMode) { ChatReadingPositions() }
-    val hasStreaming = !streamingText.isNullOrBlank()
+    val hasStreaming = streamingText != null
     // Restore once when the transcript is available. New turns must not reset an active reader.
     val listState = key(connection.isDemoMode, conversation, messages.isEmpty()) {
         val start = remember {
-            positions.restore(conversation, messages.size, hasStreaming) { messages[it].id }
+            positions.restore(conversation, messages.size, hasStreaming || typingActor != null) { messages[it].id }
         }
         rememberLazyListState(start?.first ?: 0, start?.second ?: 0)
     }
@@ -212,7 +218,7 @@ fun OpenClawScreen(
 
     val streamingMessage = remember(streamingText) {
         if (streamingText.isNullOrBlank()) null
-        else if (isToolPreview(streamingText)) OpenClawMessage("streaming", MessageRole.TOOL, "")
+        else if (isToolPreview(streamingText)) null
         else OpenClawMessage(
             id = "streaming",
             role = MessageRole.ASSISTANT,
@@ -221,13 +227,17 @@ fun OpenClawScreen(
         )
     }
 
+    val showProgress = hasStreaming || sending || typingActor != null
+    val reactionEnabled = connected && (connection.isDemoMode ||
+        agentSessions.any { it.key == activeSessionKey && it.isDashboardChat })
+
     // A reversed lazy list anchors the previous first key when a new reply
     // arrives. Follow index zero only if the reader was already at the bottom.
     // A restored list has its saved offset before canScrollBackward is measured.
     // Capture this now, before a new row can shift the previous first key.
     val wasAtLatest = !showLatest && listState.firstVisibleItemIndex == 0 &&
         listState.firstVisibleItemScrollOffset == 0
-    LaunchedEffect(listState, streamingMessage?.id ?: messages.lastOrNull()?.id) {
+    LaunchedEffect(listState, showProgress, messages.lastOrNull()?.id) {
         if (wasAtLatest && !listState.isScrollInProgress) listState.requestScrollToItem(0)
     }
 
@@ -260,7 +270,7 @@ fun OpenClawScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
-                if (messages.isEmpty() && streamingText.isNullOrBlank()) {
+                if (messages.isEmpty() && !showProgress) {
                     item(key = "empty_starters") {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -304,14 +314,35 @@ fun OpenClawScreen(
                     }
                 }
 
-                if (streamingMessage != null) {
+                if (showProgress) {
                     item(key = "streaming") {
-                        ChatBubble(message = streamingMessage)
+                        Column {
+                            if (streamingMessage != null && streamingMessage.text != messages.lastOrNull()?.text) {
+                                ChatBubble(message = streamingMessage)
+                            }
+                            if (isActive) ReplyIndicator(
+                                (if (!hasStreaming && !sending) typingActor else null) ?: currentAgent?.displayName ?: "OpenClaw",
+                                working || (hasStreaming && !streamingText.isNullOrBlank() && streamingMessage == null),
+                                currentAgent?.let { Color(it.accentHex) } ?: LauncherColors.OpenClawCyan
+                            )
+                        }
                     }
                 }
 
                 items(messages.asReversed(), key = { it.id }) { msg ->
-                    ChatBubble(message = msg)
+                    Column {
+                        ChatBubble(message = msg)
+                        val id = if (connection.isDemoMode) msg.id else msg.messageId
+                        if (id != null && activeSessionKey != null && msg.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)) {
+                            val canReact = reactionEnabled && msg.role == MessageRole.ASSISTANT
+                            val summary = reactions[id].orEmpty()
+                            if (canReact || summary.isNotEmpty()) {
+                                ReactionBar(summary, canReact) { emoji, remove ->
+                                    onReact(activeSessionKey, id, emoji, remove)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -444,7 +475,7 @@ fun OpenClawScreen(
                     modifier = Modifier.weight(1f).focusRequester(focus)
                 )
 
-                if (!streamingText.isNullOrBlank()) {
+                if (hasStreaming) {
                     IconButton(onClick = onAbort, enabled = connected) {
                         Icon(
                             imageVector = Icons.Rounded.StopCircle,

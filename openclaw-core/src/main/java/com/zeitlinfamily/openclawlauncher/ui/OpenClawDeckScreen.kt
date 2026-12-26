@@ -108,7 +108,9 @@ fun OpenClawMinusOneScreen(
     val sessions by runtime.sessions.collectAsState()
     val activeSessionKey = runtime.activeSessionKey.collectAsState().value
     val messagesBySession by runtime.messagesBySession.collectAsState()
-    val streamingBySession by runtime.streamingBySession.collectAsState()
+    val reactions by runtime.openClaw.reactions.collectAsState()
+    val typingActor by runtime.openClaw.typingActor.collectAsState()
+    val streamingBySession by runtime.liveReplies.collectAsState()
     val pendingApprovals by runtime.pendingApprovals.collectAsState()
     val statusBanner by runtime.statusBanner.collectAsState()
     val updateState by runtime.updateState.collectAsState()
@@ -154,6 +156,13 @@ fun OpenClawMinusOneScreen(
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val currentSession = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }
     val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED
+    val observe = isOverlayVisible && isConnected && !openClawConnection.isDemoMode && !showOpenClawSignIn
+    LaunchedEffect(observe, activeSessionKey, currentSession?.sessionId) {
+        if (observe && activeSessionKey != null) runtime.observeConversation(activeSessionKey, currentSession?.sessionId.orEmpty())
+    }
+    LaunchedEffect(observe, currentAgent?.id) {
+        if (observe && currentAgent != null) runtime.openClaw.resolvePortrait(currentAgent.id)
+    }
     val statusDotColor = when {
         pendingApprovals.isNotEmpty() -> LauncherColors.AlertCoral
         isConnected -> LauncherColors.OpenClawCyan
@@ -199,47 +208,58 @@ fun OpenClawMinusOneScreen(
                 }
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp)
+                Row(
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(statusDotColor))
-                        Text(
-                            text = currentAgent?.displayName ?: "OpenClaw",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LauncherColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (config.demoMode && keyboardVisible) {
-                            Text("Preview", style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
-                        }
-                        if (currentSession == null || !isConnected) {
-                            Text(
-                                text = when {
-                                    isConnected && activeSessionKey == null -> "New chat"
-                                    isConnected || openClawSignedOut -> openClawConnection.detail
-                                    else -> "Reconnecting…"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LauncherColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    if (currentAgent != null) key(currentAgent.id) {
+                        Box(Modifier.size(40.dp)) {
+                            AgentPortrait(currentAgent, Modifier.fillMaxSize())
+                            Box(Modifier.align(Alignment.BottomEnd).size(12.dp)
+                                .background(LauncherColors.SolidObsidian, CircleShape).padding(2.dp)
+                                .background(statusDotColor, CircleShape))
                         }
                     }
-                    if (currentSession != null && !openClawSignedOut) {
-                        key(currentSession.key, currentSession.sessionId, isOverlayVisible) {
-                            ChatTitle(
-                                session = currentSession,
-                                messages = messagesBySession[currentSession.key].orEmpty(),
-                                connected = isConnected,
-                                onRename = runtime::renameSession
+                    Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = currentAgent?.displayName ?: "OpenClaw",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = LauncherColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (config.demoMode && keyboardVisible) {
+                                Text("Preview", style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
+                            }
+                            if (currentSession == null || !isConnected) {
+                                Text(
+                                    text = when {
+                                        isConnected && activeSessionKey == null -> "New chat"
+                                        isConnected || openClawSignedOut -> openClawConnection.detail
+                                        else -> "Reconnecting…"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LauncherColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (currentSession != null && !openClawSignedOut) {
+                            key(currentSession.key, currentSession.sessionId, isOverlayVisible) {
+                                ChatTitle(
+                                    session = currentSession,
+                                    messages = messagesBySession[currentSession.key].orEmpty(),
+                                    connected = isConnected,
+                                    onRename = runtime::renameSession
+                                )
+                            }
                         }
                     }
                 }
@@ -287,7 +307,11 @@ fun OpenClawMinusOneScreen(
                                 },
                                 activeSessionKey = activeSessionKey,
                                 messages = messages,
-                                streamingText = streaming,
+                                streamingText = streaming?.text,
+                                working = streaming?.working == true,
+                                typingActor = typingActor?.takeIf { it.first == activeSessionKey }?.second,
+                                reactions = reactions,
+                                onReact = runtime::react,
                                 streamingSessionKeys = streamingBySession.keys,
                                 onRefreshActivity = runtime::refreshActivity,
                                 pendingApprovals = pendingApprovals,

@@ -34,7 +34,9 @@ data class OpenClawAgent(
     val shortHandle: String = id,
     val accentHex: Long = 0xFF38BDF8,
     val recommendedPrompts: List<String> = emptyList(),
-    val isPrimary: Boolean = false
+    val isPrimary: Boolean = false,
+    val portrait: String? = null,
+    val emoji: String? = null
 )
 
 data class OpenClawSession(
@@ -61,7 +63,8 @@ data class OpenClawMessage(
     val role: MessageRole,
     val text: String,
     val timestampMs: Long = System.currentTimeMillis(),
-    val isStreaming: Boolean = false
+    val isStreaming: Boolean = false,
+    val messageId: String? = null
 )
 
 enum class ExecApprovalDecision(val wireValue: String, val label: String) {

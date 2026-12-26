@@ -36,7 +36,9 @@ internal fun JsonObject.isToolRecord(): Boolean =
         string("stream").kind() in toolKinds || string("toolCallId") != null
 
 internal fun chatRows(message: JsonObject, fallbackId: String, fallbackText: String = ""): List<OpenClawMessage> {
-    val id = message.string("id") ?: fallbackId
+    val messageId = (message["__openclaw"] as? JsonObject)?.string("id")
+        ?: message.string("messageId") ?: message.string("id")
+    val id = messageId ?: fallbackId
     val timestamp = (message["timestamp"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis()
     val role = when (message.string("role")?.lowercase()) {
         "user", "human" -> MessageRole.USER
@@ -78,7 +80,7 @@ internal fun chatRows(message: JsonObject, fallbackId: String, fallbackText: Str
             add(OpenClawMessage("tools:$id", MessageRole.TOOL, names.filter(String::isNotBlank).joinToString(", "), timestamp))
         }
         val body = text.joinToString("\n")
-        if (body.isNotBlank()) add(OpenClawMessage(id, role, body, timestamp))
+        if (body.isNotBlank()) add(OpenClawMessage(id, role, body, timestamp, messageId = messageId))
     }
 }
 
