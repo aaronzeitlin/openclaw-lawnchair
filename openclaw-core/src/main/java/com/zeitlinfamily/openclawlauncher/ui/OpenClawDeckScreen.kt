@@ -95,7 +95,7 @@ fun OpenClawMinusOneScreen(
     backDispatcher: DeckBackDispatcher,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
-    onVoiceInput: (() -> Unit)? = null
+    onVoiceInput: (((String) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val config by runtime.config.collectAsState()
@@ -226,7 +226,11 @@ fun OpenClawMinusOneScreen(
                         }
                     } else {
                         Text(
-                            text = if (isConnected || openClawSignedOut) openClawConnection.detail else "Reconnecting…",
+                            text = when {
+                                isConnected && activeSessionKey == null -> "New chat"
+                                isConnected || openClawSignedOut -> openClawConnection.detail
+                                else -> "Reconnecting…"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = LauncherColors.TextMuted,
                             maxLines = 1,
@@ -282,7 +286,6 @@ fun OpenClawMinusOneScreen(
                                 onSelectAgent = runtime::selectAgent,
                                 onSelectSession = runtime::selectSession,
                                 onRestoreDraft = runtime::restoreDraft,
-                                onNewSession = { runtime.startNewSession() },
                                 onSendMessage = { prompt, complete ->
                                     if (runtime.selectedAgentId.value != selectedAgentId ||
                                         runtime.activeSessionKey.value != activeSessionKey
