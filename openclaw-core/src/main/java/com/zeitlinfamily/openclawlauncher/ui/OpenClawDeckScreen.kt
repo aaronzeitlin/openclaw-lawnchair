@@ -47,7 +47,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -74,7 +73,6 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 
 /**
  * Spatial page order inside the right-side (`+1` / `+2`) overlay:
@@ -183,7 +181,7 @@ fun OpenClawMinusOneScreen(
                             trackingDismiss = false
                         },
                         onHorizontalDrag = { change, dragAmount ->
-                            if (!trackingDismiss && dragAmount < -4f) {
+                            if (!trackingDismiss && dragAmount < 0f) {
                                 trackingDismiss = true
                             }
                             if (trackingDismiss) {
@@ -248,7 +246,7 @@ fun OpenClawMinusOneScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "OpenClaw Settings",
@@ -256,7 +254,7 @@ fun OpenClawMinusOneScreen(
                                 modifier = Modifier.size(19.dp)
                             )
                         }
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Return to Home",
@@ -398,7 +396,6 @@ fun OpenClawRightDeckScreen(
     onVoiceAssist: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
 
     val config by runtime.config.collectAsState()
     val activeTab by runtime.activeDeckTab.collectAsState()
@@ -470,6 +467,16 @@ fun OpenClawRightDeckScreen(
             private fun isOnFirstRightPage(): Boolean =
                 pagerState.currentPage == 0 && pagerState.settledPage == 0
 
+            // Keep the gesture with the panel on reversal. Otherwise the pager
+            // starts moving to Terminal while Home is still partly exposed.
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isDraggingDismiss && source == NestedScrollSource.UserInput && available.x != 0f) {
+                    onInteractiveDismissDrag(available.x)
+                    return Offset(available.x, 0f)
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
@@ -491,10 +498,11 @@ fun OpenClawRightDeckScreen(
                 return Offset.Zero
             }
 
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            override suspend fun onPreFling(available: Velocity): Velocity {
                 if (isDraggingDismiss) {
                     isDraggingDismiss = false
                     onInteractiveDismissEnd(available.x)
+                    return Velocity(available.x, 0f)
                 }
                 return Velocity.Zero
             }
@@ -519,16 +527,6 @@ fun OpenClawRightDeckScreen(
                 .background(LauncherColors.SolidObsidian)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (config.demoMode && pagerState.currentPage == 0) {
-                    Box(modifier = Modifier.statusBarsPadding()) {
-                        PreviewSignInPill(
-                            accent = LauncherColors.HomeEmerald,
-                            label = "Sign in →",
-                            onClick = { showHaSignIn = true }
-                        )
-                    }
-                }
-
                 // 2-page pager: +1 Home Assistant <-> +2 tmux
                 HorizontalPager(
                     state = pagerState,
@@ -552,6 +550,7 @@ fun OpenClawRightDeckScreen(
                             } else {
                                 HomeAssistantScreen(
                                     connection = haConnection,
+                                    onPreviewSignIn = if (config.demoMode) ({ showHaSignIn = true }) else null,
                                     summary = haSummary,
                                     entities = haEntities,
                                     pinnedEntityIds = config.pinnedEntityIds.toSet(),
@@ -663,7 +662,7 @@ fun OpenClawRightDeckScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = onCloseOverlay, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Return to Home",
@@ -671,7 +670,7 @@ fun OpenClawRightDeckScreen(
                                 modifier = Modifier.size(19.dp)
                             )
                         }
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "OpenClaw Settings",
@@ -712,11 +711,10 @@ fun OpenClawRightDeckScreen(
                                         .clip(CircleShape)
                                         .clickable {
                                             runtime.selectDeckTab(tab)
-                                            coroutineScope.launch { pagerState.animateScrollToPage(index) }
                                         }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
