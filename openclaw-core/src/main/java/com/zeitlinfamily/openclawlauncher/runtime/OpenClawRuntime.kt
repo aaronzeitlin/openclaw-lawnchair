@@ -711,9 +711,9 @@ class OpenClawRuntime private constructor(
         }
     }
 
-    fun completeTodoItem(todoEntityId: String, itemSummary: String) {
+    fun completeTodoItem(todoEntityId: String, item: HaTodoItem) {
         scope.launch {
-            homeAssistant.completeTodoItem(todoEntityId, itemSummary)
+            homeAssistant.completeTodoItem(todoEntityId, item)
                 .onFailure { showBanner(it.message ?: "Failed to complete item") }
         }
     }
