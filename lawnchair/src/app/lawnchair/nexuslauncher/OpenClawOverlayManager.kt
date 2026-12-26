@@ -261,25 +261,20 @@ class OpenClawOverlayManager(
         lastFlingVelocity = velocity
     }
 
-    override fun onScrollInteractionEnd() {
-        val directionalVelocity = DeckRelease.leadingDeckOpenVelocity(lastFlingVelocity, isRtl)
-        val shouldOpen = DeckRelease.shouldOpen(currentProgress, directionalVelocity)
+    override fun onScrollInteractionEnd() = settleGesture(canceled = false)
+
+    private fun settleGesture(canceled: Boolean) {
+        val directionalVelocity = if (canceled) 0f else DeckRelease.leadingDeckOpenVelocity(lastFlingVelocity, isRtl)
+        val shouldOpen = DeckRelease.shouldOpen(currentProgress, directionalVelocity, canceled)
         lastFlingVelocity = 0f
         animateTo(if (shouldOpen) 1f else 0f, DEFAULT_ANIM_DURATION_MS, directionalVelocity)
-    }
-
-    /** The gesture was aborted, not released: close without reading progress or fling. */
-    private fun onScrollInteractionCancel() {
-        lastFlingVelocity = 0f
-        animateTo(0f, DEFAULT_ANIM_DURATION_MS)
     }
 
     override fun onOverlayMotionEvent(ev: MotionEvent, scrollProgress: Float) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> onScrollInteractionBegin()
             MotionEvent.ACTION_MOVE -> onScrollChange(scrollProgress, isRtl)
-            MotionEvent.ACTION_UP -> onScrollInteractionEnd()
-            MotionEvent.ACTION_CANCEL -> onScrollInteractionCancel()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> settleGesture(canceled = ev.actionMasked == MotionEvent.ACTION_CANCEL)
         }
     }
 

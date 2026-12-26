@@ -262,17 +262,12 @@ class OpenClawRightOverlayManager(
                 applyProgress(clamped, rtlOverride = isRtl)
             }
 
-            MotionEvent.ACTION_UP -> {
-                val directionalVelocity = DeckRelease.trailingDeckOpenVelocity(lastFlingVelocity, isRtl)
-                val shouldOpen = DeckRelease.shouldOpen(currentProgress, directionalVelocity)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val canceled = ev.actionMasked == MotionEvent.ACTION_CANCEL
+                val directionalVelocity = if (canceled) 0f else DeckRelease.trailingDeckOpenVelocity(lastFlingVelocity, isRtl)
+                val shouldOpen = DeckRelease.shouldOpen(currentProgress, directionalVelocity, canceled)
                 lastFlingVelocity = 0f
                 animateTo(if (shouldOpen) 1f else 0f, DEFAULT_ANIM_DURATION_MS, directionalVelocity)
-            }
-
-            // The gesture was aborted, not released: close without reading progress or fling.
-            MotionEvent.ACTION_CANCEL -> {
-                lastFlingVelocity = 0f
-                animateTo(0f, DEFAULT_ANIM_DURATION_MS)
             }
         }
     }
