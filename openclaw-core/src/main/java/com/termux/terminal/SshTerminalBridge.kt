@@ -2,6 +2,8 @@ package com.termux.terminal
 
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -25,6 +27,11 @@ class SshTerminalBridge(
     private val drainScheduled = AtomicBoolean(false)
     private val screenGen = AtomicLong(0L)
     private val drainBuffer = ByteArray(16 * 1024)
+
+    // Publish after the emulator applies a batch, including cursor-only updates.
+    // A newly visible view immediately receives the latest frame without polling.
+    private val _outputRevision = MutableStateFlow(0)
+    val outputRevision = _outputRevision.asStateFlow()
 
     val session: TerminalSession = TerminalSession(
         "",
@@ -86,6 +93,7 @@ class SshTerminalBridge(
                 val bytesRead = session.mProcessToTerminalIOQueue.read(drainBuffer, false)
                 if (bytesRead > 0 && screenGen.get() == expectedGen) {
                     session.mEmulator?.append(drainBuffer, bytesRead)
+                    _outputRevision.value++
                     session.notifyScreenUpdate()
                 }
                 // If more data arrived while draining, schedule another coalesced pass
@@ -122,6 +130,7 @@ class SshTerminalBridge(
                 // discard stale bytes
             }
             session.mEmulator?.reset()
+            _outputRevision.value++
             session.notifyScreenUpdate()
         }
     }

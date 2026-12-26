@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,10 +78,12 @@ import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalExtraKey
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalKeyEncoder
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun TmuxScreen(
     terminalSession: TerminalSession,
+    sshOutputRevision: StateFlow<Int>?,
     isRunning: Boolean,
     isActivePage: Boolean = true,
     onAttachSessionClient: (TerminalSessionClient) -> (() -> Unit),
@@ -106,7 +110,9 @@ internal fun TmuxScreen(
     val directInput = acceptsInput && !composing
     val activeInput by rememberUpdatedState(directInput)
     val keyboardOpen by rememberUpdatedState(imeVisible)
-    val screenRevision = remember { mutableIntStateOf(0) }
+    val localRevision = remember { mutableIntStateOf(0) }
+    val remote = sshOutputRevision != null
+    val screenRevision = if (sshOutputRevision != null && isActivePage) sshOutputRevision.collectAsState() else localRevision
     var ctrlArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
     var altArmed by remember(terminalSession, acceptsInput, imeVisible) { mutableStateOf(false) }
     // About 80 columns on a portrait phone. Apply Android font scaling to pinch limits too.
@@ -116,6 +122,8 @@ internal fun TmuxScreen(
         object {
             var view: TerminalView? = null
             var appliedSize = 0
+            var lastRevision = -1
+            var lastLayoutMs = 0L
         }
     }
     val promptTop = remember { mutableIntStateOf(0) }
@@ -155,15 +163,11 @@ internal fun TmuxScreen(
     val latestToast by rememberUpdatedState(onShowToast)
     val latestResize by rememberUpdatedState(onResize)
 
-    val sessionClient = remember(context) {
+    val sessionClient = remember(context, remote) {
         object : TerminalSessionClient {
             override fun onTextChanged(changedSession: TerminalSession) {
-                terminalViewHolder.view?.let { view ->
-                    if (view.currentSession !== changedSession) return
-                    view.refreshOutput()
-                    // Also invalidate the Compose layer that caches the AndroidView.
-                    screenRevision.intValue++
-                    updatePromptPosition(view)
+                if (!remote && terminalViewHolder.view?.currentSession === changedSession) {
+                    localRevision.intValue++
                 }
             }
 
@@ -298,7 +302,7 @@ internal fun TmuxScreen(
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().drawWithContent {
-                    screenRevision.intValue
+                    screenRevision.value
                     drawContent()
                 },
                 factory = { ctx ->
@@ -343,7 +347,21 @@ internal fun TmuxScreen(
                         view.attachSession(terminalSession)
                         terminalSession.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                     }
+                    // Read the revision in AndroidView.update as well as in the draw layer.
+                    // This also repaints in-place progress updates without a keyboard resize.
+                    val revision = screenRevision.value
                     view.refreshOutput()
+                    if (revision != terminalViewHolder.lastRevision && isActivePage) {
+                        terminalViewHolder.lastRevision = revision
+                        view.postInvalidateOnAnimation()
+                        // Some devices retain the embedded view's display list until layout.
+                        // Bound remeasurement during bursts and do nothing on an idle shell.
+                        val now = SystemClock.uptimeMillis()
+                        if (remote && now - terminalViewHolder.lastLayoutMs >= 250L) {
+                            terminalViewHolder.lastLayoutMs = now
+                            view.requestLayout()
+                        }
+                    }
                     updatePromptPosition(view)
                 },
                 onRelease = { view ->

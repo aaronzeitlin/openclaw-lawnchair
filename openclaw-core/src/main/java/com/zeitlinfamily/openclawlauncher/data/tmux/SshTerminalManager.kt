@@ -83,6 +83,7 @@ class SshTerminalManager(
     private var bridge = newBridge(connectionGen.get())
     private val _terminalSession = MutableStateFlow(bridge.session)
     val terminalSession = _terminalSession.asStateFlow()
+    internal val outputRevision get() = bridge.outputRevision
 
     // Input queues and their writer threads belong to one connection. A delayed write
     // from a lost socket must never reach a shell opened by a later retry.
