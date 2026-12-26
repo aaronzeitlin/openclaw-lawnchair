@@ -10,27 +10,59 @@ import app.lawnchair.launcher
 import app.lawnchair.preferences2.PreferenceManager2
 import app.lawnchair.util.repeatOnAttached
 import com.android.launcher3.BuildConfig
+import com.android.launcher3.R
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.HomeShortcuts
 import kotlin.math.roundToInt
 
+internal enum class HomeShortcutPlacement { HIDDEN, BESIDE, BELOW }
+
+internal fun homeShortcutPlacement(widthDp: Float, heightDp: Float, fontScale: Float): HomeShortcutPlacement = when {
+    // The widget is narrower than the display. Leave at least as much room
+    // for the cards as the three 48dp buttons take up.
+    widthDp < 288 || heightDp < 48 -> HomeShortcutPlacement.HIDDEN
+
+    heightDp >= 96 && fontScale <= 1.1f -> HomeShortcutPlacement.BELOW
+
+    else -> HomeShortcutPlacement.BESIDE
+}
+
 internal fun FrameLayout.addHomeShortcuts(cards: View) {
     if (BuildConfig.FLAVOR_channel != "openclaw" || isInEditMode) return
     val density = resources.displayMetrics.density
-    val width = (144 * density).roundToInt()
+    val buttonSize = (48 * density).roundToInt()
+    val stripWidth = 3 * buttonSize
+    val pager = cards.findViewById<View>(R.id.smartspace_card_pager)
+    val cardHeight = resources.getDimensionPixelSize(R.dimen.enhanced_smartspace_height)
+    val originalBottom = pager.paddingBottom
     val shortcuts = ComposeView(context).apply {
         isVisible = false
         setContent {
             HomeShortcuts(OpenClawRuntime.getInstance(context)) { context.launcher.openOpenClawDeck(it) }
         }
     }
-    addView(shortcuts, FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
+    addView(shortcuts, FrameLayout.LayoutParams(stripWidth, buttonSize, Gravity.END or Gravity.CENTER_VERTICAL))
     var enabled = false
     fun resize() {
-        val visible = enabled && this.width >= 320 * density && height >= 48 * density
-        if (shortcuts.isVisible == visible) return
-        shortcuts.isVisible = visible
-        cards.updateLayoutParams<FrameLayout.LayoutParams> { marginEnd = if (visible) width else 0 }
+        val placement = if (enabled) {
+            homeShortcutPlacement(width / density, height / density, resources.configuration.fontScale)
+        } else {
+            HomeShortcutPlacement.HIDDEN
+        }
+        val below = placement == HomeShortcutPlacement.BELOW
+        shortcuts.isVisible = placement != HomeShortcutPlacement.HIDDEN
+        val end = if (placement == HomeShortcutPlacement.BESIDE) stripWidth else 0
+        if ((cards.layoutParams as FrameLayout.LayoutParams).marginEnd != end) {
+            cards.updateLayoutParams<FrameLayout.LayoutParams> { marginEnd = end }
+        }
+        val anchor = Gravity.END or if (below) Gravity.BOTTOM else Gravity.CENTER_VERTICAL
+        if ((shortcuts.layoutParams as FrameLayout.LayoutParams).gravity != anchor) {
+            shortcuts.updateLayoutParams<FrameLayout.LayoutParams> { gravity = anchor }
+        }
+        // BcSmartspaceView scales short rows from its native height. Keep the
+        // page dots in place and reserve the button row only inside the pager.
+        val reserved = if (below) (buttonSize * cardHeight.toFloat() / minOf(height, cardHeight)).roundToInt() else 0
+        pager.setPadding(pager.paddingLeft, pager.paddingTop, pager.paddingRight, originalBottom + reserved)
     }
     addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> resize() }
     repeatOnAttached {

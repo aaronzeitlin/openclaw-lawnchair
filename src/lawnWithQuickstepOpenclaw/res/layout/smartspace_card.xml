@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A stacked shortcut row leaves room for the two visible lines, but not
+     the stock template's empty alarm / DND slot and extra spacing. -->
+<app.lawnchair.smartspace.BcSmartspaceCard xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:baselineAligned="false"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:paddingEnd="@dimen/enhanced_smartspace_margin_start_launcher">
+
+    <app.lawnchair.smartspace.DoubleShadowTextView
+        android:id="@+id/title_text"
+        style="@style/EnhancedSmartspaceTextTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/smartspace_subtitle_group"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp">
+
+        <include layout="@layout/smartspace_subtitle_pane" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</app.lawnchair.smartspace.BcSmartspaceCard>
