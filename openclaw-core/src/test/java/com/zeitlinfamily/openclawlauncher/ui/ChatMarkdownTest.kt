@@ -105,4 +105,53 @@ class ChatMarkdownTest {
         assertEquals("Run curl $url or ($url)", body.text)
         assertEquals(body.text.lastIndexOf(url), body.getLinkAnnotations(0, body.length).single().start)
     }
+
+    @Test fun sentTextStaysLiteralAndOnlySafeWebAddressesBecomeLinks() {
+        val run = "https://example.org/path_(a)?job=x&run=cron%3Aabc"
+        val text = "**keep** this ($run). <https://example.org> http://guest@host/x file:///tmp"
+        val message = sentMessage(text)
+        assertEquals(text, message.text)
+        val links = message.getLinkAnnotations(0, message.length)
+        assertEquals(listOf(run, "https://example.org"), links.map { (it.item as LinkAnnotation.Url).url })
+        assertEquals(listOf(run, "https://example.org"), links.map { message.text.substring(it.start, it.end) })
+    }
+
+    @Test fun sentCommandExamplesStayInertAndProseLinksUseOriginalOffsets() {
+        val text = "`curl https://code.org`\r\n```sh\r\ncurl https://code.org\r\n```\r\nSee https://example.org."
+        val message = sentMessage(text)
+        val link = message.getLinkAnnotations(0, message.length).single()
+        assertEquals(text, message.text)
+        assertEquals("https://example.org", text.substring(link.start, link.end))
+    }
+
+    @Test fun eachReviewUsesExactlyTheDisplayedCommand() {
+        val text = "First\n```sh\n  pwd  \n```\nNext\n```json\n{\"path\":\"https://example.org\"}\n```\n```bash\nls -a\n```"
+        val blocks = chatBlocks(text)
+        assertEquals(5, blocks.size)
+        assertEquals(ChatBlock.Prose("Next"), blocks[2])
+        val code = blocks.filterIsInstance<ChatBlock.Code>()
+        assertEquals(listOf("  pwd  ", "ls -a"), code.filter { it.canReview }.map { it.text })
+        val body = chatMarkdown(text)
+        assertTrue(body.getLinkAnnotations(0, body.length).isEmpty())
+    }
+
+    @Test fun shorterOrDifferentMarkersDoNotCloseLongFences() {
+        val sample = "```sh\npwd\n```\n~~~"
+        val partial = chatBlocks("````markdown\n$sample").single() as ChatBlock.Code
+        assertEquals(sample, partial.text)
+        assertTrue(!partial.complete && !partial.canReview)
+        val finished = chatBlocks("````markdown\n$sample\n````").single() as ChatBlock.Code
+        assertTrue(finished.complete && !finished.canReview)
+        assertEquals(sample, finished.text)
+        val incomplete = chatBlocks("```bash\nls\n``").single() as ChatBlock.Code
+        assertTrue(!incomplete.canReview)
+    }
+
+    @Test fun aStreamingFenceKeepsUrlsAndFormattingInert() {
+        val source = "Before\n~~~sh\ncurl https://example.org\n*literal*\n"
+        val body = chatMarkdown(source, autoLink = false)
+        assertTrue(body.getLinkAnnotations(0, body.length).isEmpty())
+        assertTrue(body.text.contains("*literal*"))
+        assertTrue(!(chatBlocks(source).last() as ChatBlock.Code).canReview)
+    }
 }

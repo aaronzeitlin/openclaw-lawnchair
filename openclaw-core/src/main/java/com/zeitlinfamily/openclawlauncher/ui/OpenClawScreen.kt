@@ -348,7 +348,7 @@ fun OpenClawScreen(
                     item(key = "streaming") {
                         Column {
                             if (streamingMessage != null && streamingMessage.text != messages.lastOrNull()?.text) {
-                                ChatBubble(message = streamingMessage)
+                                AssistantMessage(streamingMessage.text, streaming = true, onReview = {})
                             }
                             if (isActive) ReplyIndicator(
                                 (if (!hasStreaming && !sending) typingActor else null) ?: currentAgent?.displayName ?: "OpenClaw",
@@ -361,15 +361,10 @@ fun OpenClawScreen(
 
                 items(messages.asReversed(), key = { it.id }) { msg ->
                     Column {
-                        ChatBubble(message = msg)
-                        if (msg.role == MessageRole.ASSISTANT && !msg.isStreaming) {
-                            val blocks = remember(msg.text) { shellSnippets(msg.text) }
-                            blocks.forEachIndexed { index, code ->
-                                TextButton(onClick = { handoff.review(code) }) {
-                                    val suffix = if (blocks.size > 1) " #${index + 1}" else ""
-                                    Text("Review in Terminal$suffix", color = LauncherColors.OpenClawCyan)
-                                }
-                            }
+                        if (msg.role == MessageRole.ASSISTANT) {
+                            AssistantMessage(msg.text, msg.isStreaming, handoff::review)
+                        } else {
+                            ChatBubble(msg)
                         }
                         val id = if (connection.isDemoMode) msg.id else msg.messageId
                         if (id != null && activeSessionKey != null && msg.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)) {
@@ -452,7 +447,21 @@ fun OpenClawScreen(
             }
         }
 
-        if (transfer == null) {
+        // While typing, leave space for the transcript. Decisions that need approval
+        // keep their dedicated action, even with the keyboard up.
+        val compact = keyboardVisible && transfer == null && approvals.isEmpty()
+        fun newChat() {
+            if (activeSessionKey != null) {
+                rememberDeparture()
+                onRestoreDraft(selectedAgentId)
+            }
+            focusDraft = selectedAgentId to null
+        }
+        fun showActivity() {
+            panel = AgentSheet.ACTIVITY
+            if (connected && !connection.isDemoMode) onRefreshActivity()
+        }
+        if (transfer == null && !compact) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
@@ -468,8 +477,7 @@ fun OpenClawScreen(
                     activityColor, Modifier.weight(1.12f),
                     count = if (approvals.isNotEmpty()) approvals.size else unread
                 ) {
-                    panel = AgentSheet.ACTIVITY
-                    if (connected && !connection.isDemoMode) onRefreshActivity()
+                    showActivity()
                 }
                 if (showLatest) {
                     IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
@@ -477,14 +485,7 @@ fun OpenClawScreen(
                     }
                 }
                 IconButton(
-                    onClick = {
-                        // Stay local until Send. Reopening a draft must never create empty chats.
-                        if (activeSessionKey != null) {
-                            rememberDeparture()
-                            onRestoreDraft(selectedAgentId)
-                        }
-                        focusDraft = selectedAgentId to null
-                    },
+                    onClick = ::newChat,
                     enabled = canChat
                 ) {
                     Icon(
@@ -507,8 +508,23 @@ fun OpenClawScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 10.dp, end = 4.dp)
+                modifier = Modifier.padding(start = if (compact) 2.dp else 10.dp, end = 4.dp)
             ) {
+                if (compact) {
+                    key(conversation, isActive) {
+                        ConversationMenu(
+                            unread, activityColor, canChat,
+                            agents = { panel = AgentSheet.AGENTS },
+                            activity = ::showActivity,
+                            newChat = ::newChat
+                        )
+                    }
+                    if (showLatest) {
+                        IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                            Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = draft,
                     readOnly = sending,
@@ -723,36 +739,25 @@ private fun ChatBubble(message: OpenClawMessage) {
         }
         return
     }
-    if (message.role == MessageRole.ASSISTANT) {
-        val body = remember(message.text, message.isStreaming) {
-            chatMarkdown(message.text, autoLink = !message.isStreaming)
-        }
-        SelectionContainer {
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyLarge,
-                color = LauncherColors.TextPrimary,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)
-            )
-        }
-        return
-    }
     val isUser = message.role == MessageRole.USER
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(start = if (isUser) 32.dp else 0.dp),
+        contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (isUser) LauncherColors.OpenClawCyan.copy(alpha = 0.2f) else LauncherColors.AlertCoral.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, (if (isUser) LauncherColors.OpenClawCyan else LauncherColors.AlertCoral).copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth(0.9f)
+            shape = RoundedCornerShape(18.dp, 18.dp, if (isUser) 5.dp else 18.dp, 18.dp),
+            color = if (isUser) LauncherColors.OpenClawCyan.copy(alpha = 0.17f) else LauncherColors.AlertCoral.copy(alpha = 0.14f),
+            border = if (isUser) null else BorderStroke(1.dp, LauncherColors.AlertCoral.copy(alpha = 0.5f))
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            val body = remember(message.text, isUser) {
+                if (isUser) sentMessage(message.text) else androidx.compose.ui.text.AnnotatedString(message.text)
+            }
+            SelectionContainer {
                 Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = body,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = LauncherColors.TextPrimary
                 )
             }
