@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.OutputStream
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Properties
 import java.util.concurrent.atomic.AtomicLong
 
@@ -363,7 +365,19 @@ class SshTerminalManager(
                 }
             } catch (err: Throwable) {
                 if (!isActive || connectionGen.get() != myGen) return@launch
-                val msg = err.message ?: "SSH connection failed"
+                val host = TmuxQuickTargets.parseHostAndPort(creds.host).first
+                val causes = generateSequence(err) { it.cause }.toList()
+                val msg = when {
+                    attemptMismatchHost != null -> "Host key changed. Verify the server identity before connecting again."
+                    causes.any { it is UnknownHostException } ->
+                        "Can’t find $host. Check Tailscale DNS or edit the command to use the full hostname or IP address."
+                    causes.any { it is SocketTimeoutException } ||
+                        err.message.orEmpty().contains("timeout", ignoreCase = true) ->
+                        "Couldn’t reach $host. Check that OpenClaw is routed through Tailscale, then retry."
+                    err.message.orEmpty().startsWith("Auth fail", ignoreCase = true) ->
+                        "Sign-in failed. Check the SSH username and password, then retry."
+                    else -> "Couldn’t connect to $host. Check that SSH is running and the port is correct."
+                }
                 if (passwordOverride == null) {
                     bridge.appendLocalAnsi("\n\u001B[31m[ssh] Error: $msg\u001B[0m\n")
                 }

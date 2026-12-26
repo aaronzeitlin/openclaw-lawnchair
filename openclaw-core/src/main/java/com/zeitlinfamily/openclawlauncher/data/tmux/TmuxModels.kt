@@ -68,6 +68,22 @@ data class TerminalConnectionState(
 
 data class UntrustedSshHostKey(val host: String, val fingerprint: String)
 
+private val sshCommandHostPattern = Regex("[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?")
+
+internal fun isValidSshCommandHost(value: String): Boolean {
+    if (!sshCommandHostPattern.matches(value)) return false
+    val port = value.substringAfter(':', "")
+    return port.isEmpty() || port.toInt() in 1..65535
+}
+
+/** Resolves an explicitly configured shortcut. An explicit host or port stays as typed. */
+internal fun resolveSshShortcut(host: String, alias: String, configuredHost: String): String =
+    if (alias.isNotBlank() && ':' !in host && host.equals(alias, ignoreCase = true)) {
+        configuredHost
+    } else {
+        host
+    }
+
 object TmuxQuickTargets {
     fun parseHostAndPort(raw: String): Pair<String, Int> {
         val clean = raw.trim()

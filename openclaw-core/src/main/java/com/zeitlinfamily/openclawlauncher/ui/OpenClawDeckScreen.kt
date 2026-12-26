@@ -405,9 +405,18 @@ fun OpenClawRightDeckScreen(
     val lastAssistResult by runtime.lastAssistResult.collectAsState()
     val statusBanner by runtime.statusBanner.collectAsState()
 
+    val showSsh by runtime.showSshTerminal.collectAsState()
+    val ssh = if (showSsh) runtime.sshTerminal else null
+    val sshConnection = if (ssh == null) null else ssh.connectionState.collectAsState().value
+
     var showHaSignIn by remember { mutableStateOf(false) }
 
     var sshCommand by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(config.lastSshCommand) {
+        if (sshCommand.isBlank()) sshCommand = config.lastSshCommand
+    }
+    var retrySsh by remember { mutableStateOf(false) }
+    var editSsh by remember { mutableStateOf(false) }
     val pagerState = rememberPagerState(
         initialPage = activeTab.toRightPagerIndex(),
         pageCount = { RightDeckPagerOrder.size }
@@ -551,50 +560,63 @@ fun OpenClawRightDeckScreen(
                             val isRunning by runtime.localTerminalRunning.collectAsState()
                             if (sessionFlow != null) {
                                 val session by sessionFlow.collectAsState()
-                                val showSsh by runtime.showSshTerminal.collectAsState()
-                                val ssh = if (showSsh) runtime.sshTerminal else null
                                 val isActive = pagerState.currentPage == OpenClawDeckTab.TMUX.toRightPagerIndex()
-                                if (ssh != null) {
-                                    val connection by ssh.connectionState.collectAsState()
-                                    TmuxScreen(
-                                        terminalSession = ssh.terminalSession,
-                                        isRunning = connection.status == TerminalConnectionStatus.CONNECTED,
-                                        isActivePage = isActive,
-                                        onAttachSessionClient = ssh::attachUiClient,
-                                        onRestartSession = null,
-                                        onSendBytes = ssh::sendBytes,
-                                        onShowToast = runtime::showBanner,
-                                        terminalLabel = connection.hostLabel.ifBlank { "SSH" },
-                                        terminalDetail = connection.untrustedHostKey?.let {
-                                            "Verify the host fingerprint for ${it.host} before connecting:\n${it.fingerprint}"
-                                        } ?: connection.detail,
-                                        switchLabel = "Local shell",
-                                        onSwitchTerminal = runtime::returnToLocalShell,
-                                        onOpenSshSettings = onOpenSettings,
-                                        onResize = ssh::resize,
-                                        onTrustHost = connection.untrustedHostKey?.let { key ->
+                                val connection = sshConnection
+                                val hostKey = connection?.untrustedHostKey
+                                val returnToShell = {
+                                    runtime.selectDeckTab(OpenClawDeckTab.TMUX)
+                                    runtime.returnToLocalShell()
+                                }
+                                val retry = {
+                                    retrySsh = true
+                                    returnToShell()
+                                }
+                                TmuxScreen(
+                                    terminalSession = ssh?.terminalSession ?: session,
+                                    isRunning = if (connection == null) isRunning else connection.status == TerminalConnectionStatus.CONNECTED,
+                                    isActivePage = isActive,
+                                    onAttachSessionClient = if (ssh == null) runtime::attachTerminalUiClient else ssh::attachUiClient,
+                                    onRestartSession = if (ssh == null) runtime::restartLocalTerminal else null,
+                                    onSendBytes = if (ssh == null) runtime::sendTerminalBytes else ssh::sendBytes,
+                                    onShowToast = runtime::showBanner,
+                                    terminalLabel = connection?.hostLabel?.ifBlank { "SSH" },
+                                    terminalDetail = hostKey?.let {
+                                        "Verify the fingerprint for ${it.host} before connecting:\n${it.fingerprint}"
+                                    } ?: connection?.detail,
+                                    switchLabel = "Local shell",
+                                    onSwitchTerminal = if (ssh == null) null else returnToShell,
+                                    onResize = ssh?.let { it::resize },
+                                    onTrustHost = ssh?.let { manager ->
+                                        hostKey?.let { key ->
                                             {
-                                                ssh.approveHostKey(key)
-                                                runtime.returnToLocalShell()
-                                                runtime.showBanner("Run the SSH command again to connect")
+                                                manager.approveHostKey(key)
+                                                retry()
                                             }
                                         }
-                                    )
-                                } else {
-                                    TmuxScreen(
-                                        terminalSession = session,
-                                        isRunning = isRunning,
-                                        isActivePage = isActive,
-                                        onAttachSessionClient = runtime::attachTerminalUiClient,
-                                        onRestartSession = runtime::restartLocalTerminal,
-                                        onSendBytes = runtime::sendTerminalBytes,
-                                        onShowToast = runtime::showBanner,
-                                        sshCommand = sshCommand,
-                                        onSshCommandChange = { sshCommand = it },
-                                        defaultSshUser = config.sshUser,
-                                        onConnectSsh = runtime::connectTerminalSsh
-                                    )
-                                }
+                                    },
+                                    onRetrySsh = if (hostKey == null && connection != null &&
+                                        (connection.status == TerminalConnectionStatus.ERROR ||
+                                            connection.status == TerminalConnectionStatus.DISCONNECTED)
+                                    ) retry else null,
+                                    onEditSsh = if (ssh == null) null else {
+                                        {
+                                            editSsh = true
+                                            returnToShell()
+                                        }
+                                    },
+                                    sshCommand = sshCommand,
+                                    onSshCommandChange = { sshCommand = it },
+                                    retrySsh = retrySsh,
+                                    onRetrySshHandled = { retrySsh = false },
+                                    editSsh = editSsh,
+                                    onEditSshHandled = { editSsh = false },
+                                    defaultSshUser = config.sshUser,
+                                    configuredSshHost = config.sshHost,
+                                    sshAlias = config.sshAlias,
+                                    onConnectSsh = if (ssh == null) {
+                                        { host, user, password -> runtime.connectTerminalSsh(sshCommand, host, user, password) }
+                                    } else null
+                                )
                             }
                         }
                     }
@@ -650,7 +672,8 @@ fun OpenClawRightDeckScreen(
                                 val badgeColor: Color? = when (tab) {
                                     OpenClawDeckTab.HOME_ASSISTANT ->
                                         if (haSummary.hasAttentionAlerts) LauncherColors.AlertCoral else null
-                                    OpenClawDeckTab.TMUX -> null
+                                    OpenClawDeckTab.TMUX ->
+                                        if (sshConnection?.status == TerminalConnectionStatus.CONNECTED) LauncherColors.HomeEmerald else null
                                     OpenClawDeckTab.OPENCLAW -> null
                                 }
 

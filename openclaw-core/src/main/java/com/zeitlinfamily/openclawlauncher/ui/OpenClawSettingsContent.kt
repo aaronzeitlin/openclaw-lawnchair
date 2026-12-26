@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.zeitlinfamily.openclawlauncher.data.tmux.isValidSshCommandHost
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
@@ -98,7 +99,10 @@ fun OpenClawSettingsContent(
     var haUrl by rememberSaveable(config) { mutableStateOf(config.homeAssistantUrl) }
     var haToken by remember(config) { mutableStateOf(config.homeAssistantToken) }
     var sshHost by rememberSaveable(config) { mutableStateOf(config.sshHost) }
+    var sshAlias by rememberSaveable(config) { mutableStateOf(config.sshAlias) }
     var sshUser by rememberSaveable(config) { mutableStateOf(config.sshUser) }
+    val shortcutInvalid = sshAlias.isNotBlank() && (':' in sshAlias || !isValidSshCommandHost(sshAlias.trim()))
+    val shortcutHostInvalid = sshAlias.isNotBlank() && !isValidSshCommandHost(sshHost.trim())
     var sshPassword by remember(config) { mutableStateOf(config.sshPassword) }
     var sshPrivateKey by remember(config) { mutableStateOf(config.sshPrivateKey) }
     var updateFeedUrl by rememberSaveable(config) { mutableStateOf(config.updateFeedUrl) }
@@ -179,6 +183,7 @@ fun OpenClawSettingsContent(
                 homeAssistantUrl = haUrl,
                 homeAssistantToken = haToken,
                 sshHost = sshHost,
+                sshAlias = sshAlias,
                 sshUser = sshUser,
                 sshPassword = sshPassword,
                 sshPrivateKey = sshPrivateKey,
@@ -514,6 +519,24 @@ fun OpenClawSettingsContent(
                                         value = sshHost,
                                         onValueChange = { sshHost = it },
                                         label = { Text("SSH Host") },
+                                        isError = shortcutHostInvalid,
+                                        supportingText = if (shortcutHostInvalid) ({ Text("Enter a hostname or IP with an optional port.") }) else null,
+                                        singleLine = true,
+                                        colors = settingsFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = sshAlias,
+                                        onValueChange = { sshAlias = it },
+                                        label = { Text("SSH Shortcut (optional)") },
+                                        isError = shortcutInvalid,
+                                        supportingText = {
+                                            Text(
+                                                if (shortcutInvalid) "Enter a hostname-style name without a port."
+                                                else "Type this name in Terminal to use the SSH Host above."
+                                            )
+                                        },
                                         singleLine = true,
                                         colors = settingsFieldColors(),
                                         modifier = Modifier.fillMaxWidth()
@@ -559,6 +582,7 @@ fun OpenClawSettingsContent(
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Button(
                                         onClick = ::saveAdvanced,
+                                        enabled = !shortcutInvalid && !shortcutHostInvalid,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = LauncherColors.OpenClawCyan,
                                             contentColor = LauncherColors.SolidObsidian

@@ -78,7 +78,7 @@ class OpenClawRuntimeCoreTest {
         )
         assertEquals("OpenClaw", OpenClawDeckTab.OPENCLAW.label)
         assertEquals("Home", OpenClawDeckTab.HOME_ASSISTANT.label)
-        assertEquals("tmux", OpenClawDeckTab.TMUX.label)
+        assertEquals("Terminal", OpenClawDeckTab.TMUX.label)
     }
 
     @Test

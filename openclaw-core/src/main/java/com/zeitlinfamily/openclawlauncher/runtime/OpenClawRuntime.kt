@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class OpenClawDeckTab(val label: String) {
     OPENCLAW("OpenClaw"),
     HOME_ASSISTANT("Home"),
-    TMUX("tmux")
+    TMUX("Terminal")
 }
 
 enum class CommandTarget {
@@ -116,10 +116,13 @@ class OpenClawRuntime private constructor(
     private val _showSshTerminal = MutableStateFlow(false)
     internal val showSshTerminal = _showSshTerminal.asStateFlow()
 
-    internal fun connectTerminalSsh(host: String, user: String, password: String) {
+    internal fun connectTerminalSsh(command: String, host: String, user: String, password: String) {
         val terminal = sshTerminal ?: return
         _showSshTerminal.value = true
         terminal.connectWithPassword(host, user, password)
+        scope.launch {
+            configRepository.applyPatch(OpenClawConfigPatch(lastSshCommand = command))
+        }
     }
 
     internal fun returnToLocalShell() {

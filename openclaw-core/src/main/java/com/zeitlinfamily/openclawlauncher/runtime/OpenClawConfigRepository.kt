@@ -47,6 +47,8 @@ data class OpenClawConfig(
     val homeAssistantTokenExpiresAtMs: Long = 0L,
     val pinnedEntityIds: List<String> = DEFAULT_PINNED_ENTITIES,
     val sshHost: String = "nacho-idea",
+    val sshAlias: String = "",
+    val lastSshCommand: String = "",
     val sshUser: String = "az",
     val sshPassword: String = "",
     val sshPrivateKey: String = "",
@@ -76,6 +78,8 @@ data class OpenClawConfigPatch(
     val homeAssistantUrl: String? = null,
     val homeAssistantToken: String? = null,
     val sshHost: String? = null,
+    val sshAlias: String? = null,
+    val lastSshCommand: String? = null,
     val sshUser: String? = null,
     val sshPassword: String? = null,
     val sshPrivateKey: String? = null,
@@ -103,6 +107,8 @@ class OpenClawConfigRepository(
         val PINNED_ENTITIES = stringSetPreferencesKey("pinned_entities")
         val PINNED_ENTITIES_ORDERED = stringPreferencesKey("pinned_entities_ordered")
         val SSH_HOST = stringPreferencesKey("ssh_host")
+        val SSH_ALIAS = stringPreferencesKey("ssh_alias")
+        val LAST_SSH_COMMAND = stringPreferencesKey("last_ssh_command")
         val SSH_USER = stringPreferencesKey("ssh_user")
         val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         val DEMO_MODE = booleanPreferencesKey("demo_mode")
@@ -164,6 +170,8 @@ class OpenClawConfigRepository(
                 ?: prefs[Keys.PINNED_ENTITIES]?.toList()?.sorted()
                 ?: defaults.pinnedEntityIds,
             sshHost = prefs[Keys.SSH_HOST] ?: defaults.sshHost,
+            sshAlias = prefs[Keys.SSH_ALIAS].orEmpty(),
+            lastSshCommand = prefs[Keys.LAST_SSH_COMMAND].orEmpty(),
             sshUser = prefs[Keys.SSH_USER] ?: defaults.sshUser,
             sshPassword = secrets.get(SecretKeys.SSH_PASSWORD),
             sshPrivateKey = secrets.get(SecretKeys.SSH_PRIVATE_KEY),
@@ -184,6 +192,8 @@ class OpenClawConfigRepository(
                 homeAssistantUrl = config.homeAssistantUrl,
                 homeAssistantToken = config.homeAssistantToken,
                 sshHost = config.sshHost,
+                sshAlias = config.sshAlias,
+                lastSshCommand = config.lastSshCommand,
                 sshUser = config.sshUser,
                 sshPassword = config.sshPassword,
                 sshPrivateKey = config.sshPrivateKey,
@@ -224,6 +234,8 @@ class OpenClawConfigRepository(
             patch.homeAssistantUrl?.let { prefs[Keys.HA_URL] = it.trim() }
             patch.homeAssistantToken?.let { prefs.remove(Keys.HA_TOKEN_LEGACY) }
             patch.sshHost?.let { prefs[Keys.SSH_HOST] = it.trim().ifBlank { "nacho-idea" } }
+            patch.sshAlias?.let { prefs[Keys.SSH_ALIAS] = it.trim() }
+            patch.lastSshCommand?.let { prefs[Keys.LAST_SSH_COMMAND] = it.trim() }
             patch.sshUser?.let { prefs[Keys.SSH_USER] = it.trim().ifBlank { "az" } }
             patch.updateFeedUrl?.let { prefs[Keys.UPDATE_FEED_URL] = it.trim() }
             patch.demoMode?.let { prefs[Keys.DEMO_MODE] = it }

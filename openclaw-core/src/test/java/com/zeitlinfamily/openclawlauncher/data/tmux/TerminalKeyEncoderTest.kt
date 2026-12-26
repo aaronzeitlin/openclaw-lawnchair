@@ -46,4 +46,19 @@ class TerminalKeyEncoderTest {
         assertEquals("nacho-idea" to 22, TmuxQuickTargets.parseHostAndPort("nacho-idea"))
         assertEquals("100.64.0.2" to 2222, TmuxQuickTargets.parseHostAndPort("100.64.0.2:2222"))
     }
+    @Test
+    fun resolvesOnlyAnExplicitlyConfiguredShortcutWithoutAPort() {
+        assertEquals("100.76.0.20:2222", resolveSshShortcut("DESK", "desk", "100.76.0.20:2222"))
+        assertEquals("desk:2200", resolveSshShortcut("desk:2200", "desk", "100.76.0.20"))
+        assertEquals("other", resolveSshShortcut("other", "desk", "100.76.0.20"))
+        assertEquals("desk", resolveSshShortcut("desk", "", "100.76.0.20"))
+    }
+
+    @Test
+    fun acceptsOnlyValidExplicitPorts() {
+        assertEquals(true, isValidSshCommandHost("desk:65535"))
+        assertEquals(false, isValidSshCommandHost("desk:0"))
+        assertEquals(false, isValidSshCommandHost("desk:65536"))
+    }
+
 }
