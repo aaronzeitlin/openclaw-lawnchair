@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -69,6 +70,8 @@ import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalExtraKey
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalKeyEncoder
+import com.zeitlinfamily.openclawlauncher.data.tmux.isValidSshCommandHost
+import com.zeitlinfamily.openclawlauncher.data.tmux.resolveSshShortcut
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import kotlin.math.roundToInt
 
@@ -85,12 +88,19 @@ fun TmuxScreen(
     onSwitchTerminal: (() -> Unit)? = null,
     terminalLabel: String? = null,
     terminalDetail: String? = null,
-    onOpenSshSettings: (() -> Unit)? = null,
     onResize: ((Int, Int) -> Unit)? = null,
     onTrustHost: (() -> Unit)? = null,
+    onRetrySsh: (() -> Unit)? = null,
+    onEditSsh: (() -> Unit)? = null,
     sshCommand: String = "",
     onSshCommandChange: (String) -> Unit = {},
+    retrySsh: Boolean = false,
+    onRetrySshHandled: () -> Unit = {},
+    editSsh: Boolean = false,
+    onEditSshHandled: () -> Unit = {},
     defaultSshUser: String = "",
+    configuredSshHost: String = "",
+    sshAlias: String = "",
     onConnectSsh: ((String, String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -99,6 +109,7 @@ fun TmuxScreen(
     var ctrlArmed by remember { mutableStateOf(false) }
     var altArmed by remember { mutableStateOf(false) }
     var fontSizePx by remember { mutableIntStateOf(30) }
+    var showLineInput by remember(terminalSession) { mutableStateOf(false) }
     val terminalViewHolder = remember { object { var view: TerminalView? = null } }
 
     LaunchedEffect(isActivePage) {
@@ -109,6 +120,11 @@ fun TmuxScreen(
                 imm?.hideSoftInputFromWindow(tv.windowToken, 0)
             }
         }
+    }
+
+    LaunchedEffect(terminalSession) {
+        ctrlArmed = false
+        altArmed = false
     }
 
     LaunchedEffect(isRunning, terminalSession) {
@@ -124,6 +140,7 @@ fun TmuxScreen(
     val latestCtrl by rememberUpdatedState(ctrlArmed)
     val latestAlt by rememberUpdatedState(altArmed)
     val latestToast by rememberUpdatedState(onShowToast)
+    val latestResize by rememberUpdatedState(onResize)
 
     val sessionClient = remember(context) {
         object : TerminalSessionClient {
@@ -173,7 +190,7 @@ fun TmuxScreen(
         }
     }
 
-    DisposableEffect(sessionClient, terminalLabel != null) {
+    DisposableEffect(sessionClient, terminalSession) {
         onAttachSessionClient(sessionClient)
         onDispose {
             onAttachSessionClient(null)
@@ -281,6 +298,9 @@ fun TmuxScreen(
                 )
             }
 
+            IconButton(enabled = isRunning, onClick = { showLineInput = true }) {
+                Icon(Icons.Rounded.Edit, contentDescription = "Type or paste a line")
+            }
             if (onSwitchTerminal != null) {
                 TextButton(onClick = onSwitchTerminal) { Text(switchLabel) }
             }
@@ -301,19 +321,32 @@ fun TmuxScreen(
         }
 
         if (onConnectSsh != null) {
-            SshCommandPrompt(sshCommand, onSshCommandChange, defaultSshUser, onConnectSsh)
+            SshCommandPrompt(
+                command = sshCommand,
+                onCommandChange = onSshCommandChange,
+                defaultUser = defaultSshUser,
+                configuredHost = configuredSshHost,
+                alias = sshAlias,
+                retry = retrySsh,
+                onRetryHandled = onRetrySshHandled,
+                edit = editSsh,
+                onEditHandled = onEditSshHandled,
+                onConnect = onConnectSsh
+            )
         }
 
         if (!isRunning && terminalDetail != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(terminalDetail, modifier = Modifier.weight(1f), color = LauncherColors.TextSecondary)
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(terminalDetail, color = LauncherColors.TextSecondary)
                 if (onTrustHost != null) {
                     TextButton(onClick = onTrustHost) { Text("Trust fingerprint") }
-                } else if (onOpenSshSettings != null) {
-                    TextButton(onClick = onOpenSshSettings) { Text("SSH settings") }
+                } else if (onRetrySsh != null) {
+                    Row {
+                        TextButton(onClick = onRetrySsh) { Text("Retry") }
+                        if (onEditSsh != null) {
+                            TextButton(onClick = onEditSsh) { Text("Edit command") }
+                        }
+                    }
                 }
             }
         }
@@ -336,10 +369,8 @@ fun TmuxScreen(
                         isFocusableInTouchMode = true
                         setTerminalViewClient(viewClient)
                         attachSession(terminalSession)
-                        if (onResize != null) {
-                            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                                currentSession?.emulator?.let { onResize(it.mColumns, it.mRows) }
-                            }
+                        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                            currentSession?.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                         }
                         setOnTouchListener { v, event ->
                             val tv = v as? TerminalView
@@ -354,7 +385,9 @@ fun TmuxScreen(
                 update = { view ->
                     terminalViewHolder.view = view
                     if (view.currentSession !== terminalSession) {
+                        if (view.isSelectingText) view.stopTextSelectionMode()
                         view.attachSession(terminalSession)
+                        terminalSession.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                     }
                     view.onScreenUpdated()
                 },
@@ -391,6 +424,40 @@ fun TmuxScreen(
             }
         )
     }
+
+    if (showLineInput && isRunning) {
+        TerminalLineInput(
+            onDismiss = { showLineInput = false },
+            onSend = { line ->
+                onSendBytes((line + "\r").toByteArray(Charsets.UTF_8))
+                showLineInput = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun TerminalLineInput(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    var line by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Type or paste a line") },
+        text = {
+            OutlinedTextField(
+                value = line,
+                onValueChange = { text -> line = text.replace(Regex("""[\r\n]+"""), " ").filter { it >= ' ' && it != '\u007f' } },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                label = { Text("Terminal input") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { if (line.isNotEmpty()) onSend(line) })
+            )
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        },
+        confirmButton = { TextButton(enabled = line.isNotEmpty(), onClick = { onSend(line) }) { Text("Send") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
@@ -398,6 +465,12 @@ private fun SshCommandPrompt(
     command: String,
     onCommandChange: (String) -> Unit,
     defaultUser: String,
+    configuredHost: String,
+    alias: String,
+    retry: Boolean,
+    onRetryHandled: () -> Unit,
+    edit: Boolean,
+    onEditHandled: () -> Unit,
     onConnect: (String, String, String) -> Unit
 ) {
     var destination by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -406,15 +479,30 @@ private fun SshCommandPrompt(
         val parts = command.trim().split(Regex("""\s+"""))
         val target = parts.getOrNull(1).orEmpty()
         val user = target.substringBefore('@', defaultUser)
-        val host = target.substringAfter('@')
-        if (parts.size == 2 && parts.first() == "ssh" &&
+        val typedHost = target.substringAfter('@')
+        val host = resolveSshShortcut(typedHost, alias, configuredHost)
+        if (command.length <= 512 && parts.size == 2 && parts.first() == "ssh" &&
             user.matches(Regex("[A-Za-z0-9_.-]+")) &&
-            host.matches(Regex("[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?"))
+            isValidSshCommandHost(typedHost) && isValidSshCommandHost(host)
         ) {
             destination = host to user
             invalidCommand = false
         } else {
             invalidCommand = true
+        }
+    }
+
+    val commandFocus = remember { FocusRequester() }
+    LaunchedEffect(edit) {
+        if (edit) {
+            commandFocus.requestFocus()
+            onEditHandled()
+        }
+    }
+    LaunchedEffect(retry) {
+        if (retry) {
+            submitCommand()
+            onRetryHandled()
         }
     }
 
@@ -424,12 +512,16 @@ private fun SshCommandPrompt(
             onCommandChange(it)
             invalidCommand = false
         },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(commandFocus),
         label = { Text("SSH command") },
         placeholder = { Text("ssh nacho-idea") },
         singleLine = true,
         isError = invalidCommand,
-        supportingText = if (invalidCommand) ({ Text("Enter ssh host or ssh user@host") }) else null,
+        supportingText = when {
+            invalidCommand -> ({ Text("Enter ssh host or ssh user@host") })
+            command.isBlank() -> ({ Text("Example: ssh nacho-idea") })
+            else -> null
+        },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { submitCommand() }),
         trailingIcon = { TextButton(onClick = submitCommand) { Text("Go") } }
