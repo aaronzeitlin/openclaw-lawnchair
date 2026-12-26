@@ -150,7 +150,9 @@ fun OpenClawScreen(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                                 )
                             }
-                            currentAgent?.recommendedPrompts.orEmpty().forEach { prompt ->
+                            val starters = if (activeSessionKey == null && draft.isNotBlank()) emptyList()
+                                else currentAgent?.recommendedPrompts.orEmpty()
+                            starters.forEach { prompt ->
                                 key(prompt) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
