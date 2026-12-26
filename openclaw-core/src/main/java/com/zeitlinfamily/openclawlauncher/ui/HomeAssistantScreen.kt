@@ -81,7 +81,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HOUSE_GOODNIGHT
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionState
-import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaEntity
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaTodoItem
@@ -118,12 +117,15 @@ fun HomeAssistantScreen(
     onAddTodoItem: (String, String, (Boolean) -> Unit) -> Unit,
     onCompleteTodoItem: (String, HaTodoItem) -> Unit = { _, _ -> },
     onReconnect: () -> Unit,
+    lastUpdateMs: Long?,
+    onAskOpenClaw: (String) -> Unit,
     onPreviewSignIn: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
     // Lazy cards are disposed on filter changes. Keep private input in memory only.
     val drafts = remember(accountGeneration, homeAssistantUrl, connection.isDemoMode) { HomeTodoDrafts() }
     val dashboard = remember(entities, connection) { HomeAssistantDashboard(entities, connection) }
+    val offline = prolongedOutage(dashboard.online)
     var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight, isActive) {
         mutableStateOf(false)
     }
@@ -200,8 +202,9 @@ fun HomeAssistantScreen(
                     text = when {
                         connection.isDemoMode -> "Preview"
                         dashboard.online -> "Connected"
+                        offline -> "Offline · last update ${shortTime(lastUpdateMs)}"
                         entities.isEmpty() -> "Connecting…"
-                        else -> "Reconnecting · last known states"
+                        else -> "Checking…"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (dashboard.online) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
@@ -211,7 +214,7 @@ fun HomeAssistantScreen(
                 TextButton(onClick = onPreviewSignIn) {
                     Text("Sign in", color = LauncherColors.HomeEmerald)
                 }
-            } else if (connection.status == HaConnectionStatus.ERROR || connection.status == HaConnectionStatus.DISCONNECTED) {
+            } else if (offline) {
                 IconButton(onClick = onReconnect) {
                     Icon(Icons.Rounded.Refresh, "Reconnect Home Assistant", tint = LauncherColors.TextSecondary)
                 }
@@ -278,6 +281,10 @@ fun HomeAssistantScreen(
                                     color = LauncherColors.TextPrimary
                                 )
                             }
+                            TextButton(onClick = {
+                                val time = if (dashboard.online) System.currentTimeMillis() else lastUpdateMs
+                                onAskOpenClaw(summary.alertDraft(dashboard.online, shortTime(time)))
+                            }) { Text("Ask OpenClaw", color = LauncherColors.HomeEmerald) }
                         }
                     }
                 }

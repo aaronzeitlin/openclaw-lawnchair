@@ -80,6 +80,11 @@ class LiveChatTest {
                 val frame = obj(text)
                 val method = frame.string("method")
                 calls.add(frame)
+                if (method == "session.reactions.set" && frame["params"]!!.jsonObject.string("emoji") == "👎") {
+                    val error = """{"code":"FORBIDDEN","message":"your operator role does not permit session reactions"}"""
+                    ws.send("""{"type":"res","id":${frame["id"]},"ok":false,"error":$error}""")
+                    return
+                }
                 val payload = when (method) {
                     "agents.list" -> """{"agents":[{"id":"owner","identity":{"emoji":"👻"}}]}"""
                     "agent.identity.get" -> """{"agentId":"owner","avatar":"$avatar"}"""
@@ -130,16 +135,25 @@ class LiveChatTest {
                     event("session.message", """"message":$result,"messageId":"r1"""")
                     val rows = client.messagesBySession.first { it[key]?.size == 2 && it[key]?.last()?.messageId == "r1" }
                     assertEquals(listOf("Hi", "Complete"), rows[key]?.map { it.text })
+                    val completion = client.glance.results.first { it.isNotEmpty() }.single()
+                    assertEquals(key, completion.key)
+                    assertTrue(completion.matches(rows.getValue(key).last()))
+                    client.glance.markRead(completion)
                     assertTrue(client.react(key, "r1", "👍", false).isSuccess)
                     assertTrue(client.reactions.value.getValue("r1").single().mine)
                     val write = calls.first { it.string("method") == "session.reactions.set" }["params"]!!.jsonObject
                     assertEquals(obj("""{"sessionKey":"$key","messageId":"r1","emoji":"👍","remove":false}"""), write)
                     event("session.reaction", """"sessionId":"abc","messageId":"r1","reactions":[]""")
                     client.reactions.first { it["r1"]?.isEmpty() == true }
+                    assertTrue(client.react(key, "r1", "👎", false).isFailure)
+                    assertTrue(client.reactionNotice.value!!.readOnly)
+                    assertTrue(client.react(key, "r1", "👍", false).isFailure)
+                    assertEquals(2, calls.count { it.string("method") == "session.reactions.set" })
                     assertFalse(client.react("other", "r1", "👍", false).isSuccess)
                     history.set("""[$result,{"role":"user","content":"From web"}]""")
                     event("session.message", """"messageId":"external"""")
                     client.messagesBySession.first { it[key]?.lastOrNull()?.text == "From web" }
+                    assertTrue(client.glance.results.value.isEmpty())
                     event("chat", """"state":"delta","runId":"next","deltaText":"Starting"""")
                     client.streamingBySession.first { it[key]?.text == "Starting" }
                     client.abortChat(key).getOrThrow()

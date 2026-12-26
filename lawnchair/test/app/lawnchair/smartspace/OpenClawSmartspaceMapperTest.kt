@@ -14,6 +14,7 @@ import com.zeitlinfamily.openclawlauncher.data.tmux.TmuxWindow
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateManifest
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
+import com.zeitlinfamily.openclawlauncher.smartspace.GlanceResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,7 +28,7 @@ class OpenClawSmartspaceMapperTest {
     }
 
     @Test
-    fun map_pendingApprovals_singularAndPluralCopyAndTruncation() {
+    fun map_pendingApprovals_useGenericCopyAndHideCommands() {
         val single = OpenClawSmartspaceMapper.map(
             OpenClawSmartspaceSnapshot(
                 pendingApprovals = listOf(
@@ -41,8 +42,7 @@ class OpenClawSmartspaceMapperTest {
         assertEquals(1, single.size)
         assertEquals(OpenClawSmartspaceCardKind.PENDING_APPROVAL, single[0].kind)
         assertEquals("1 OpenClaw approval pending", single[0].title)
-        assertTrue(single[0].subtitle!!.endsWith("…"))
-        assertTrue(single[0].subtitle!!.length <= 48)
+        assertEquals("Tap to review", single[0].subtitle)
         assertEquals(OpenClawDeckTab.OPENCLAW, single[0].targetTab)
         assertEquals(OpenClawSmartspaceMapper.SCORE_PENDING_APPROVAL, single[0].score)
 
@@ -56,7 +56,7 @@ class OpenClawSmartspaceMapperTest {
         )
         assertEquals(1, plural.size)
         assertEquals("2 OpenClaw approvals pending", plural[0].title)
-        assertEquals("tool: deploy prod", plural[0].subtitle)
+        assertEquals("Tap to review", plural[0].subtitle)
         assertEquals(OpenClawDeckTab.OPENCLAW, plural[0].targetTab)
 
         val fallback = OpenClawSmartspaceMapper.map(
@@ -67,6 +67,25 @@ class OpenClawSmartspaceMapperTest {
             ),
         )
         assertEquals("Tap to review", fallback[0].subtitle)
+    }
+
+    @Test
+    fun map_lateGarageOpensSecurityBeforeRoutineCards() {
+        val cards = OpenClawSmartspaceMapper.map(
+            OpenClawSmartspaceSnapshot(
+                garageOpenLate = true,
+                result = GlanceResult("session", "private-session", "private-row", null),
+                pendingApprovals = listOf(ExecApprovalRequest(id = "req-1", command = "private")),
+                haSummary = HomeSummary(openDoors = listOf(HaEntity("cover.garage_door_1", "open", "Garage Door 1"))),
+            ),
+        )
+        assertEquals(3, cards.size)
+        assertEquals("Garage 1 open", cards.first().title)
+        assertEquals(OpenClawDeckTab.HOME_ASSISTANT, cards.first().targetTab)
+        assertEquals(OpenClawSmartspaceCardKind.PENDING_APPROVAL, cards[1].kind)
+        assertEquals("Task complete", cards.last().title)
+        assertEquals(OpenClawDeckTab.OPENCLAW, cards.last().targetTab)
+        assertEquals("session", cards.last().result?.key)
     }
 
     @Test
@@ -94,6 +113,7 @@ class OpenClawSmartspaceMapperTest {
         val fallbackSubtitle = OpenClawSmartspaceMapper.map(
             OpenClawSmartspaceSnapshot(
                 streamingBySession = mapOf("sess-unknown" to "Working..."),
+                sessions = listOf(OpenClawSession(key = "sess-unknown", agentId = "guest", label = "Private chat")),
             ),
         )
         assertEquals(1, fallbackSubtitle.size)
@@ -179,7 +199,7 @@ class OpenClawSmartspaceMapperTest {
         assertEquals(1, liveCards.size)
         assertEquals(OpenClawSmartspaceCardKind.TMUX_LIVE, liveCards[0].kind)
         assertEquals("tmux · nacho-idea", liveCards[0].title)
-        assertEquals("2 windows · claude", liveCards[0].subtitle)
+        assertEquals("2 windows", liveCards[0].subtitle)
         assertEquals(OpenClawDeckTab.TMUX, liveCards[0].targetTab)
 
         val demoConfigCards = OpenClawSmartspaceMapper.map(

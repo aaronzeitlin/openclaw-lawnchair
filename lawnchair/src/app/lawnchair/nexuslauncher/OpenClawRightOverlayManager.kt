@@ -74,6 +74,7 @@ class OpenClawRightOverlayManager(
             setContent {
                 OpenClawRightDeckScreen(
                     runtime = runtime,
+                    handoff = launcher.deckHandoff,
                     isOverlayVisible = contentVisible,
                     canAcceptShellRequest = launcher::hasWindowFocus,
                     backDispatcher = backDispatcher,
@@ -141,6 +142,7 @@ class OpenClawRightOverlayManager(
         if (clamped > 0f || previousProgress > 0f) {
             launcher.dragLayer?.translationX = -sign * width * clamped
         }
+        if (wasVisible && !isNowVisible) launcher.deckHandoff.onHidden(chat = false)
         if (wasVisible != isNowVisible && isNowVisible) {
             val runtime = OpenClawRuntime.getInstance(launcher)
             if (runtime.activeDeckTab.value == OpenClawDeckTab.OPENCLAW) {
