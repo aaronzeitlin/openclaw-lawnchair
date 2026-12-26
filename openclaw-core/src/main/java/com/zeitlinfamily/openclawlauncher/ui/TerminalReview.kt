@@ -10,6 +10,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.termux.terminal.TerminalSession
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 @Composable
@@ -44,12 +47,23 @@ internal fun TerminalCodeReview(
     label: String,
     session: TerminalSession,
     currentRevision: () -> Int,
+    startingLocalShell: Boolean,
     isCurrent: () -> Boolean,
     close: () -> Unit,
     showToast: (String) -> Unit
 ) {
-    // Keep the original session, pane and screen revision throughout this review,
-    // including when the host label stays the same across a reconnect.
+    // A fresh PTY gets its first prompt only after TerminalView has measured the screen.
+    // Wait before presenting the review. Once visible, never rebase it on newer output.
+    var preparing by remember(code) { mutableStateOf(startingLocalShell) }
+    if (preparing) {
+        LaunchedEffect(code) {
+            withTimeoutOrNull(3000) {
+                while (isCurrent() && !session.readyForInsertion()) delay(50)
+            }
+            preparing = false
+        }
+        return
+    }
     val target = remember(code) { TerminalReviewTarget(session, label, currentRevision()) }
     var buffer by remember(code) { mutableStateOf(code) }
     var consumed by remember(code) { mutableStateOf(false) }

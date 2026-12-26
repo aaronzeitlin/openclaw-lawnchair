@@ -105,6 +105,7 @@ internal fun TmuxScreen(
     onEditSsh: (() -> Unit)? = null,
     onAskOpenClaw: (String) -> Unit,
     reviewCode: String?,
+    startingLocalShell: Boolean,
     terminalTargetLabel: String,
     isReviewCurrent: () -> Boolean,
     onReviewClosed: () -> Unit
@@ -583,6 +584,7 @@ internal fun TmuxScreen(
     if (reviewCode != null && acceptsInput) {
         TerminalCodeReview(
             code = reviewCode,
+            startingLocalShell = startingLocalShell,
             label = terminalTargetLabel,
             session = terminalSession,
             currentRevision = {

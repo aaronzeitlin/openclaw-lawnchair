@@ -32,7 +32,8 @@ class DeckHandoff(
         val sessionId: String?,
         val identity: Int,
         val homeAccount: Int,
-        val terminal: TerminalSession?
+        val terminal: TerminalSession?,
+        val startingLocalShell: Boolean
     )
 
     internal var pending by mutableStateOf<Transfer?>(null)
@@ -99,7 +100,8 @@ class DeckHandoff(
         }
         pending = Transfer(
             origin, text, runtime.selectedAgentId.value, key, sessionId,
-            runtime.chatIdentity.value, runtime.homeAssistant.accountGeneration.value, shell
+            runtime.chatIdentity.value, runtime.homeAssistant.accountGeneration.value, shell,
+            shell != null && !runtime.showSshTerminal.value && shell.emulator == null
         )
     }
 

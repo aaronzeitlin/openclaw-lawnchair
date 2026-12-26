@@ -452,50 +452,50 @@ fun OpenClawScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (transfer == null) {
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AgentPanelButton(
-                "Agents", Icons.Rounded.Groups, LauncherColors.OpenClawCyan, Modifier.weight(1f)
-            ) { panel = AgentSheet.AGENTS }
-            AgentPanelButton(
-                activityLabel, if (approvals.isEmpty()) Icons.Rounded.History else Icons.Rounded.FactCheck,
-                activityColor, Modifier.weight(1.12f),
-                count = if (approvals.isNotEmpty()) approvals.size else unread
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                panel = AgentSheet.ACTIVITY
-                if (connected && !connection.isDemoMode) onRefreshActivity()
-            }
-            if (showLatest) {
-                IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
-                    Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
+                AgentPanelButton(
+                    "Agents", Icons.Rounded.Groups, LauncherColors.OpenClawCyan, Modifier.weight(1f)
+                ) { panel = AgentSheet.AGENTS }
+                AgentPanelButton(
+                    activityLabel, if (approvals.isEmpty()) Icons.Rounded.History else Icons.Rounded.FactCheck,
+                    activityColor, Modifier.weight(1.12f),
+                    count = if (approvals.isNotEmpty()) approvals.size else unread
+                ) {
+                    panel = AgentSheet.ACTIVITY
+                    if (connected && !connection.isDemoMode) onRefreshActivity()
+                }
+                if (showLatest) {
+                    IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                        Icon(Icons.Rounded.ArrowDownward, "Latest message", tint = LauncherColors.OpenClawCyan)
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        // Stay local until Send. Reopening a draft must never create empty chats.
+                        if (activeSessionKey != null) {
+                            rememberDeparture()
+                            onRestoreDraft(selectedAgentId)
+                        }
+                        focusDraft = selectedAgentId to null
+                    },
+                    enabled = canChat
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddComment,
+                        contentDescription = "New conversation",
+                        tint = if (canChat) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
-            IconButton(
-                onClick = {
-                    finishTransfer()
-                    // Stay local until Send. Reopening a draft must never create empty chats.
-                    if (activeSessionKey != null) {
-                        rememberDeparture()
-                        onRestoreDraft(selectedAgentId)
-                    }
-                    focusDraft = selectedAgentId to null
-                },
-                enabled = canChat
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AddComment,
-                    contentDescription = "New conversation",
-                    tint = if (canChat) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
         }
-
         Spacer(modifier = Modifier.height(4.dp))
 
         // Composer with right-side Mic + Send for right-handed thumb reach
@@ -527,7 +527,11 @@ fun OpenClawScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    maxLines = if (keyboardVisible && LocalDensity.current.fontScale > 1.3f) 2 else 4,
+                    maxLines = when {
+                        keyboardVisible && LocalDensity.current.fontScale > 1.3f -> 2
+                        transfer != null -> 6
+                        else -> 4
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,

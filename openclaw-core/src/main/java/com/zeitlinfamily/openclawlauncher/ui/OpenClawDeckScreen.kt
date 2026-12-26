@@ -612,6 +612,7 @@ fun OpenClawRightDeckScreen(
                                 terminalSession = terminalSession,
                                 onAskOpenClaw = { handoff.ask(OpenClawDeckTab.TMUX, it) },
                                 reviewCode = review?.takeIf { isActive && handoff.current(it) && terminalSession === it.terminal }?.text,
+                                startingLocalShell = review?.startingLocalShell == true,
                                 onReviewClosed = handoff::clear,
                                 terminalTargetLabel = connection?.let { "${it.hostLabel} · ${it.target.label}" } ?: "Local shell",
                                 isReviewCurrent = {
