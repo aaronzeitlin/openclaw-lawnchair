@@ -12,18 +12,18 @@ internal fun resolveChatTarget(
     activeSessionKey: String?,
     agents: List<OpenClawAgent>,
     sessions: List<OpenClawSession>
-): ChatTarget {
+): ChatTarget? {
     val handle = text.substringBefore(' ')
     val mentioned = if (handle.startsWith('@') && handle.length > 1 && handle != text) {
         HouseholdRoster.matchByHandleOrId(handle.drop(1), agents)
     } else null
     val agentId = mentioned?.id ?: selectedAgentId
-    val session = if (agentId == selectedAgentId) {
-        activeSessionKey?.takeIf { key -> sessions.any { it.key == key && it.agentId == agentId } }
-    } else null
-    return ChatTarget(
-        agentId,
-        session ?: sessions.firstOrNull { it.agentId == agentId }?.key,
-        if (mentioned == null) text else text.substringAfter(' ').trim()
-    )
+    if (agents.none { it.id == agentId }) return null
+    val session = if (agentId == selectedAgentId && activeSessionKey != null) {
+        if (sessions.none { it.key == activeSessionKey && it.agentId == agentId }) return null
+        activeSessionKey
+    } else {
+        sessions.firstOrNull { it.agentId == agentId }?.key
+    }
+    return ChatTarget(agentId, session, if (mentioned == null) text else text.substringAfter(' ').trim())
 }

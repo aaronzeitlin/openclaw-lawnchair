@@ -75,20 +75,22 @@ fun OpenClawScreen(
     onSelectAgent: (String) -> Unit,
     onSelectSession: (OpenClawSession) -> Unit,
     onNewSession: () -> Unit,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String, (Boolean) -> Unit) -> Unit,
     onAbort: () -> Unit,
     onVoiceInput: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
     // Memory only. Never persist a draft in the Activity saved-state bundle.
-    val drafts = remember { mutableStateMapOf<Pair<String, String?>, String>() }
+    val drafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, String>() }
     val conversation = selectedAgentId to activeSessionKey
+    val pending = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, Boolean>() }
+    val sending = pending[conversation] == true
     val draft = drafts[conversation].orEmpty()
     val listState = key(conversation) { rememberLazyListState() }
     val scope = rememberCoroutineScope()
     val showLatest by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     val currentAgent = remember(selectedAgentId, agents) {
-        agents.firstOrNull { it.id == selectedAgentId } ?: agents.firstOrNull()
+        agents.firstOrNull { it.id == selectedAgentId }
     }
     val agentSessions = remember(sessions, selectedAgentId) {
         sessions.filter { it.agentId == selectedAgentId }
@@ -107,10 +109,15 @@ fun OpenClawScreen(
 
     fun sendDraft() {
         val text = drafts[conversation].orEmpty()
-        if (text.isBlank() || hasStreaming) return
-        drafts.remove(conversation)
-        onSendMessage(text)
-        scope.launch { listState.scrollToItem(0) }
+        if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || currentAgent == null) return
+        pending[conversation] = true
+        onSendMessage(text) { accepted ->
+            pending.remove(conversation)
+            if (accepted) {
+                drafts.remove(conversation)
+                scope.launch { listState.scrollToItem(0) }
+            }
+        }
     }
 
     Column(
@@ -151,7 +158,7 @@ fun OpenClawScreen(
                                         border = BorderStroke(1.dp, LauncherColors.Border),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onSendMessage(prompt) }
+                                            .clickable { onSendMessage(prompt) {} }
                                     ) {
                                         Text(
                                             text = prompt,
@@ -307,6 +314,7 @@ fun OpenClawScreen(
             ) {
                 OutlinedTextField(
                     value = draft,
+                    readOnly = sending,
                     onValueChange = { if (it.isEmpty()) drafts.remove(conversation) else drafts[conversation] = it },
                     placeholder = {
                         Text(
@@ -349,12 +357,12 @@ fun OpenClawScreen(
                     }
                     IconButton(
                         onClick = ::sendDraft,
-                        enabled = draft.isNotBlank()
+                        enabled = draft.isNotBlank() && !sending && currentAgent != null
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Send",
-                            tint = if (draft.isNotBlank()) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
+                            tint = if (draft.isNotBlank() && !sending && currentAgent != null) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
                         )
                     }
                 }

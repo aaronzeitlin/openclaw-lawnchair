@@ -29,6 +29,8 @@ class ChatTargetTest {
     }
 
     @Test fun mismatchedSessionIsNotReused() {
-        assertEquals(ChatTarget("owner", "owner-main", "test"), resolve("test", "family"))
+        assertEquals(null, resolve("test", "family"))
+        assertEquals(null, resolve("test", "not-in-the-latest-list"))
+        assertEquals(null, resolveChatTarget("test", "owner", null, emptyList(), sessions))
     }
 }

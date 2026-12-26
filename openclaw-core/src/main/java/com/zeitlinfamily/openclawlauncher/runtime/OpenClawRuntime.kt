@@ -225,6 +225,7 @@ class OpenClawRuntime private constructor(
                     val haChanged = demoChanged ||
                         prev.homeAssistantUrl != cfg.homeAssistantUrl ||
                         prev.homeAssistantToken != cfg.homeAssistantToken
+                    if (demoChanged && !cfg.demoMode) _activeSessionKey.value = null
                     if (cfg.demoMode) {
                         if (demoChanged) applyConnections(cfg)
                     } else {
@@ -540,11 +541,13 @@ class OpenClawRuntime private constructor(
     }
 
     fun startNewSession(agentId: String = _selectedAgentId.value) {
+        val initialKey = _activeSessionKey.value
         scope.launch {
             openClaw.createSession(agentId)
                 .onSuccess { session ->
-                    _selectedAgentId.value = session.agentId
-                    _activeSessionKey.value = session.key
+                    if (_selectedAgentId.value == agentId && _activeSessionKey.value == initialKey) {
+                        _activeSessionKey.value = session.key
+                    }
                 }
                 .onFailure { showBanner(it.message ?: "Could not create session") }
         }
@@ -559,35 +562,40 @@ class OpenClawRuntime private constructor(
     fun submitCommand(
         rawInput: String,
         defaultTarget: CommandTarget = CommandTarget.OPENCLAW,
-        onOpenChat: () -> Unit = {}
+        onComplete: (Boolean) -> Unit = {}
     ) {
         val text = rawInput.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty()) return onComplete(false)
 
-        if (text.startsWith("/ha ", ignoreCase = true) || defaultTarget == CommandTarget.HOME_ASSISTANT) {
-            val haCmd = text.removePrefix("/ha ").removePrefix("/HA ").trim()
-            if (haCmd.isNotEmpty()) {
-                sendHaAssist(haCmd)
+        val assist = text.startsWith("/ha ", ignoreCase = true)
+        if (assist || defaultTarget == CommandTarget.HOME_ASSISTANT) {
+            val command = if (assist) text.drop(4).trim() else text
+            scope.launch {
+                homeAssistant.sendAssistCommand(command)
+                    .onSuccess { showBanner("Assist: ${it.speech}") }
+                    .onFailure { showBanner(it.message ?: "Home Assistant Assist failed") }
+                    .also { onComplete(it.isSuccess) }
             }
             return
         }
 
-        val target = resolveChatTarget(text, _selectedAgentId.value, _activeSessionKey.value, agents.value, sessions.value)
-        if (target.agentId != _selectedAgentId.value) {
-            _selectedAgentId.value = target.agentId
-            _activeSessionKey.value = target.sessionKey
-        }
+        val initialAgent = _selectedAgentId.value
         val initialKey = _activeSessionKey.value
+        val target = resolveChatTarget(text, initialAgent, initialKey, agents.value, sessions.value)
+        if (target == null) {
+            showBanner("Select an available resident and conversation before sending.")
+            return onComplete(false)
+        }
         scope.launch {
             openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt)
                 .onSuccess { resolvedKey ->
-                    // A slow send must not take over a conversation opened in the meantime.
-                    if (_selectedAgentId.value == target.agentId && _activeSessionKey.value == initialKey) {
+                    if (_selectedAgentId.value == initialAgent && _activeSessionKey.value == initialKey) {
+                        _selectedAgentId.value = target.agentId
                         _activeSessionKey.value = resolvedKey
-                        onOpenChat()
                     }
                 }
                 .onFailure { showBanner(it.message ?: "Failed to send message") }
+                .also { onComplete(it.isSuccess) }
         }
     }
 

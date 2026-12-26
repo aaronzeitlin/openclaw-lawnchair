@@ -128,7 +128,7 @@ fun OpenClawMinusOneScreen(
     var showOpenClawSignIn by remember { mutableStateOf(false) }
 
     val currentAgent = remember(selectedAgentId, agents) {
-        agents.firstOrNull { it.id == selectedAgentId } ?: agents.firstOrNull()
+        agents.firstOrNull { it.id == selectedAgentId }
     }
 
     fun launchOpenClawSignIn() {
@@ -347,7 +347,11 @@ fun OpenClawMinusOneScreen(
                             onSelectAgent = runtime::selectAgent,
                             onSelectSession = runtime::selectSession,
                             onNewSession = { runtime.startNewSession() },
-                            onSendMessage = { prompt -> runtime.submitCommand(prompt) },
+                            onSendMessage = { prompt, complete ->
+                                if (runtime.selectedAgentId.value != selectedAgentId ||
+                                    runtime.activeSessionKey.value != activeSessionKey
+                                ) complete(false) else runtime.submitCommand(prompt, onComplete = complete)
+                            },
                             onAbort = runtime::abortActiveChat,
                             onVoiceInput = onVoiceInput,
                             onShowToast = runtime::showBanner
