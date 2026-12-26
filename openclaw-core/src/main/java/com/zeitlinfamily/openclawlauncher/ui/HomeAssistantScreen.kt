@@ -24,13 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -65,7 +63,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HOUSE_GOODNIGHT
-import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaAssistResult
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionState
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaEntity
@@ -94,7 +91,6 @@ fun HomeAssistantScreen(
     pinnedEntityIds: Set<String>,
     selectedFilter: HaFilterCategory,
     todoItems: Map<String, List<HaTodoItem>>,
-    lastAssistResult: HaAssistResult?,
     onSelectFilter: (HaFilterCategory) -> Unit,
     onToggleEntity: (HaEntity) -> Unit,
     onSetLightBrightness: (String, Int) -> Unit,
@@ -102,13 +98,10 @@ fun HomeAssistantScreen(
     onTogglePin: (String) -> Unit,
     onAddTodoItem: (String, String) -> Unit,
     onCompleteTodoItem: (String, String) -> Unit = { _, _ -> },
-    onSendAssist: (String) -> Unit,
-    onVoiceAssist: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     onPreviewSignIn: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
-    var assistText by remember { mutableStateOf("") }
     val dashboard = remember(entities, connection) { HomeAssistantDashboard(entities, connection) }
     var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight) {
         mutableStateOf(false)
@@ -381,19 +374,6 @@ fun HomeAssistantScreen(
             }
         }
 
-
-        // Bottom thumb-zone: Assist speech result, Category Filter pills, and HA Assist composer
-        lastAssistResult?.let { assist ->
-            Text(
-                text = "Assist: ${assist.speech}",
-                style = MaterialTheme.typography.labelMedium,
-                color = LauncherColors.HomeEmerald,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp)
-            )
-        }
-
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(end = 8.dp)
@@ -413,71 +393,6 @@ fun HomeAssistantScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = if (selected) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Bottom-anchored HA Assist Command Bar with right-side Mic + Send
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = LauncherColors.SurfaceElevated,
-            border = BorderStroke(1.dp, LauncherColors.HomeEmerald.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 10.dp, end = 4.dp)
-            ) {
-                OutlinedTextField(
-                    value = assistText,
-                    onValueChange = { assistText = it },
-                    placeholder = {
-                        Text(
-                            text = "Ask Home Assistant…",
-                            color = LauncherColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = LauncherColors.TextPrimary,
-                        unfocusedTextColor = LauncherColors.TextPrimary,
-                        cursorColor = LauncherColors.HomeEmerald
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        if (dashboard.online && assistText.isNotBlank()) {
-                            onSendAssist(assistText)
-                            assistText = ""
-                        }
-                    }),
-                    modifier = Modifier.weight(1f)
-                )
-                if (onVoiceAssist != null) {
-                    IconButton(enabled = dashboard.online, onClick = onVoiceAssist) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Voice Assist",
-                            tint = LauncherColors.HomeEmerald
-                        )
-                    }
-                }
-                IconButton(enabled = dashboard.online, onClick = {
-                    if (dashboard.online && assistText.isNotBlank()) {
-                        onSendAssist(assistText)
-                        assistText = ""
-                    }
-                }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Run Assist",
-                        tint = if (dashboard.online && assistText.isNotBlank()) LauncherColors.HomeEmerald else LauncherColors.TextMuted
                     )
                 }
             }

@@ -101,14 +101,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
-    enum class OpenClawVoiceTarget {
-        OPENCLAW,
-        HOME_ASSISTANT,
-    }
-
     private val defaultOverlay by unsafeLazy { OpenClawOverlayManager(this) }
     private val rightOverlay by unsafeLazy { OpenClawRightOverlayManager(this) }
-    private var pendingVoiceTarget: OpenClawVoiceTarget = OpenClawVoiceTarget.OPENCLAW
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
     private val preferenceManager2 by unsafeLazy { PreferenceManager2.getInstance(this) }
     private val insetsController: WindowInsetsControllerCompat by lazy {
@@ -555,15 +549,10 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
     }
 
-    fun startOpenClawVoiceInput(target: OpenClawVoiceTarget) {
-        pendingVoiceTarget = target
-        val prompt = when (target) {
-            OpenClawVoiceTarget.OPENCLAW -> "Speak to OpenClaw"
-            OpenClawVoiceTarget.HOME_ASSISTANT -> "Speak to Home Assistant"
-        }
+    fun startOpenClawVoiceInput() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to OpenClaw")
         }
         runCatching {
             @Suppress("DEPRECATION")
@@ -580,18 +569,8 @@ class LawnchairLauncher : QuickstepLauncher() {
                     ?.firstOrNull()
                     ?.trim()
                 if (!spoken.isNullOrBlank()) {
-                    val runtime = OpenClawRuntime.getInstance(this)
-                    when (pendingVoiceTarget) {
-                        OpenClawVoiceTarget.OPENCLAW -> {
-                            runtime.submitCommand(spoken)
-                            openOpenClawDeck(OpenClawDeckTab.OPENCLAW)
-                        }
-
-                        OpenClawVoiceTarget.HOME_ASSISTANT -> {
-                            runtime.sendHaAssist(spoken)
-                            openOpenClawDeck(OpenClawDeckTab.HOME_ASSISTANT)
-                        }
-                    }
+                    OpenClawRuntime.getInstance(this).submitCommand(spoken)
+                    openOpenClawDeck(OpenClawDeckTab.OPENCLAW)
                 }
             }
             return

@@ -80,9 +80,6 @@ class HomeAssistantClient(
     private val _todoItems = MutableStateFlow<Map<String, List<HaTodoItem>>>(emptyMap())
     val todoItems: StateFlow<Map<String, List<HaTodoItem>>> = _todoItems.asStateFlow()
 
-    private val _lastAssistResult = MutableStateFlow<HaAssistResult?>(null)
-    val lastAssistResult: StateFlow<HaAssistResult?> = _lastAssistResult.asStateFlow()
-
     fun enableDemoMode() {
         disconnect(clearState = false)
         val demoEntities = listOf(
@@ -156,7 +153,6 @@ class HomeAssistantClient(
             _entities.value = emptyMap()
             _summary.value = HomeSummary()
             _todoItems.value = emptyMap()
-            _lastAssistResult.value = null
             _connectionState.value = HaConnectionState(
                 status = HaConnectionStatus.DISCONNECTED,
                 detail = "Disconnected"
@@ -588,7 +584,6 @@ class HomeAssistantClient(
                 prompt = clean,
                 speech = "Assist (Demo): Executed \"$clean\"."
             )
-            _lastAssistResult.value = result
             return Result.success(result)
         }
 
@@ -602,9 +597,7 @@ class HomeAssistantClient(
                 ?.get("plain")?.jsonObject
                 ?.get("speech")?.jsonPrimitive?.contentOrNull
                 ?: "Done."
-            val result = HaAssistResult(prompt = clean, speech = speech)
-            _lastAssistResult.value = result
-            result
+            HaAssistResult(prompt = clean, speech = speech)
         }
     }
 
