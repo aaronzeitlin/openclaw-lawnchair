@@ -33,6 +33,8 @@ import android.window.SplashScreen
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.lawnchair.LawnchairApp.Companion.showQuickstepWarningIfNecessary
 import app.lawnchair.compat.LawnchairQuickstepCompat
 import app.lawnchair.data.AppDatabase
@@ -162,6 +164,14 @@ class LawnchairLauncher : QuickstepLauncher() {
     private var hasBackGesture = false
 
     val gestureController by unsafeLazy { GestureController(this) }
+
+    override fun inflateRootView(layoutId: Int) {
+        super.inflateRootView(layoutId)
+        // During recreation the retained decor can still point to the old activity.
+        // Compose needs the new owners when the root attaches, before onActivityPostCreated.
+        rootView.setViewTreeLifecycleOwner(this)
+        rootView.setViewTreeSavedStateRegistryOwner(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         layoutInflater.factory2 = LawnchairLayoutFactory(this)
