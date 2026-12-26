@@ -176,6 +176,8 @@ class OpenClawRuntime private constructor(
     private var pendingOidcClientId: String = ""
     private var openClawRefreshTimerJob: Job? = null
     private var haRefreshTimerJob: Job? = null
+    private var openClawSignInJob: Job? = null
+    private var haSignInJob: Job? = null
     private var openClawRefreshJob: Job? = null
     private var haRefreshJob: Job? = null
     // Only a rotation initiated by this runtime may carry the current snapshot forward.
@@ -451,10 +453,8 @@ class OpenClawRuntime private constructor(
         val cleanCode = code.trim()
         if (cleanCode.isEmpty()) return
         val haUrl = overrideUrl?.trim()?.takeIf { it.isNotEmpty() } ?: config.value.homeAssistantUrl
-        scope.launch {
-            if (!overrideUrl.isNullOrBlank() && haUrl != config.value.homeAssistantUrl) {
-                configRepository.applyPatch(OpenClawConfigPatch(homeAssistantUrl = haUrl))
-            }
+        haSignInJob?.cancel()
+        haSignInJob = scope.launch {
             showBanner("Completing Home Assistant sign-in…")
             haAuthManager.exchangeCodeForTokens(haUrl, cleanCode)
                 .onSuccess { tokens ->
@@ -474,7 +474,8 @@ class OpenClawRuntime private constructor(
 
     private fun handleOpenClawAuthCallback(uri: Uri) {
         val (code, state) = openClawAuthManager.extractCallbackCode(uri) ?: return
-        scope.launch {
+        openClawSignInJob?.cancel()
+        openClawSignInJob = scope.launch {
             val persisted = configRepository.peekPendingPkce()
             val issuer = persisted?.issuerUrl?.takeIf { it.isNotBlank() }
                 ?: pendingOidcIssuer.ifBlank { config.value.openClawOidcIssuer }
@@ -516,11 +517,10 @@ class OpenClawRuntime private constructor(
     }
 
     fun onOpenClawSignedIn(cookie: String, overrideUrl: String? = null) {
-        scope.launch {
-            if (!overrideUrl.isNullOrBlank() && overrideUrl.trim() != config.value.openClawUrl) {
-                configRepository.applyPatch(OpenClawConfigPatch(openClawUrl = overrideUrl.trim()))
-            }
-            val saved = configRepository.saveOpenClawCookie(cookie, overrideUrl?.trim() ?: config.value.openClawUrl)
+        val gatewayUrl = overrideUrl?.trim() ?: config.value.openClawUrl
+        openClawSignInJob?.cancel()
+        openClawSignInJob = scope.launch {
+            val saved = configRepository.saveOpenClawCookie(cookie, gatewayUrl)
             showBanner(if (saved) "Signed in to OpenClaw" else "Gateway changed. Sign in again.")
         }
     }
@@ -532,6 +532,7 @@ class OpenClawRuntime private constructor(
     }
 
     fun clearOpenClawAuth() {
+        openClawSignInJob?.cancel()
         openClawRefreshTimerJob?.cancel()
         openClawRefreshJob?.cancel()
         rotatedClawCredential = null
@@ -548,6 +549,7 @@ class OpenClawRuntime private constructor(
     }
 
     fun clearHomeAssistantAuth() {
+        haSignInJob?.cancel()
         haRefreshTimerJob?.cancel()
         haRefreshJob?.cancel()
         rotatedHaCredential = null

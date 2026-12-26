@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -368,10 +367,10 @@ class OpenClawConfigRepository(
     }
 
     suspend fun clearOpenClawAuth() {
-        secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, "")
-        secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
-        secrets.put(SecretKeys.PENDING_PKCE_SESSION, "")
         appContext.openClawDataStore.edit { prefs ->
+            secrets.put(SecretKeys.OPENCLAW_CREDENTIAL, "")
+            secrets.put(SecretKeys.OPENCLAW_REFRESH, "")
+            secrets.put(SecretKeys.PENDING_PKCE_SESSION, "")
             prefs.remove(Keys.OPENCLAW_CREDENTIAL_LEGACY)
             prefs.remove(Keys.OPENCLAW_REFRESH_LEGACY)
             prefs.remove(Keys.OPENCLAW_TOKEN_EXPIRES_AT)
@@ -380,9 +379,9 @@ class OpenClawConfigRepository(
     }
 
     suspend fun clearHomeAssistantAuth() {
-        secrets.put(SecretKeys.HA_TOKEN, "")
-        secrets.put(SecretKeys.HA_REFRESH, "")
         appContext.openClawDataStore.edit { prefs ->
+            secrets.put(SecretKeys.HA_TOKEN, "")
+            secrets.put(SecretKeys.HA_REFRESH, "")
             prefs.remove(Keys.HA_TOKEN_LEGACY)
             prefs.remove(Keys.HA_REFRESH_LEGACY)
             prefs.remove(Keys.HA_TOKEN_EXPIRES_AT)

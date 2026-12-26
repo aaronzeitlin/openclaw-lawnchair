@@ -124,7 +124,7 @@ fun OpenClawMinusOneScreen(
     val statusBanner by runtime.statusBanner.collectAsState()
     val updateState by runtime.updateState.collectAsState()
 
-    var showOpenClawSignIn by remember { mutableStateOf(false) }
+    var showOpenClawSignIn by remember(config.openClawUrl) { mutableStateOf(false) }
 
     val currentAgent = remember(selectedAgentId, agents) {
         agents.firstOrNull { it.id == selectedAgentId }
@@ -372,7 +372,7 @@ fun OpenClawMinusOneScreen(
                     openClawUrl = config.openClawUrl,
                     onSignedIn = { cookie ->
                         showOpenClawSignIn = false
-                        runtime.onOpenClawSignedIn(cookie)
+                        runtime.onOpenClawSignedIn(cookie, config.openClawUrl)
                     },
                     onDismiss = { showOpenClawSignIn = false }
                 )
@@ -416,7 +416,7 @@ fun OpenClawRightDeckScreen(
     val ssh = if (showSsh) runtime.sshTerminal else null
     val sshConnection = if (ssh == null) null else ssh.connectionState.collectAsState().value
 
-    var showHaSignIn by remember { mutableStateOf(false) }
+    var showHaSignIn by remember(config.homeAssistantUrl) { mutableStateOf(false) }
 
     var sshCommand by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(config.lastSshCommand) {
@@ -662,7 +662,7 @@ fun OpenClawRightDeckScreen(
                     authorizeUrl = runtime.buildHomeAssistantAuthorizeUrl(),
                     onAuthCode = { code ->
                         showHaSignIn = false
-                        runtime.handleHomeAssistantAuthCode(code)
+                        runtime.handleHomeAssistantAuthCode(code, config.homeAssistantUrl)
                     },
                     onDismiss = { showHaSignIn = false }
                 )
