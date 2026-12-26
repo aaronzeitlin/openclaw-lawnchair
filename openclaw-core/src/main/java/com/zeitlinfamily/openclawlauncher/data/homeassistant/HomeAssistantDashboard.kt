@@ -9,7 +9,11 @@ internal const val LIVING_ROOM_TV = "media_player.smarttv_4k"
 internal const val LIVING_ROOM_TV_REMOTE = "remote.smarttv_4k"
 
 internal val HaEntity.hasKnownState: Boolean
-    get() = state.isNotBlank() && state != "unknown" && state != "unavailable"
+    get() = state.isNotBlank() && !state.equals("unknown", true) && !state.equals("unavailable", true)
+
+// These two dashboard lamps are switches in Home Assistant. Other plugs stay out of Lights.
+internal val HaEntity.isDashboardLight: Boolean
+    get() = domain == "light" || entityId == "switch.living_room_lamp" || entityId == "switch.smart_plug_2"
 
 internal class HomeAssistantDashboard(
     private val entities: Map<String, HaEntity>,

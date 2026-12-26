@@ -5,7 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,7 +49,7 @@ internal fun HomeAssistantQuickActions(
     val camerasUrl = dashboard.camerasUrl(homeAssistantUrl)
     val spacing = Arrangement.spacedBy(10.dp)
     Column(verticalArrangement = spacing) {
-        Row(horizontalArrangement = spacing) {
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = spacing) {
             val goodnight = dashboard.goodnight
             ActionTile(
                 title = "Goodnight",
@@ -83,7 +86,7 @@ internal fun HomeAssistantQuickActions(
                 },
             )
         }
-        Row(horizontalArrangement = spacing) {
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = spacing) {
             LightTile(
                 title = if (dashboard.livingRoomLight?.domain == "light") "Living room lights" else "Living room lamp",
                 light = dashboard.livingRoomLight,
@@ -110,7 +113,7 @@ internal fun HomeAssistantQuickActions(
             )
         }
         if (dashboard.entryLamp != null || dashboard.sunRoomLights != null) {
-            Row(horizontalArrangement = spacing) {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = spacing) {
                 LightTile("Entry lamp", dashboard.entryLamp, dashboard, onToggle, Modifier.weight(1f))
                 LightTile("Sun room lights", dashboard.sunRoomLights, dashboard, onToggle, Modifier.weight(1f))
             }
@@ -156,7 +159,7 @@ private fun ActionTile(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
+        modifier = modifier.fillMaxHeight(),
         shape = RoundedCornerShape(20.dp),
         color = if (highlight) accent.copy(alpha = 0.13f) else LauncherColors.SurfaceElevated,
         border = BorderStroke(1.dp, if (highlight) accent.copy(alpha = 0.4f) else LauncherColors.BorderSubtle),
@@ -179,7 +182,7 @@ private fun ActionTile(
                 if (showPower) {
                     Icon(
                         Icons.Rounded.PowerSettingsNew,
-                        contentDescription = "Toggle power",
+                        contentDescription = null,
                         tint = if (highlight) tint else LauncherColors.TextMuted,
                         modifier = Modifier.size(18.dp),
                     )
@@ -189,14 +192,14 @@ private fun ActionTile(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = if (enabled) LauncherColors.TextPrimary else LauncherColors.TextSecondary,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (highlight) tint else LauncherColors.TextSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

@@ -3,15 +3,19 @@ package com.zeitlinfamily.openclawlauncher.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -20,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,8 +41,10 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -47,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,10 +66,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HOUSE_GOODNIGHT
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionState
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
@@ -70,7 +82,9 @@ import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaTodoItem
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAssistantDashboard
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.degrees
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.hasKnownState
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.isDashboardLight
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 private val ClimateDomains = setOf("climate", "fan", "humidifier")
@@ -137,7 +151,7 @@ fun HomeAssistantScreen(
         val list = entities.values.toList()
         when (selectedFilter) {
             HaFilterCategory.FAVORITES -> list.filter { it.entityId in pinnedEntityIds }
-            HaFilterCategory.LIGHTS -> list.filter { it.domain == "light" }
+            HaFilterCategory.LIGHTS -> list.filter { it.isDashboardLight }
             HaFilterCategory.CLIMATE -> list.filter { it.domain in ClimateDomains }
             HaFilterCategory.SECURITY -> list.filter {
                 it.domain in SecurityDomains ||
@@ -150,32 +164,12 @@ fun HomeAssistantScreen(
         }.sortedWith(compareByDescending<HaEntity> { it.entityId in pinnedEntityIds }.thenBy { it.friendlyName.lowercase() })
     }
 
-    // Separate full-width active sliders/climate from compact 2-column quick tiles
-    val entityRows = remember(filteredEntities) {
-        val rows = mutableListOf<List<HaEntity>>()
-        val pendingCompact = mutableListOf<HaEntity>()
-        for (entity in filteredEntities) {
-            val needsFullWidth = (entity.domain == "light" && entity.isActive) ||
-                (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null)
-            if (needsFullWidth) {
-                if (pendingCompact.isNotEmpty()) {
-                    rows.add(pendingCompact.toList())
-                    pendingCompact.clear()
-                }
-                rows.add(listOf(entity))
-            } else {
-                pendingCompact.add(entity)
-                if (pendingCompact.size == 2) {
-                    rows.add(pendingCompact.toList())
-                    pendingCompact.clear()
-                }
-            }
-        }
-        if (pendingCompact.isNotEmpty()) {
-            rows.add(pendingCompact.toList())
-        }
-        rows
+    // Each compact tile needs a 48dp star target, padding and room for a legible name.
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val pairCompact = with(LocalDensity.current) {
+        (windowWidth.toDp() - 32.dp - 10.dp) / 2 >= 64.dp + 96.sp.toDp()
     }
+    val entityRows = remember(filteredEntities, pairCompact) { homeDeviceRows(filteredEntities, pairCompact) }
 
     Column(
         modifier = Modifier
@@ -317,9 +311,20 @@ fun HomeAssistantScreen(
                     items = entityRows,
                     key = { row -> row.joinToString("|") { it.entityId } }
                 ) { row ->
-                    if (row.size == 2) {
+                    val first = row.first()
+                    if (first.hasInlineControls) {
+                        HaEntityExpandedCard(
+                            online = dashboard.online,
+                            entity = first,
+                            isPinned = first.entityId in pinnedEntityIds,
+                            onToggle = { requestToggle(first) },
+                            onTogglePin = { onTogglePin(first.entityId) },
+                            onBrightnessChange = { pct -> onSetLightBrightness(first.entityId, pct) },
+                            onTempAdjust = { nextTemp -> onSetClimateTemp(first.entityId, nextTemp) }
+                        )
+                    } else {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             row.forEach { entity ->
@@ -329,38 +334,8 @@ fun HomeAssistantScreen(
                                     isPinned = entity.entityId in pinnedEntityIds,
                                     onToggle = { requestToggle(entity) },
                                     onTogglePin = { onTogglePin(entity.entityId) },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
                                 )
-                            }
-                        }
-                    } else {
-                        val entity = row.first()
-                        val needsFullWidth = (entity.domain == "light" && entity.isActive) ||
-                            (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null)
-                        if (needsFullWidth) {
-                            HaEntityExpandedCard(
-                                online = dashboard.online,
-                                entity = entity,
-                                isPinned = entity.entityId in pinnedEntityIds,
-                                onToggle = { requestToggle(entity) },
-                                onTogglePin = { onTogglePin(entity.entityId) },
-                                onBrightnessChange = { pct -> onSetLightBrightness(entity.entityId, pct) },
-                                onTempAdjust = { nextTemp -> onSetClimateTemp(entity.entityId, nextTemp) }
-                            )
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                HaCompactTile(
-                                    online = dashboard.online,
-                                    entity = entity,
-                                    isPinned = entity.entityId in pinnedEntityIds,
-                                    onToggle = { requestToggle(entity) },
-                                    onTogglePin = { onTogglePin(entity.entityId) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Box(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -368,29 +343,66 @@ fun HomeAssistantScreen(
             }
         }
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(end = 8.dp)
-        ) {
-            items(HaFilterCategory.entries, key = { it.name }) { cat ->
-                val selected = cat == selectedFilter
+        HomeFilters(selectedFilter, onSelectFilter)
+    }
+}
+
+@Composable
+private fun HomeFilters(selectedFilter: HaFilterCategory, onSelectFilter: (HaFilterCategory) -> Unit) {
+    val state = rememberLazyListState()
+    // All devices and Back change the filter from outside this strip.
+    LaunchedEffect(selectedFilter) {
+        val index = HaFilterCategory.entries.indexOf(selectedFilter)
+        val layout = state.layoutInfo
+        val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
+        when {
+            item == null -> state.animateScrollToItem(index)
+            item.offset < 0 -> state.animateScrollBy(item.offset.toFloat())
+            item.offset + item.size > layout.viewportEndOffset ->
+                state.animateScrollBy((item.offset + item.size - layout.viewportEndOffset).toFloat())
+        }
+    }
+    LazyRow(
+        state = state,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items(HaFilterCategory.entries, key = { it.name }) { cat ->
+            val selected = cat == selectedFilter
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .selectable(selected, role = Role.Tab) { onSelectFilter(cat) },
+                contentAlignment = Alignment.Center
+            ) {
                 Surface(
                     shape = CircleShape,
                     color = if (selected) LauncherColors.HomeEmerald.copy(alpha = 0.22f) else LauncherColors.Surface,
-                    border = BorderStroke(1.dp, if (selected) LauncherColors.HomeEmerald else LauncherColors.Border),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onSelectFilter(cat) }
+                    border = BorderStroke(1.dp, if (selected) LauncherColors.HomeEmerald else LauncherColors.Border)
                 ) {
                     Text(
                         text = if (cat == HaFilterCategory.FAVORITES) "Home" else cat.label,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (selected) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PinDevice(entity: HaEntity, isPinned: Boolean, onTogglePin: () -> Unit) {
+    IconButton(onClick = onTogglePin) {
+        Icon(
+            imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            contentDescription = if (isPinned) "Unpin ${entity.friendlyName}" else "Pin ${entity.friendlyName}",
+            tint = if (isPinned) LauncherColors.WarmAmber else LauncherColors.TextMuted,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -405,9 +417,8 @@ private fun HaCompactTile(
 ) {
     val haptic = LocalHapticFeedback.current
     val accent = entityAccentColor(entity)
-    val subtitle = remember(entity.areaName, entity.displayState) {
-        listOfNotNull(entity.displayState, entity.areaName).joinToString(" · ")
-    }
+    val area = entity.areaName?.takeUnless { it.isBlank() || it.equals(entity.friendlyName, true) }
+    val subtitle = listOfNotNull(entity.displayState, area).joinToString(" · ")
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -423,39 +434,27 @@ private fun HaCompactTile(
                 onToggle()
             }
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = entity.friendlyName,
                     style = MaterialTheme.typography.titleSmall,
                     color = LauncherColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Icon(
-                    imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    contentDescription = "Pin favorite",
-                    tint = if (isPinned) LauncherColors.WarmAmber else LauncherColors.TextMuted,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable { onTogglePin() }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (entity.isActive) accent else LauncherColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (entity.isActive) accent else LauncherColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            PinDevice(entity, isPinned, onTogglePin)
         }
     }
 }
@@ -477,8 +476,13 @@ private fun HaEntityExpandedCard(
     var sliderVal by remember(entity.entityId, entity.brightnessPct) {
         mutableFloatStateOf((entity.brightnessPct ?: 80).toFloat())
     }
-    val subtitle = if (dimmable) entity.areaName ?: "On" else
-        listOfNotNull(entity.areaName, entity.displayState).joinToString(" · ")
+    val area = entity.areaName?.takeUnless { it.isBlank() || it.equals(entity.friendlyName, true) }
+    val subtitle = if (dimmable) {
+        area ?: "On"
+    } else {
+        val current = entity.currentTemp?.let { "Now ${it.degrees()}" } ?: entity.state.replaceFirstChar { it.uppercase() }
+        listOfNotNull(area, current).joinToString(" · ")
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -494,7 +498,7 @@ private fun HaEntityExpandedCard(
                 onToggle()
             }
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -505,7 +509,7 @@ private fun HaEntityExpandedCard(
                         text = entity.friendlyName,
                         style = MaterialTheme.typography.titleMedium,
                         color = LauncherColors.TextPrimary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -533,14 +537,7 @@ private fun HaEntityExpandedCard(
                         )
                     }
                 }
-                IconButton(onClick = onTogglePin, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        contentDescription = "Pin favorite",
-                        tint = if (isPinned) LauncherColors.WarmAmber else LauncherColors.TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                PinDevice(entity, isPinned, onTogglePin)
             }
 
             AnimatedVisibility(visible = dimmable && adjusting) {
@@ -570,34 +567,20 @@ private fun HaEntityExpandedCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Target ${entity.targetTemp.toInt()}°",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Target ${entity.targetTemp.degrees()}",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
                         color = LauncherColors.OpenClawCyan
                     )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = LauncherColors.SurfaceElevated,
-                        modifier = Modifier.clickable(enabled = online) { onTempAdjust(entity.targetTemp - 1.0) }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Remove,
-                            contentDescription = "Decrease temp",
-                            tint = LauncherColors.TextPrimary,
-                            modifier = Modifier.padding(8.dp).size(18.dp)
-                        )
+                    val colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = LauncherColors.OpenClawCyan.copy(alpha = 0.15f),
+                        contentColor = LauncherColors.OpenClawCyan
+                    )
+                    FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(entity.targetTemp - 1.0) }) {
+                        Icon(Icons.Rounded.Remove, "Decrease temp", modifier = Modifier.size(20.dp))
                     }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = LauncherColors.SurfaceElevated,
-                        modifier = Modifier.clickable(enabled = online) { onTempAdjust(entity.targetTemp + 1.0) }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Increase temp",
-                            tint = LauncherColors.TextPrimary,
-                            modifier = Modifier.padding(8.dp).size(18.dp)
-                        )
+                    FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(entity.targetTemp + 1.0) }) {
+                        Icon(Icons.Rounded.Add, "Increase temp", modifier = Modifier.size(20.dp))
                     }
                 }
             }

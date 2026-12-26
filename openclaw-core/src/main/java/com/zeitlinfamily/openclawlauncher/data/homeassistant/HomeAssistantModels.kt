@@ -15,6 +15,8 @@ data class HaConnectionState(
     val requiresSignIn: Boolean = false
 )
 
+internal fun Double.degrees(): String = toString().removeSuffix(".0") + "°"
+
 data class HaEntity(
     val entityId: String,
     val state: String,
@@ -40,7 +42,7 @@ data class HaEntity(
             "cover" -> state.equals("open", ignoreCase = true) || state.equals("opening", ignoreCase = true)
             "vacuum" -> state.lowercase() in setOf("cleaning", "returning")
             "binary_sensor" -> state.equals("on", ignoreCase = true)
-            "climate" -> !state.equals("off", ignoreCase = true)
+            "climate" -> hasKnownState && !state.equals("off", ignoreCase = true)
             else -> state.equals("on", ignoreCase = true)
         }
 
@@ -51,26 +53,33 @@ data class HaEntity(
         )
 
     val displayState: String
-        get() = when (domain) {
-            "light" -> if (isActive && brightnessPct != null) "${brightnessPct}%" else state.replaceFirstChar { it.uppercase() }
-            "climate" -> buildString {
-                currentTemp?.let { append("${it.toInt()}°") }
-                targetTemp?.let {
-                    if (isNotEmpty()) append(" → ")
-                    append("${it.toInt()}°")
-                }
-                if (isEmpty()) append(state.replaceFirstChar { it.uppercase() })
-            }
-            "media_player" -> mediaTitle?.takeIf { it.isNotBlank() } ?: state.replaceFirstChar { it.uppercase() }
-            "sensor" -> if (!unitOfMeasurement.isNullOrBlank()) "$state $unitOfMeasurement" else state
-            "binary_sensor" -> when (deviceClass) {
-                "door", "garage_door", "window", "opening" -> if (state == "on") "Open" else "Closed"
-                "motion", "occupancy" -> if (state == "on") "Detected" else "Clear"
-                "battery" -> if (state == "on") "Low" else "Normal"
-                else -> if (state == "on") "Active" else "Clear"
-            }
-            else -> state.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        get() = when {
+            state.equals("unavailable", ignoreCase = true) -> "Unavailable"
+            !hasKnownState -> "Unknown"
+            domain == "binary_sensor" && state != "on" && state != "off" -> "Unknown"
+            else -> knownDisplayState()
         }
+
+    private fun knownDisplayState(): String = when (domain) {
+        "light" -> if (isActive && brightnessPct != null) "${brightnessPct}%" else state.replaceFirstChar { it.uppercase() }
+        "climate" -> buildString {
+            currentTemp?.let { append(it.degrees()) }
+            targetTemp?.let {
+                if (isNotEmpty()) append(" → ")
+                append(it.degrees())
+            }
+            if (isEmpty()) append(state.replaceFirstChar { it.uppercase() })
+        }
+        "media_player" -> mediaTitle?.takeIf { isActive && it.isNotBlank() } ?: state.replaceFirstChar { it.uppercase() }
+        "sensor" -> if (!unitOfMeasurement.isNullOrBlank()) "$state $unitOfMeasurement" else state
+        "binary_sensor" -> when (deviceClass) {
+            "door", "garage_door", "window", "opening" -> if (state == "on") "Open" else "Closed"
+            "motion", "occupancy" -> if (state == "on") "Detected" else "Clear"
+            "battery" -> if (state == "on") "Low" else "Normal"
+            else -> if (state == "on") "Active" else "Clear"
+        }
+        else -> state.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
 }
 
 data class HaTodoItem(
