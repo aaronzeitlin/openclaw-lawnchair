@@ -69,6 +69,10 @@ class HomeAssistantClient(
     private var areaById: Map<String, String> = emptyMap()
     private var areaByEntityId: Map<String, String> = emptyMap()
 
+    // Match the lifetime of account data, including a new sign-in on the same server.
+    private val _accountGeneration = MutableStateFlow(0)
+    internal val accountGeneration = _accountGeneration.asStateFlow()
+
     private val _connectionState = MutableStateFlow(HaConnectionState())
     val connectionState: StateFlow<HaConnectionState> = _connectionState.asStateFlow()
 
@@ -150,6 +154,7 @@ class HomeAssistantClient(
         oldSocket?.close(1000, "Client disconnect")
         failPending("Disconnected")
         if (clearState) {
+            _accountGeneration.update { it + 1 }
             currentToken = ""
             _entities.value = emptyMap()
             _summary.value = HomeSummary()

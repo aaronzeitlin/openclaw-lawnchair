@@ -21,6 +21,19 @@ class HomeAssistantTodoTest {
     private val listId = "todo.groceries"
 
     @Test
+    fun draftIdentitySurvivesReconnectButChangesOnAccountReset() {
+        val client = HomeAssistantClient()
+        val initial = client.accountGeneration.value
+        client.disconnect(clearState = false)
+        assertEquals(initial, client.accountGeneration.value)
+        client.disconnect(clearState = true)
+        val next = client.accountGeneration.value
+        assertTrue(initial != next)
+        client.requireSignIn()
+        assertTrue(next != client.accountGeneration.value)
+    }
+
+    @Test
     fun previewCompletesOnlyTheSelectedDuplicate() = runBlocking {
         val client = HomeAssistantClient().apply { enableDemoMode() }
         val original = client.todoItems.value.getValue(listId).first()

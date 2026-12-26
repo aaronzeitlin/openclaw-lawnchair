@@ -504,7 +504,9 @@ fun OpenClawRightDeckScreen(
                                 onSignIn = { showHaSignIn = true }
                             )
                         } else {
+                            val haAccount = runtime.homeAssistant.accountGeneration.collectAsState().value
                             HomeAssistantScreen(
+                                accountGeneration = haAccount,
                                 connection = haConnection,
                                 homeAssistantUrl = config.homeAssistantUrl,
                                 onLivingRoomTvPower = runtime::powerLivingRoomTv,
@@ -520,7 +522,9 @@ fun OpenClawRightDeckScreen(
                                 onSetLightBrightness = runtime::setLightBrightness,
                                 onSetClimateTemp = runtime::setClimateTemp,
                                 onTogglePin = runtime::togglePinnedEntity,
-                                onAddTodoItem = runtime::addTodoItem,
+                                onAddTodoItem = { list, text, onResult ->
+                                    runtime.addTodoItem(haAccount, list, text, onResult)
+                                },
                                 onCompleteTodoItem = runtime::completeTodoItem,
                                 onReconnect = runtime::reconnectHomeAssistant,
                                 onShowToast = runtime::showBanner
