@@ -20,6 +20,7 @@ import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.DeckBackDispatcher
 import com.zeitlinfamily.openclawlauncher.ui.DeckMotion
+import com.zeitlinfamily.openclawlauncher.ui.DeckRelease
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawRightDeckScreen
 import java.io.PrintWriter
 
@@ -262,13 +263,9 @@ class OpenClawRightOverlayManager(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                // In LTR, swiping right-to-left (opening +1) produces negative fling velocity.
-                val directionalVelocity = if (isRtl) lastFlingVelocity else -lastFlingVelocity
-                val shouldOpen = when {
-                    directionalVelocity > FLING_VELOCITY_THRESHOLD -> true
-                    directionalVelocity < -FLING_VELOCITY_THRESHOLD -> false
-                    else -> currentProgress >= OPEN_PROGRESS_THRESHOLD
-                }
+                val canceled = ev.actionMasked == MotionEvent.ACTION_CANCEL
+                val directionalVelocity = if (canceled) 0f else DeckRelease.trailingDeckOpenVelocity(lastFlingVelocity, isRtl)
+                val shouldOpen = DeckRelease.shouldOpen(currentProgress, directionalVelocity, canceled)
                 lastFlingVelocity = 0f
                 animateTo(if (shouldOpen) 1f else 0f, DEFAULT_ANIM_DURATION_MS, directionalVelocity)
             }
@@ -288,7 +285,5 @@ class OpenClawRightOverlayManager(
 
     companion object {
         private const val DEFAULT_ANIM_DURATION_MS = 240
-        private const val OPEN_PROGRESS_THRESHOLD = 0.30f
-        private const val FLING_VELOCITY_THRESHOLD = 400f
     }
 }

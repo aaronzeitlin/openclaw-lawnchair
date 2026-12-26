@@ -105,13 +105,25 @@ public class OverlayEdgeEffect extends EdgeEffectCompat {
     public void onRelease(MotionEvent ev) {
         if (mIsScrolling) {
             int originalAction = ev.getAction();
-            ev.setAction(MotionEvent.ACTION_UP);
+            ev.setAction(releaseAction(originalAction));
             mOverlay.onOverlayMotionEvent(ev, mDistance);
             ev.setAction(originalAction);
 
             mDistance = 0;
             mIsScrolling = false;
         }
+    }
+
+    /**
+     * The action the overlay sees when this effect is released. An aborted gesture must stay
+     * {@link MotionEvent#ACTION_CANCEL} so the overlay does not settle it like a finger lift; any
+     * other release, including the synthetic one sent while the finger is still moving, is an
+     * {@link MotionEvent#ACTION_UP}.
+     */
+    static int releaseAction(int sourceAction) {
+        return (sourceAction & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_CANCEL
+                ? MotionEvent.ACTION_CANCEL
+                : MotionEvent.ACTION_UP;
     }
 
     @Override
