@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -12,10 +13,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -29,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
@@ -89,10 +99,11 @@ internal fun AgentSheetContent(
         containerColor = LauncherColors.SolidObsidian
     ) {
         var filter by remember { mutableStateOf(ActivityFilter.ALL) }
+        var query by remember { mutableStateOf("") }
         val listState = key(filter) { rememberLazyListState() }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (sheet == AgentSheet.ACTIVITY) Modifier.fillMaxWidth().fillMaxHeight() else Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -131,9 +142,35 @@ internal fun AgentSheetContent(
                         ExecApprovalCard(approval, connected) { onResolveApproval(approval, it) }
                     }
                 }
-                item { ActivityFilters(filter) { filter = it } }
-                val groups = directory.activity.activityGroups(filter)
-                if (groups.isEmpty()) item { PanelHeading("No recent activity here") }
+                item(key = "activitySearch") {
+                    val focus = LocalFocusManager.current
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        placeholder = { Text("Search activity") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
+                    )
+                    ActivityFilters(filter) {
+                        focus.clearFocus()
+                        filter = it
+                    }
+                }
+                val groups = directory.activity.activityGroups(filter, query)
+                if (groups.isEmpty()) item {
+                    PanelHeading(if (query.isBlank()) "No recent activity here" else "No matching activity")
+                }
                 groups.forEach { (title, group) ->
                     item { PanelHeading(if (title == "Recent") title else "$title · ${group.size}") }
                     items(group, key = { "session:${it.session.key}" }) { update ->

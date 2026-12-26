@@ -45,6 +45,29 @@ class AgentPanelTest {
         assertEquals(3, all.activityGroups(ActivityFilter.CHATS).flatMap { it.second }.size)
     }
 
+    @Test fun activitySearchMatchesVisibleFieldsAndKeepsFiltersAndPriority() {
+        val chat = regular.copy(topic = "Lake trail", preview = "Meet at noon", label = "Telegram - Group")
+        val job = cron.copy(topic = "Lake report")
+        val all = buildAgentPanel(agents, listOf(job, chat), setOf(chat.key)).activity
+        fun matches(query: String, filter: ActivityFilter = ActivityFilter.ALL) =
+            all.activityGroups(filter, query).flatMap { it.second }.map { it.session }
+        assertEquals(listOf(chat, job), matches("  "))
+        assertEquals(listOf(chat, job), matches("LAKE"))
+        assertEquals(listOf(chat), matches(" noon  TELEgram trail "))
+        assertEquals(listOf(job), matches("lake", ActivityFilter.BACKGROUND))
+        assertEquals(listOf(chat), matches(all.first().agent.displayName, ActivityFilter.CHATS))
+        assertTrue(matches("lake airport").isEmpty())
+    }
+
+    @Test fun activitySearchDoesNotMatchHiddenProfilesOrTransportIds() {
+        val hidden = regular.copy(key = "agent:parent:main", agentId = "parent", topic = "Private topic")
+        val dm = regular.copy(label = "telegram:123456789")
+        val all = buildAgentPanel(agents, listOf(hidden, dm), emptySet()).activity
+        for (query in listOf("Private", "123456789", regular.key)) {
+            assertTrue(all.activityGroups(ActivityFilter.ALL, query).isEmpty())
+        }
+    }
+
     @Test fun readableLabelsHideTransportAndAutomationIds() {
         val auto = cron.copy(label = "Automation: resident-owner-sterling", topic = "Friday strategy memo")
         assertEquals("Friday strategy memo", auto.forDisplay(emptyList()).topic)

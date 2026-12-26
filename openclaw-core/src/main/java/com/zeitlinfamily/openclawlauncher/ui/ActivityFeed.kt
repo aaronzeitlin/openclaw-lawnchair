@@ -77,7 +77,7 @@ internal fun ActivityRow(update: SessionUpdate, connected: Boolean, onSelect: ()
         BackgroundActivity.SUBAGENT, BackgroundActivity.WORKER -> Icons.Rounded.Hub
         null -> Icons.Rounded.Forum
     }
-    val source = session.channelName ?: if (update.kind == null) "Chat" else update.description
+    val source = update.source
     val title = session.topic.ifBlank { agent.displayName }
     val detail = if (title == agent.displayName) source else "${agent.displayName} · $source"
     Row(
