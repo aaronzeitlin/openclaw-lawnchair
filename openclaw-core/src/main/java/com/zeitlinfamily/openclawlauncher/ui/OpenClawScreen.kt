@@ -107,14 +107,14 @@ fun OpenClawScreen(
         )
     }
 
-    fun sendDraft() {
-        val text = drafts[conversation].orEmpty()
+    fun sendDraft(prompt: String? = null) {
+        val text = prompt ?: drafts[conversation].orEmpty()
         if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || currentAgent == null) return
         pending[conversation] = true
         onSendMessage(text) { accepted ->
             pending.remove(conversation)
             if (accepted) {
-                drafts.remove(conversation)
+                if (prompt == null) drafts.remove(conversation)
                 scope.launch { listState.scrollToItem(0) }
             }
         }
@@ -158,7 +158,7 @@ fun OpenClawScreen(
                                         border = BorderStroke(1.dp, LauncherColors.Border),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onSendMessage(prompt) {} }
+                                            .clickable(enabled = !sending) { sendDraft(prompt) }
                                     ) {
                                         Text(
                                             text = prompt,
@@ -356,7 +356,7 @@ fun OpenClawScreen(
                         }
                     }
                     IconButton(
-                        onClick = ::sendDraft,
+                        onClick = { sendDraft() },
                         enabled = draft.isNotBlank() && !sending && currentAgent != null
                     ) {
                         Icon(

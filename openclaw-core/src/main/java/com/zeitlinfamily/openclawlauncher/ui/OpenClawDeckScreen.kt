@@ -116,9 +116,9 @@ fun OpenClawMinusOneScreen(
     val config by runtime.config.collectAsState()
     val openClawConnection by runtime.openClawConnection.collectAsState()
     val agents by runtime.agents.collectAsState()
-    val selectedAgentId by runtime.selectedAgentId.collectAsState()
+    val selectedAgentId = runtime.selectedAgentId.collectAsState().value
     val sessions by runtime.sessions.collectAsState()
-    val activeSessionKey by runtime.activeSessionKey.collectAsState()
+    val activeSessionKey = runtime.activeSessionKey.collectAsState().value
     val messagesBySession by runtime.messagesBySession.collectAsState()
     val streamingBySession by runtime.streamingBySession.collectAsState()
     val pendingApprovals by runtime.pendingApprovals.collectAsState()
