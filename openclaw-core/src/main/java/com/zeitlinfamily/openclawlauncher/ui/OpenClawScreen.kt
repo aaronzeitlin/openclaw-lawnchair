@@ -125,7 +125,7 @@ fun OpenClawScreen(
     val positions = remember(connection.isDemoMode) { ChatReadingPositions() }
     val hasStreaming = !streamingText.isNullOrBlank()
     // Restore once when the transcript is available. New turns must not reset an active reader.
-    val listState = key(positions, conversation, messages.isEmpty()) {
+    val listState = key(connection.isDemoMode, conversation, messages.isEmpty()) {
         val start = remember {
             positions.restore(conversation, messages.size, hasStreaming) { messages[it].id }
         }
@@ -223,11 +223,12 @@ fun OpenClawScreen(
 
     // A reversed lazy list anchors the previous first key when a new reply
     // arrives. Follow index zero only if the reader was already at the bottom.
-    val wasAtLatest = !showLatest
+    // A restored list has its saved offset before canScrollBackward is measured.
+    // Capture this now, before a new row can shift the previous first key.
+    val wasAtLatest = !showLatest && listState.firstVisibleItemIndex == 0 &&
+        listState.firstVisibleItemScrollOffset == 0
     LaunchedEffect(listState, streamingMessage?.id ?: messages.lastOrNull()?.id) {
-        if (wasAtLatest && !listState.isScrollInProgress &&
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        ) listState.requestScrollToItem(0)
+        if (wasAtLatest && !listState.isScrollInProgress) listState.requestScrollToItem(0)
     }
 
     fun sendDraft() {
