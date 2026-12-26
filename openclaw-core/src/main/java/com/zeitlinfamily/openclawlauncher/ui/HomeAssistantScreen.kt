@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
@@ -43,6 +46,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,6 +95,7 @@ fun HomeAssistantScreen(
     onSendAssist: (String) -> Unit,
     onVoiceAssist: (() -> Unit)? = null,
     onReconnect: () -> Unit,
+    onPreviewSignIn: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
     var assistText by remember { mutableStateOf("") }
@@ -162,12 +167,16 @@ fun HomeAssistantScreen(
                     color = LauncherColors.TextPrimary
                 )
                 Text(
-                    text = "${connection.detail}${connection.haVersion?.let { " · v$it" }.orEmpty()}",
+                    text = if (onPreviewSignIn != null) "Preview" else "${connection.detail}${connection.haVersion?.let { " · v$it" }.orEmpty()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = LauncherColors.HomeEmerald
                 )
             }
-            IconButton(onClick = onReconnect, modifier = Modifier.size(34.dp)) {
+            if (onPreviewSignIn != null) {
+                TextButton(onClick = onPreviewSignIn) {
+                    Text("Sign in", color = LauncherColors.HomeEmerald)
+                }
+            } else IconButton(onClick = onReconnect, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
                     contentDescription = "Reconnect Home Assistant",
@@ -504,9 +513,13 @@ private fun HaEntityExpandedCard(
 ) {
     val haptic = LocalHapticFeedback.current
     val accent = entityAccentColor(entity)
-    val subtitle = remember(entity.areaName, entity.displayState) {
-        listOfNotNull(entity.areaName, entity.displayState).joinToString(" · ")
+    val dimmable = entity.domain == "light" && entity.isActive
+    var adjusting by remember(entity.entityId) { mutableStateOf(false) }
+    var sliderVal by remember(entity.entityId, entity.brightnessPct) {
+        mutableFloatStateOf((entity.brightnessPct ?: 80).toFloat())
     }
+    val subtitle = if (dimmable) entity.areaName ?: "On" else
+        listOfNotNull(entity.areaName, entity.displayState).joinToString(" · ")
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -543,6 +556,23 @@ private fun HaEntityExpandedCard(
                     )
                 }
 
+                if (dimmable) {
+                    TextButton(
+                        onClick = { adjusting = !adjusting },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = accent.copy(alpha = if (adjusting) 0.24f else 0.12f),
+                            contentColor = accent
+                        )
+                    ) {
+                        Text(if (entity.brightnessPct == null && !adjusting) "Dim" else "${sliderVal.toInt()}%")
+                        Icon(
+                            imageVector = if (adjusting) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (adjusting) "Hide brightness" else "Adjust brightness",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(onClick = onTogglePin, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
@@ -553,14 +583,14 @@ private fun HaEntityExpandedCard(
                 }
             }
 
-            if (entity.domain == "light" && entity.isActive) {
-                var sliderVal by remember(entity.entityId, entity.brightnessPct) {
-                    mutableFloatStateOf((entity.brightnessPct ?: 80).toFloat())
-                }
+            AnimatedVisibility(visible = dimmable && adjusting) {
                 Slider(
                     value = sliderVal,
                     onValueChange = { sliderVal = it },
-                    onValueChangeFinished = { onBrightnessChange(sliderVal.toInt()) },
+                    onValueChangeFinished = {
+                        onBrightnessChange(sliderVal.toInt())
+                        adjusting = false
+                    },
                     valueRange = 5f..100f,
                     colors = SliderDefaults.colors(
                         thumbColor = LauncherColors.WarmAmber,

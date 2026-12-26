@@ -26,6 +26,7 @@ import com.android.systemui.plugins.shared.LauncherOverlayManager.LauncherOverla
 import com.patrykmichalik.opto.core.firstBlocking
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
+import com.zeitlinfamily.openclawlauncher.ui.DeckMotion
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawMinusOneScreen
 import com.zeitlinfamily.openclawlauncher.ui.QuickUtilityAction
 import java.io.PrintWriter
@@ -84,10 +85,9 @@ class OpenClawOverlayManager(
                         applyProgress(nextProgress)
                     },
                     onInteractiveDismissEnd = { velocityPxPerSec ->
-                        // Negative velocityPxPerSec = flinging left (dismiss)
-                        val shouldDismiss = velocityPxPerSec < -FLING_VELOCITY_THRESHOLD ||
-                            currentProgress < (1f - DISMISS_PROGRESS_THRESHOLD)
-                        animateTo(if (shouldDismiss) 0f else 1f, DEFAULT_ANIM_DURATION_MS)
+                        val outwardVelocity = -velocityPxPerSec
+                        val dismiss = DeckMotion.shouldDismiss(currentProgress, outwardVelocity)
+                        animateTo(if (dismiss) 0f else 1f, DEFAULT_ANIM_DURATION_MS, outwardVelocity)
                     },
                     onOpenSettings = {
                         hideOverlay(false)
@@ -180,7 +180,7 @@ class OpenClawOverlayManager(
         callbacks?.onOverlayScrollChanged(clamped)
     }
 
-    private fun animateTo(targetProgress: Float, durationMs: Int) {
+    private fun animateTo(targetProgress: Float, durationMs: Int, velocity: Float = 0f) {
         cancelAnimator()
         val target = targetProgress.coerceIn(0f, 1f)
         val view = ensureOverlayView()
@@ -197,7 +197,7 @@ class OpenClawOverlayManager(
         }
 
         val anim = ValueAnimator.ofFloat(currentProgress, target).apply {
-            duration = durationMs.toLong()
+            duration = DeckMotion.durationMs(durationMs, currentProgress, target, velocity, overlayWidthPx())
             interpolator = DecelerateInterpolator(1.8f)
             addUpdateListener { valueAnimator ->
                 applyProgress(valueAnimator.animatedValue as Float)
@@ -296,7 +296,7 @@ class OpenClawOverlayManager(
             else -> currentProgress >= OPEN_PROGRESS_THRESHOLD
         }
         lastFlingVelocity = 0f
-        animateTo(if (shouldOpen) 1f else 0f, DEFAULT_ANIM_DURATION_MS)
+        animateTo(if (shouldOpen) 1f else 0f, DEFAULT_ANIM_DURATION_MS, directionalVelocity)
     }
 
     override fun onOverlayMotionEvent(ev: MotionEvent, scrollProgress: Float) {
@@ -321,7 +321,6 @@ class OpenClawOverlayManager(
     companion object {
         private const val DEFAULT_ANIM_DURATION_MS = 240
         private const val OPEN_PROGRESS_THRESHOLD = 0.30f
-        private const val DISMISS_PROGRESS_THRESHOLD = 0.25f
         private const val FLING_VELOCITY_THRESHOLD = 400f
     }
 }
