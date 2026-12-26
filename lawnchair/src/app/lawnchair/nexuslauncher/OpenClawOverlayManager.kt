@@ -20,6 +20,7 @@ import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.DeckBackDispatcher
 import com.zeitlinfamily.openclawlauncher.ui.DeckMotion
+import com.zeitlinfamily.openclawlauncher.ui.DeckRelease
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawMinusOneScreen
 import java.io.PrintWriter
 
@@ -255,21 +256,24 @@ class OpenClawOverlayManager(
     }
 
     override fun onScrollInteractionEnd() {
-        val directionalVelocity = if (isRtl) -lastFlingVelocity else lastFlingVelocity
-        val shouldOpen = when {
-            directionalVelocity > FLING_VELOCITY_THRESHOLD -> true
-            directionalVelocity < -FLING_VELOCITY_THRESHOLD -> false
-            else -> currentProgress >= OPEN_PROGRESS_THRESHOLD
-        }
+        val directionalVelocity = DeckRelease.leadingDeckOpenVelocity(lastFlingVelocity, isRtl)
+        val shouldOpen = DeckRelease.shouldOpen(currentProgress, directionalVelocity)
         lastFlingVelocity = 0f
         animateTo(if (shouldOpen) 1f else 0f, DEFAULT_ANIM_DURATION_MS, directionalVelocity)
+    }
+
+    /** The gesture was aborted, not released: close without reading progress or fling. */
+    private fun onScrollInteractionCancel() {
+        lastFlingVelocity = 0f
+        animateTo(0f, DEFAULT_ANIM_DURATION_MS)
     }
 
     override fun onOverlayMotionEvent(ev: MotionEvent, scrollProgress: Float) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> onScrollInteractionBegin()
             MotionEvent.ACTION_MOVE -> onScrollChange(scrollProgress, isRtl)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onScrollInteractionEnd()
+            MotionEvent.ACTION_UP -> onScrollInteractionEnd()
+            MotionEvent.ACTION_CANCEL -> onScrollInteractionCancel()
         }
     }
 
@@ -286,7 +290,5 @@ class OpenClawOverlayManager(
 
     companion object {
         private const val DEFAULT_ANIM_DURATION_MS = 240
-        private const val OPEN_PROGRESS_THRESHOLD = 0.30f
-        private const val FLING_VELOCITY_THRESHOLD = 400f
     }
 }
