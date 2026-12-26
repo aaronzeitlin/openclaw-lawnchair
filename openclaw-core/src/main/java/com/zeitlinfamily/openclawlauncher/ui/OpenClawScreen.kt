@@ -37,12 +37,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,8 +80,13 @@ fun OpenClawScreen(
     onVoiceInput: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
-    var draft by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    // Memory only. Never persist a draft in the Activity saved-state bundle.
+    val drafts = remember { mutableStateMapOf<Pair<String, String?>, String>() }
+    val conversation = selectedAgentId to activeSessionKey
+    val draft = drafts[conversation].orEmpty()
+    val listState = key(conversation) { rememberLazyListState() }
+    val scope = rememberCoroutineScope()
+    val showLatest by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     val currentAgent = remember(selectedAgentId, agents) {
         agents.firstOrNull { it.id == selectedAgentId } ?: agents.firstOrNull()
     }
@@ -99,17 +105,12 @@ fun OpenClawScreen(
         )
     }
 
-    LaunchedEffect(messages.size, hasStreaming) {
-        val count = messages.size + if (hasStreaming) 1 else 0
-        if (count > 0) {
-            listState.animateScrollToItem(count - 1)
-        }
-    }
-
-    LaunchedEffect(streamingText) {
-        if (!streamingText.isNullOrBlank()) {
-            listState.scrollToItem(messages.size)
-        }
+    fun sendDraft() {
+        val text = drafts[conversation].orEmpty()
+        if (text.isBlank() || hasStreaming) return
+        drafts.remove(conversation)
+        onSendMessage(text)
+        scope.launch { listState.scrollToItem(0) }
     }
 
     Column(
@@ -120,56 +121,70 @@ fun OpenClawScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         // Messages List — bottom-anchored so starter prompts & recent turns sit in right-thumb reach
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
-            contentPadding = PaddingValues(vertical = 8.dp)
-        ) {
-            if (messages.isEmpty() && streamingText.isNullOrBlank()) {
-                item(key = "empty_starters") {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    ) {
-                        currentAgent?.roleSummary?.takeIf { it.isNotBlank() }?.let { summary ->
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = LauncherColors.TextSecondary,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-                        currentAgent?.recommendedPrompts.orEmpty().forEach { prompt ->
-                            key(prompt) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = LauncherColors.Surface,
-                                    border = BorderStroke(1.dp, LauncherColors.Border),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSendMessage(prompt) }
-                                ) {
-                                    Text(
-                                        text = prompt,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = LauncherColors.TextPrimary,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                                    )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                reverseLayout = true,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                if (messages.isEmpty() && streamingText.isNullOrBlank()) {
+                    item(key = "empty_starters") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        ) {
+                            currentAgent?.roleSummary?.takeIf { it.isNotBlank() }?.let { summary ->
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = LauncherColors.TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                            currentAgent?.recommendedPrompts.orEmpty().forEach { prompt ->
+                                key(prompt) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = LauncherColors.Surface,
+                                        border = BorderStroke(1.dp, LauncherColors.Border),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSendMessage(prompt) }
+                                    ) {
+                                        Text(
+                                            text = prompt,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = LauncherColors.TextPrimary,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            items(messages, key = { it.id }) { msg ->
-                ChatBubble(message = msg)
-            }
+                if (streamingMessage != null) {
+                    item(key = "streaming") {
+                        ChatBubble(message = streamingMessage)
+                    }
+                }
 
-            if (streamingMessage != null) {
-                item(key = "streaming") {
-                    ChatBubble(message = streamingMessage)
+                items(messages.asReversed(), key = { it.id }) { msg ->
+                    ChatBubble(message = msg)
+                }
+            }
+            if (showLatest) {
+                Surface(
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    color = LauncherColors.SurfaceElevated,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, LauncherColors.Border)
+                ) {
+                    Text("↓ Latest", color = LauncherColors.OpenClawCyan, modifier = Modifier.padding(14.dp))
                 }
             }
         }
@@ -292,7 +307,7 @@ fun OpenClawScreen(
             ) {
                 OutlinedTextField(
                     value = draft,
-                    onValueChange = { draft = it },
+                    onValueChange = { if (it.isEmpty()) drafts.remove(conversation) else drafts[conversation] = it },
                     placeholder = {
                         Text(
                             text = "Message ${currentAgent?.displayName ?: "OpenClaw"}…",
@@ -310,12 +325,7 @@ fun OpenClawScreen(
                         cursorColor = LauncherColors.OpenClawCyan
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        if (draft.isNotBlank()) {
-                            onSendMessage(draft)
-                            draft = ""
-                        }
-                    }),
+                    keyboardActions = KeyboardActions(onSend = { sendDraft() }),
                     modifier = Modifier.weight(1f)
                 )
 
@@ -338,12 +348,8 @@ fun OpenClawScreen(
                         }
                     }
                     IconButton(
-                        onClick = {
-                            if (draft.isNotBlank()) {
-                                onSendMessage(draft)
-                                draft = ""
-                            }
-                        }
+                        onClick = ::sendDraft,
+                        enabled = draft.isNotBlank()
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,

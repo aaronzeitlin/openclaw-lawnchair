@@ -20,7 +20,6 @@ import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
-import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdRoster
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthManager
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
@@ -525,6 +524,7 @@ class OpenClawRuntime private constructor(
     }
 
     fun selectAgent(agentId: String) {
+        if (_selectedAgentId.value == agentId && sessions.value.any { it.agentId == agentId && it.key == _activeSessionKey.value }) return
         _selectedAgentId.value = agentId
         val matchingSession = sessions.value.firstOrNull { it.agentId == agentId }
         _activeSessionKey.value = matchingSession?.key
@@ -572,28 +572,20 @@ class OpenClawRuntime private constructor(
             return
         }
 
-        var agentId = _selectedAgentId.value
-        var prompt = text
-        if (text.startsWith("@")) {
-            val firstSpace = text.indexOf(' ')
-            if (firstSpace > 1) {
-                val handle = text.substring(1, firstSpace)
-                val matched = HouseholdRoster.matchByHandleOrId(handle, agents.value)
-                if (matched != null) {
-                    agentId = matched.id
-                    prompt = text.substring(firstSpace + 1).trim()
-                    _selectedAgentId.value = matched.id
-                }
-            }
+        val target = resolveChatTarget(text, _selectedAgentId.value, _activeSessionKey.value, agents.value, sessions.value)
+        if (target.agentId != _selectedAgentId.value) {
+            _selectedAgentId.value = target.agentId
+            _activeSessionKey.value = target.sessionKey
         }
-
-        if (prompt.isEmpty()) return
-        val sessionKey = if (agentId == _selectedAgentId.value) _activeSessionKey.value else null
+        val initialKey = _activeSessionKey.value
         scope.launch {
-            openClaw.sendMessage(agentId, sessionKey, prompt)
+            openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt)
                 .onSuccess { resolvedKey ->
-                    _activeSessionKey.value = resolvedKey
-                    onOpenChat()
+                    // A slow send must not take over a conversation opened in the meantime.
+                    if (_selectedAgentId.value == target.agentId && _activeSessionKey.value == initialKey) {
+                        _activeSessionKey.value = resolvedKey
+                        onOpenChat()
+                    }
                 }
                 .onFailure { showBanner(it.message ?: "Failed to send message") }
         }
