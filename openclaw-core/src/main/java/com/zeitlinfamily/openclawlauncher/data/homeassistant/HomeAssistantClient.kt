@@ -46,7 +46,7 @@ import kotlin.math.roundToInt
  * domain-aware service calls, todo/grocery lists, and HA Assist conversation/process.
  */
 class HomeAssistantClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: WebSocket.Factory = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -203,7 +203,8 @@ class HomeAssistantClient(
         val request = Request.Builder().url(wsUrl).build()
         socket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (socket !== webSocket) return
+                // A fast server can speak before newWebSocket returns. Check socket identity
+                // only under the same lock that publishes it in openSocket.
                 val frame = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 synchronized(this@HomeAssistantClient) {
                     if (socket !== webSocket) return
