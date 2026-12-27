@@ -186,6 +186,16 @@ internal fun OpenClawScreen(
     val canDraft = !connection.requiresSignIn && currentAgent != null && !currentAgent.isWorker
     val canSend = connected && canDraft && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
     var panel by remember(connection.isDemoMode, isActive) { mutableStateOf<AgentSheet?>(null) }
+    fun showActivity() {
+        panel = AgentSheet.ACTIVITY
+        if (connected && !connection.isDemoMode) onRefreshActivity()
+    }
+    LaunchedEffect(isActive, fullyOpen, handoff.activityRequested) {
+        if (isActive && fullyOpen && handoff.activityRequested) {
+            handoff.consumeActivityRequest()
+            showActivity()
+        }
+    }
     val history = remember(connection.isDemoMode, isActive) { ConversationHistory() }
     fun rememberDeparture(addToHistory: Boolean = true) {
         finishTransfer()
@@ -534,10 +544,6 @@ internal fun OpenClawScreen(
                 onRestoreDraft(selectedAgentId)
             }
             focusDraft = selectedAgentId to null
-        }
-        fun showActivity() {
-            panel = AgentSheet.ACTIVITY
-            if (connected && !connection.isDemoMode) onRefreshActivity()
         }
         if (transfer == null && (!compact || showActions)) {
             Spacer(modifier = Modifier.height(8.dp))

@@ -47,9 +47,9 @@ internal fun FrameLayout.addHomeShortcuts(cards: View) {
             HomeShortcuts(
                 OpenClawRuntime.getInstance(context),
                 showBriefing = { context.launcher.showMorningBriefing() },
-                openDesk = { context.launcher.deckHandoff.openDesk() },
+                handoff = context.launcher.deckHandoff,
                 // Smartspace schedules Customize on DOWN, before Compose sees the press.
-                terminalModifier = Modifier.pointerInput(Unit) {
+                shortcutModifier = Modifier.pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         this@addHomeShortcuts.cancelLongPress()

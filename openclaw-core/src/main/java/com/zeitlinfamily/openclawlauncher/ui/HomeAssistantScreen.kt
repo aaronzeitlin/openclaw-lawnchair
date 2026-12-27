@@ -113,6 +113,7 @@ fun HomeAssistantScreen(
     entities: Map<String, HaEntity>,
     pinnedEntityIds: Set<String>,
     selectedFilter: HaFilterCategory,
+    homeVisit: Int,
     todoItems: Map<String, List<HaTodoItem>>,
     onSelectFilter: (HaFilterCategory) -> Unit,
     onToggleEntity: (HaEntity) -> Unit,
@@ -248,7 +249,7 @@ fun HomeAssistantScreen(
 
         // Entity / Todo List
         LazyColumn(
-            state = key(selectedFilter) { rememberLazyListState() },
+            state = key(selectedFilter, homeVisit) { rememberLazyListState() },
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 12.dp)

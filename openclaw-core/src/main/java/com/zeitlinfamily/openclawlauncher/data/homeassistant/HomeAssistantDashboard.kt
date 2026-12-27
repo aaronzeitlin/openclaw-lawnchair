@@ -47,3 +47,27 @@ internal class HomeAssistantDashboard(
         return URI(scheme, null, uri.host, uri.port, "/cameras-live/cameras", null, null).toASCIIString()
     }
 }
+
+// The menu also exposes dates, ids and planning helpers. Only named meal
+// sources belong on the wallpaper, regardless of HA's entity ordering.
+private val dinnerSources = listOf(
+    "tonights_dinner", "dinner_tonight", "todays_dinner", "dinner_today", "dinner",
+    "tonights_menu", "menu_tonight", "todays_menu", "menu_today"
+)
+private val dateOrTime = Regex("""\d{4}-\d{1,2}-\d{1,2}([T ].*)?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}:\d{2}(:\d{2})?""")
+
+internal fun Map<String, HaEntity>.tonightsDinner(): String? {
+    for (source in dinnerSources) {
+        for (domain in listOf("sensor", "input_text")) {
+            val entity = this["$domain.$source"] ?: continue
+            val text = entity.state.trim()
+            if (!entity.hasKnownState || entity.deviceClass in setOf("date", "timestamp") ||
+                dateOrTime.matches(text) || text.none { it.isLetter() } ||
+                text.lowercase() in setOf("unknown", "unavailable", "none", "null", "on", "off", "n/a") ||
+                text.startsWith('{') || text.startsWith('[')
+            ) continue
+            return text
+        }
+    }
+    return null
+}

@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 
-internal fun ghostBuild(code: Int) = if (code in 1600020000..1600029999) code - 1600020000 else code
+fun ghostBuild(code: Int) = if (code in 1600020000..1600029999) code - 1600020000 else code
 
 internal data class UpdateLabel(val title: String, val action: String?, val notes: String = "")
 
