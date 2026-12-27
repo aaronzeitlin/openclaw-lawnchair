@@ -8,6 +8,7 @@ import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalConnectionStatus
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdReviews
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -344,6 +345,14 @@ fun OpenClawMinusOneScreen(
                                 onReact = runtime::react,
                                 streamingSessionKeys = streamingBySession.keys,
                                 onRefreshActivity = runtime::refreshActivity,
+                                privateReview = {
+                                    val client = remember(config.openClawUrl, config.openClawAuthMode, config.openClawCredential) {
+                                        HouseholdReviews.connect(config.openClawUrl, config.openClawAuthMode, config.openClawCredential)
+                                    }
+                                    if (client != null && !config.demoMode) key(client) {
+                                        HouseholdReviewPanel(client, runtime::showBanner)
+                                    }
+                                },
                                 pendingApprovals = pendingApprovals,
                                 onResolveApproval = runtime::resolveApproval,
                                 onSelectAgent = runtime::selectAgent,

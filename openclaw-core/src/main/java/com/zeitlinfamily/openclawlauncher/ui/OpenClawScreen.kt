@@ -122,6 +122,7 @@ fun OpenClawScreen(
     onVoiceInput: (((String) -> Unit) -> Unit)? = null,
     onShowToast: (String) -> Unit = {},
     streamingSessionKeys: Set<String> = emptySet(),
+    privateReview: @Composable () -> Unit = {},
     onRefreshActivity: () -> Unit = {}
 ) {
     // Memory only. Never persist a draft in the Activity saved-state bundle.
@@ -301,6 +302,7 @@ fun OpenClawScreen(
             .imePadding()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
+        if (isActive && fullyOpen && connected && !offline && !connection.isDemoMode) privateReview()
         // Messages List — bottom-anchored so starter prompts & recent turns sit in right-thumb reach
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
