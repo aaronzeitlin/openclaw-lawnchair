@@ -36,4 +36,34 @@ class PaperSnapshotTest {
         assertEquals("a@b.com", buildJsonObject { put("email", "a@b.com") }.contactEmail())
         assertNull(buildJsonObject { put("email", "other\nemail@b.com") }.contactEmail())
     }
+
+    @Test fun profileUsesNewestCloseWithinOneAgentsLoadedDashboardChats() {
+        val id = "resident-owner-sterling"
+        fun session(agent: String, kind: String) = OpenClawSession("agent:$agent:$kind", agentId = agent)
+        val first = session(id, "dashboard:one")
+        val second = session(id, "dashboard:two")
+        val other = session("resident-owner-chaos", "dashboard:other")
+        val outside = session(id, "telegram:main")
+        val report = requireNotNull(result().paperSnapshot())
+        fun row(day: String) = OpenClawMessage(day, MessageRole.TOOL, "", paper = report.copy(through = day))
+        val messages = mapOf(
+            first.key to listOf(row("2026-12-23")),
+            second.key to listOf(row("2026-12-20")),
+            other.key to listOf(row("2026-12-24")),
+            outside.key to listOf(row("2026-12-25"))
+        )
+        assertEquals(report, latestPaperReport(id, listOf(first, second, other, outside), messages))
+        assertNull(latestPaperReport(id, listOf(outside, other), messages))
+        assertNull(latestPaperReport("owner", listOf(first), messages))
+    }
+
+    @Test fun wrappedToolResultChecksItsSourceAndSuccess() {
+        val envelope = buildJsonObject {
+            putJsonObject("tool") { put("source", "openclaw"); put("name", "paper_account") }
+            putJsonObject("result") { put("isError", false); put("content", result().getValue("content")) }
+        }.toString()
+        assertEquals(result().paperSnapshot(), result(envelope, tool = "tools_call").paperSnapshot())
+        assertNull(result(envelope.replace("false", "true")).paperSnapshot())
+        assertNull(result(envelope.replace("openclaw", "another")).paperSnapshot())
+    }
 }

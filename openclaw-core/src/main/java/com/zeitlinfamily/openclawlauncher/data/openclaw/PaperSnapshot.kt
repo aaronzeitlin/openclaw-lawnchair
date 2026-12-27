@@ -14,7 +14,7 @@ data class PaperSnapshot(
     val activity: List<String>
 )
 
-// Only take the typed household result already visible to this conversation.
+// Only take the typed household result from a tool result.
 // Opening a profile must not invoke paper_account (it settles all three ledgers).
 internal fun JsonObject.paperSnapshot(): PaperSnapshot? {
     if (string("role")?.lowercase() !in setOf("toolresult", "tool") || string("isError") == "true") return null
@@ -25,10 +25,15 @@ internal fun JsonObject.paperSnapshot(): PaperSnapshot? {
                 ?.takeIf { it.length <= 131072 } ?: error("Missing result")
         }
         val value = Json.parseToJsonElement(resultText(this)).jsonObject
-        val record = if (toolLabel() == "paper_account") value else {
+        val record = if ("tool" in value && "result" in value) {
             val tool = value.getValue("tool").jsonObject
             require(tool.string("source") == "openclaw" && tool.string("name") == "paper_account")
-            Json.parseToJsonElement(resultText(value.getValue("result").jsonObject)).jsonObject
+            val result = value.getValue("result").jsonObject
+            require(result.string("isError") != "true")
+            Json.parseToJsonElement(resultText(result)).jsonObject
+        } else {
+            require(toolLabel() == "paper_account")
+            value
         }
         require(record["simulated"] == JsonPrimitive(true) && record.string("source") == "FRED" && record.string("unit") == "USD cents")
         val day = LocalDate.parse(record.string("through")).toString()
@@ -54,4 +59,18 @@ internal fun JsonObject.paperSnapshot(): PaperSnapshot? {
         }.take(3)
         PaperSnapshot(day, summary.number("equity"), summary.number("cash"), positions, events)
     }.getOrNull()
+}
+
+// Reuse only reports loaded for this agent’s private dashboard chats. No extra history requests.
+internal fun latestPaperReport(
+    agentId: String,
+    sessions: List<OpenClawSession>,
+    messages: Map<String, List<OpenClawMessage>>
+): PaperSnapshot? {
+    if (agentId !in paperAgents) return null
+    return sessions.asSequence()
+        .filter { it.agentId == agentId && it.isDashboardChat }
+        .flatMap { messages[it.key].orEmpty().asSequence() }
+        .filter { it.role == MessageRole.TOOL && it.paper != null }
+        .maxWithOrNull(compareBy({ it.paper?.through }, { it.timestampMs }))?.paper
 }

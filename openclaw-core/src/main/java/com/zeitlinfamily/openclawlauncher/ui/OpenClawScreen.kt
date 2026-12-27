@@ -80,6 +80,7 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageReaction
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
+import com.zeitlinfamily.openclawlauncher.data.openclaw.PaperSnapshot
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isToolPreview
@@ -104,6 +105,7 @@ fun OpenClawScreen(
     activeSessionKey: String?,
     messages: List<OpenClawMessage>,
     profileOpen: Boolean,
+    paperReport: PaperSnapshot?,
     closeProfile: () -> Unit,
     partialReply: String?,
     historyLoaded: Boolean,
@@ -238,7 +240,7 @@ fun OpenClawScreen(
         val personal = activeSessionKey == null || agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
         AgentContact(
             currentAgent, directory.activity.filter { it.agent.id == currentAgent.id },
-            messages.asReversed().firstNotNullOfOrNull { it.paper }?.takeIf { personal },
+            paperReport?.takeIf { personal },
             onDismiss = closeProfile,
             canRequest = canDraft && personal && !sending && transfer == null && draft.text.isEmpty(),
             onRequest = {

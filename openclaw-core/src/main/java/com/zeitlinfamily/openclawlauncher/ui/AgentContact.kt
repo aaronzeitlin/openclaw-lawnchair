@@ -66,11 +66,11 @@ internal fun AgentContact(
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Paper portfolio", style = MaterialTheme.typography.titleMedium)
                         if (paper == null) {
-                            Text("No portfolio report in this chat.", color = LauncherColors.TextSecondary)
+                            Text("No report loaded. Open a private chat with a report or request one.", color = LauncherColors.TextSecondary)
                         } else {
                             val dollars = remember { NumberFormat.getCurrencyInstance(Locale.US) }
                             Text("Simulated · FRED close ${paper.through}", color = LauncherColors.TextSecondary)
-                            Text(dollars.format(BigDecimal.valueOf(paper.equityCents, 2)), style = MaterialTheme.typography.headlineMedium)
+                            Text("Equity  " + dollars.format(BigDecimal.valueOf(paper.equityCents, 2)), style = MaterialTheme.typography.headlineMedium)
                             Text("Cash  " + dollars.format(BigDecimal.valueOf(paper.cashCents, 2)))
                             Text("Positions", style = MaterialTheme.typography.titleSmall)
                             if (paper.positions.isEmpty()) Text("No open positions")
