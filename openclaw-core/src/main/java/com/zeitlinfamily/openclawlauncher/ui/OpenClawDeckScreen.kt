@@ -629,6 +629,7 @@ fun OpenClawRightDeckScreen(
                         } else {
                             val haAccount = runtime.homeAssistant.accountGeneration.collectAsState().value
                             HomeAssistantScreen(
+                                backDispatcher = backDispatcher,
                                 accountGeneration = haAccount,
                                 onAlert = { alert, action -> runtime.homeAlerts.applyAction(alert, haAccount, action) },
                                 connection = haConnection,

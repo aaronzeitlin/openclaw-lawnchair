@@ -102,6 +102,7 @@ private val SceneDomains = setOf("scene", "script", "automation")
 
 @Composable
 fun HomeAssistantScreen(
+    backDispatcher: DeckBackDispatcher,
     accountGeneration: Int,
     onAlert: (HomeAlert, AlertAction) -> Unit,
     connection: HaConnectionState,
@@ -183,7 +184,9 @@ fun HomeAssistantScreen(
     val pairCompact = with(LocalDensity.current) {
         (windowWidth.toDp() - 32.dp - 10.dp) / 2 >= 64.dp + 96.sp.toDp()
     }
-    val entityRows = remember(filteredEntities, pairCompact) { homeDeviceRows(filteredEntities, pairCompact) }
+    val entityRows = remember(filteredEntities, pairCompact, selectedFilter) {
+        if (selectedFilter == HaFilterCategory.ALL) emptyList() else homeDeviceRows(filteredEntities, pairCompact)
+    }
 
     Column(
         modifier = Modifier
@@ -229,6 +232,19 @@ fun HomeAssistantScreen(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
+
+        if (selectedFilter == HaFilterCategory.ALL) {
+            key(drafts) {
+                DeviceDirectory(
+                    devices = filteredEntities, pins = pinnedEntityIds, online = dashboard.online,
+                    active = isActive, backDispatcher = backDispatcher, onToggle = requestToggle,
+                    onPin = onTogglePin, onBrightness = onSetLightBrightness, onTemperature = onSetClimateTemp,
+                    onLists = { onSelectFilter(HaFilterCategory.LISTS) }, modifier = Modifier.weight(1f)
+                )
+            }
+            HomeFilters(selectedFilter, onSelectFilter)
+            return@Column
+        }
 
         // Entity / Todo List
         LazyColumn(
@@ -560,30 +576,7 @@ private fun HaEntityExpandedCard(
             }
 
             if (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Target ${entity.targetTemp.degrees()}",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = LauncherColors.OpenClawCyan
-                    )
-                    val colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = LauncherColors.OpenClawCyan.copy(alpha = 0.15f),
-                        contentColor = LauncherColors.OpenClawCyan
-                    )
-                    FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(entity.targetTemp - 1.0) }) {
-                        Icon(Icons.Rounded.Remove, "Decrease temp", modifier = Modifier.size(20.dp))
-                    }
-                    FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(entity.targetTemp + 1.0) }) {
-                        Icon(Icons.Rounded.Add, "Increase temp", modifier = Modifier.size(20.dp))
-                    }
-                }
+                TargetTemperature(entity.targetTemp, online, onTempAdjust)
             }
         }
     }
@@ -714,9 +707,37 @@ private fun TodoRow(item: HaTodoItem, online: Boolean, undo: Boolean, update: (H
     }
 }
 
-private fun entityAccentColor(entity: HaEntity): Color = when (entity.domain) {
+internal fun entityAccentColor(entity: HaEntity): Color = when (entity.domain) {
     "light" -> LauncherColors.WarmAmber
     "lock" -> if (entity.state == "locked") LauncherColors.HomeEmerald else LauncherColors.AlertCoral
     "climate", "media_player", "vacuum" -> LauncherColors.OpenClawCyan
     else -> LauncherColors.HomeEmerald
+}
+
+@Composable
+internal fun TargetTemperature(target: Double, online: Boolean, onTempAdjust: (Double) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Target ${target.degrees()}",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            color = LauncherColors.OpenClawCyan
+        )
+        val colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = LauncherColors.OpenClawCyan.copy(alpha = 0.15f),
+            contentColor = LauncherColors.OpenClawCyan
+        )
+        FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(target - 1.0) }) {
+            Icon(Icons.Rounded.Remove, "Decrease temp", modifier = Modifier.size(20.dp))
+        }
+        FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(target + 1.0) }) {
+            Icon(Icons.Rounded.Add, "Increase temp", modifier = Modifier.size(20.dp))
+        }
+    }
 }
