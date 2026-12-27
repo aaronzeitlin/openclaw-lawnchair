@@ -61,6 +61,9 @@ requires one APK in the selected build directory. It checks the package for
 the selected build type and reads the APK's version code and name with `aapt2`.
 GitHub release tags still use the Gradle major version and short commit hash.
 
+Check the merged At a Glance layouts and settings branding with
+`scripts/test-glance-apk.sh dist/openclaw-launcher-debug.apk`.
+
 Before publishing, compare `dist/update.json` with the APK's version and SHA-256.
 Confirm that the version code exceeds the current feed's and the signing
 certificate matches the installed app. Gradle can fall back to debug signing

@@ -3,9 +3,7 @@
     <string name="managed_by_lawnchair">Managed by Ghost Launcher</string>
     <string name="debug_restart_launcher">Restart Ghost Launcher</string>
     <string name="set_default_launcher_tip">To access shortcuts and additional features, set Ghost Launcher as your default launcher</string>
-    <string name="onboarding_open_settings_title">Set up Ghost Launcher</string>
     <string name="onboarding_major_upgrade_title">Meet the new Ghost Launcher</string>
-    <string name="onboarding_welcome">Welcome to Ghost Launcher!</string>
     <string name="smartspace_widget_toggle_description">At a Glance can be added to the home screen with the Ghost Launcher widget</string>
     <string name="lawnchair_bug_report">Ghost Launcher bug report</string>
     <string name="unfolded_grid_description">Ghost Launcher pairs two pages together to fill the larger display</string>
