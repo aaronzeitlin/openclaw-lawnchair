@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
@@ -31,7 +32,7 @@ internal fun AgentContact(
     onRequest: (String) -> Unit,
     onOpen: (OpenClawSession) -> Unit
 ) {
-    val accent = Color(agent.accentHex)
+    val accent = lerp(Color(agent.accentHex), LauncherColors.TextPrimary, 0.28f)
     val market = agent.id in paperAgents
     val chats = activity.filter { it.kind == null }
     val work = activity.filter { it.kind != null }
@@ -74,7 +75,10 @@ internal fun AgentContact(
                             Text("Cash  " + dollars.format(BigDecimal.valueOf(paper.cashCents, 2)))
                             Text("Positions", style = MaterialTheme.typography.titleSmall)
                             if (paper.positions.isEmpty()) Text("No open positions")
-                            paper.positions.forEach { (symbol, qty) -> Text("$symbol  ·  $qty units") }
+                            paper.positions.forEach { (symbol, qty) ->
+                                val unit = if (qty == 1L) "unit" else "units"
+                                Text("$symbol  ·  $qty $unit")
+                            }
                             if (paper.activity.isNotEmpty()) Text("Latest activity", style = MaterialTheme.typography.titleSmall)
                             paper.activity.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
