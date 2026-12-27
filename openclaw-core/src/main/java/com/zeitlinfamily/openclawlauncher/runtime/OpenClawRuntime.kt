@@ -8,6 +8,7 @@ import com.termux.terminal.TerminalSessionClient
 import com.zeitlinfamily.openclawlauncher.data.tmux.LocalTerminalManager
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshSessionService
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshTerminalManager
+import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
 import com.zeitlinfamily.openclawlauncher.preferences.KeystoreSecretStore
 import android.content.Context
 import android.net.Uri
@@ -139,15 +140,15 @@ class OpenClawRuntime private constructor(
     private val _showSshTerminal = MutableStateFlow(false)
     internal val showSshTerminal = _showSshTerminal.asStateFlow()
 
-    internal fun connectTerminalSsh(command: String, host: String, user: String, password: String) {
+    internal fun connectTerminalSsh(destination: SshDestination, password: String) {
         val terminal = sshTerminal ?: return
         _showSshTerminal.value = true
-        terminal.connectWithPassword(host, user, password)
+        terminal.connectWithPassword(destination.host, destination.user, password, destination.desk)
         if (!SshSessionService.start(appContext)) {
             showBanner("Android restricted background SSH. Keep Terminal open.")
         }
         scope.launch {
-            configRepository.applyPatch(OpenClawConfigPatch(lastSshCommand = command))
+            configRepository.applyPatch(OpenClawConfigPatch(lastSshCommand = destination.command))
         }
     }
 

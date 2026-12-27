@@ -52,7 +52,7 @@ import kotlin.coroutines.coroutineContext
  * agent/session discovery, chat history loading, and streaming chat replies.
  */
 class OpenClawGatewayClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: WebSocket.Factory = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -469,22 +469,32 @@ class OpenClawGatewayClient(
         }
 
         socket = httpClient.newWebSocket(requestBuilder.build(), object : WebSocketListener() {
+            // Per socket, guarded by the client lock. A slow reply to a challenge is
+            // different from a legacy server which never sent a challenge.
+            private var challenged = false
+
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (socket !== webSocket) return
+                synchronized(this@OpenClawGatewayClient) {
+                    if (socket !== webSocket) return
+                }
                 // Wait for connect.challenge; some older gateways accept immediate connect if no challenge arrives.
                 scope.launch {
                     delay(1200)
-                    if (_connectionState.value.status == GatewayConnectionStatus.CONNECTING && socket === webSocket) {
-                        sendConnectFrame(webSocket, nonce = null)
+                    synchronized(this@OpenClawGatewayClient) {
+                        if (!challenged && socket === webSocket && _connectionState.value.status == GatewayConnectionStatus.CONNECTING) {
+                            sendConnectFrame(webSocket, nonce = null)
+                        }
                     }
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (socket !== webSocket) return
+                // A fast server can speak before newWebSocket returns. Check socket identity
+                // only under the same lock that publishes it in openSocket.
                 val frame = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 synchronized(this@OpenClawGatewayClient) {
                     if (socket !== webSocket) return
+                    if (frame["event"]?.jsonPrimitive?.contentOrNull == "connect.challenge") challenged = true
                     handleIncomingFrame(webSocket, frame)
                 }
             }

@@ -3,6 +3,10 @@ package app.lawnchair.smartspace
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -40,7 +44,18 @@ internal fun FrameLayout.addHomeShortcuts(cards: View) {
     val shortcuts = ComposeView(context).apply {
         isVisible = false
         setContent {
-            HomeShortcuts(OpenClawRuntime.getInstance(context), { context.launcher.showMorningBriefing() }) {
+            HomeShortcuts(
+                OpenClawRuntime.getInstance(context),
+                showBriefing = { context.launcher.showMorningBriefing() },
+                openDesk = { context.launcher.deckHandoff.openDesk() },
+                // Smartspace schedules Customize on DOWN, before Compose sees the press.
+                terminalModifier = Modifier.pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        this@addHomeShortcuts.cancelLongPress()
+                    }
+                },
+            ) {
                 context.launcher.openOpenClawDeck(it)
             }
         }

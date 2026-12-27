@@ -1,5 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.data.tmux
 
+import com.jcraft.jsch.Channel
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
@@ -36,7 +38,7 @@ class SshTerminalManager(
     private val connectionGen = AtomicLong(0L)
 
     private var sshSession: Session? = null
-    private var shellChannel: ChannelShell? = null
+    private var shellChannel: Channel? = null
     private var remoteOut: OutputStream? = null
     private var readerJob: Job? = null
 
@@ -194,7 +196,13 @@ class SshTerminalManager(
         }
         if (channelToResize != null && channelToResize.isConnected) {
             scope.launch {
-                runCatching { channelToResize.setPtySize(safeCols, safeRows, 0, 0) }
+                runCatching {
+                    when (channelToResize) {
+                        is ChannelExec -> channelToResize.setPtySize(safeCols, safeRows, 0, 0)
+                        is ChannelShell -> channelToResize.setPtySize(safeCols, safeRows, 0, 0)
+                        else -> Unit
+                    }
+                }
             }
         }
     }
@@ -209,12 +217,12 @@ class SshTerminalManager(
         }
     }
 
-    fun connectWithPassword(host: String, user: String, password: String) {
+    fun connectWithPassword(host: String, user: String, password: String, desk: Boolean = false) {
         synchronized(lock) {
             sshHost = host
             sshUser = user
         }
-        connect(TerminalTarget.SHELL, password)
+        connect(if (desk) TerminalTarget.DESK else TerminalTarget.SHELL, password)
     }
 
     fun connect(target: TerminalTarget = _activeTarget.value, passwordOverride: String? = null) {
@@ -259,7 +267,7 @@ class SshTerminalManager(
 
         val job = scope.launch {
             var attemptSession: Session? = null
-            var attemptChannel: ChannelShell? = null
+            var attemptChannel: Channel? = null
             var attemptOut: OutputStream? = null
             var attemptMismatchHost: String? = null
             var untrustedHostKey: UntrustedSshHostKey? = null
@@ -327,9 +335,20 @@ class SshTerminalManager(
                 if (!isActive || connectionGen.get() != myGen) return@launch
 
                 val (cols, rows) = synchronized(lock) { lastCols to lastRows }
-                val channel = (session.openChannel("shell") as ChannelShell).apply {
-                    setPty(true)
-                    setPtyType("xterm-256color", cols, rows, 0, 0)
+                // Request a dedicated PTY for a fixed startup command. Typing a command
+                // into a login shell could send it to a profile prompt or another program.
+                val startup = target.startupCommand
+                val channel: Channel = if (startup != null) {
+                    (session.openChannel("exec") as ChannelExec).apply {
+                        setCommand(startup)
+                        setPty(true)
+                        setPtyType("xterm-256color", cols, rows, 0, 0)
+                    }
+                } else {
+                    (session.openChannel("shell") as ChannelShell).apply {
+                        setPty(true)
+                        setPtyType("xterm-256color", cols, rows, 0, 0)
+                    }
                 }
                 val input = channel.inputStream
                 val output = channel.outputStream
@@ -357,11 +376,6 @@ class SshTerminalManager(
                     isDemoMode = false
                 )
 
-                target.startupCommand?.let { cmd ->
-                    output.write("$cmd\r".toByteArray(Charsets.UTF_8))
-                    output.flush()
-                }
-
                 val buffer = ByteArray(4096)
                 // A closed channel may still have unread PTY output. Drain through EOF.
                 while (isActive && connectionGen.get() == myGen) {
@@ -375,8 +389,10 @@ class SshTerminalManager(
                 if (isActive && connectionGen.get() == myGen) {
                     val exit = channel.exitStatus
                     val detail = when {
-                        exit < 0 -> "SSH connection lost. Retry to open a new shell."
+                        exit < 0 -> "SSH connection lost."
+                        exit == 0 && target == TerminalTarget.DESK -> "Detached from desk"
                         exit == 0 -> "Session closed"
+                        target == TerminalTarget.DESK -> "Couldn’t start desk. Check tmux on ${creds.host} (exit $exit)."
                         else -> "Shell exited with status $exit"
                     }
                     _connectionState.value = TerminalConnectionState(

@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun CreateActionsScreen(
     modifier: Modifier = Modifier,
+    forIconGesture: Boolean = false,
     onSelect: (GestureHandlerConfig) -> Unit,
 ) {
     val context = LocalContext.current
@@ -29,6 +30,8 @@ fun CreateActionsScreen(
     val prefs2 = preferenceManager2()
     val newOptions =
         filterGestureHandlerOptions(deckLayoutEnabled = prefs2.deckLayout.getAdapter().state.value)
+            // The pinned shortcut trampoline accepts only externally invokable actions.
+            .filterNot { !forIconGesture && (it == GestureHandlerOption.TmuxDesk || it == GestureHandlerOption.MorningBriefing) }
 
     fun onClick(option: GestureHandlerOption) {
         scope.launch {

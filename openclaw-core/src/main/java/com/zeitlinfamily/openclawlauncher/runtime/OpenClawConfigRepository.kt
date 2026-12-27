@@ -13,12 +13,15 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.zeitlinfamily.openclawlauncher.core.BuildConfig
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthManager
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
+import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
+import com.zeitlinfamily.openclawlauncher.data.tmux.deskDestination
 import com.zeitlinfamily.openclawlauncher.data.update.AppUpdateManager
 import com.zeitlinfamily.openclawlauncher.preferences.KeystoreSecretStore
 import com.zeitlinfamily.openclawlauncher.preferences.SecretStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -152,6 +155,13 @@ class OpenClawConfigRepository(
         appContext.openClawDataStore.data,
         secretRevision
     ) { prefs, _ -> readConfig(prefs) }
+
+    // The runtime's initial UI state is provisional. Wait for DataStore, even on a cold Home launch.
+    internal suspend fun savedDeskDestination(): SshDestination? {
+        val prefs = appContext.openClawDataStore.data.first()
+        val defaults = OpenClawConfig()
+        return deskDestination(prefs[Keys.SSH_USER] ?: defaults.sshUser, prefs[Keys.SSH_HOST] ?: defaults.sshHost)
+    }
 
     private fun readConfig(prefs: Preferences): OpenClawConfig {
         val authMode = prefs[Keys.OPENCLAW_AUTH_MODE]
