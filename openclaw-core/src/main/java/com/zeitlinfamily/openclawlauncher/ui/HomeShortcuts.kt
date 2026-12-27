@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -12,6 +13,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
@@ -42,7 +44,14 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 /** Page zero surfaces counts only. Commands, private chats and camera content stay in their panels. */
 @Composable
-fun HomeShortcuts(runtime: OpenClawRuntime, open: (OpenClawDeckTab) -> Unit) {
+fun HomeShortcuts(runtime: OpenClawRuntime, showBriefing: () -> Unit, open: (OpenClawDeckTab) -> Unit) {
+    BoxWithConstraints {
+        HomeShortcutRow(runtime, showBriefing.takeIf { maxWidth >= 190.dp }, open)
+    }
+}
+
+@Composable
+private fun HomeShortcutRow(runtime: OpenClawRuntime, showBriefing: (() -> Unit)?, open: (OpenClawDeckTab) -> Unit) {
     val approvals by runtime.pendingApprovals.collectAsState()
     val sessions by runtime.sessions.collectAsState()
     val home by runtime.haSummary.collectAsState()
@@ -55,6 +64,9 @@ fun HomeShortcuts(runtime: OpenClawRuntime, open: (OpenClawDeckTab) -> Unit) {
     val review = if (chatLive) approvals.size else 0
     val unread = if (chatLive) sessions.count { it.unread } else 0
     Row(Modifier.background(LauncherColors.Obsidian, CircleShape)) {
+        if (showBriefing != null) {
+            Shortcut(Icons.Rounded.Newspaper, "Morning briefing", LauncherColors.TextPrimary, onClick = showBriefing)
+        }
         Shortcut(
             Icons.Rounded.Forum, "OpenClaw agents", LauncherColors.OpenClawCyan,
             if (review > 0) review else unread, review > 0,

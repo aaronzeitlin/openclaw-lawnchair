@@ -104,8 +104,17 @@ import kotlinx.coroutines.launch
 
 class LawnchairLauncher : QuickstepLauncher() {
     internal val deckHandoff by unsafeLazy {
-        com.zeitlinfamily.openclawlauncher.ui.DeckHandoff(OpenClawRuntime.getInstance(this), ::openOpenClawDeck)
+        com.zeitlinfamily.openclawlauncher.ui.DeckHandoff(OpenClawRuntime.getInstance(this), ::openOpenClawDeck, ::showMorningBriefing)
     }
+    private val briefing = com.zeitlinfamily.openclawlauncher.ui.BriefingPanel()
+
+    internal fun showMorningBriefing() {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw") return
+        defaultOverlay.hideOverlay(false)
+        rightOverlay.hideOverlay(false)
+        briefing.show(this, deckHandoff)
+    }
+
     private val defaultOverlay by unsafeLazy { OpenClawOverlayManager(this) }
     private val rightOverlay by unsafeLazy { OpenClawRightOverlayManager(this) }
     private val prefs by unsafeLazy { PreferenceManager.getInstance(this) }
@@ -282,6 +291,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
         super.onNewIntent(intent)
         if (intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            briefing.close()
             rightOverlay.hideOverlay(false)
             defaultOverlay.hideOverlay(false)
             workspace.post { workspace.moveToScreen(0) }
@@ -550,6 +560,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun getDefaultOverlay(): LauncherOverlayManager = defaultOverlay
 
     fun openOpenClawDeck(tab: OpenClawDeckTab? = null) {
+        briefing.close()
         when (tab) {
             OpenClawDeckTab.HOME_ASSISTANT, OpenClawDeckTab.TMUX -> {
                 defaultOverlay.hideOverlay(false)

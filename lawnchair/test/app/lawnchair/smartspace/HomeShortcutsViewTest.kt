@@ -5,6 +5,13 @@ import org.junit.Test
 
 class HomeShortcutsViewTest {
     @Test
+    fun briefingPreservesSpaceForTheDateAndAlerts() {
+        assertEquals(3, homeShortcutCount(335f, HomeShortcutPlacement.BESIDE))
+        assertEquals(4, homeShortcutCount(336f, HomeShortcutPlacement.BESIDE))
+        assertEquals(4, homeShortcutCount(288f, HomeShortcutPlacement.BELOW))
+    }
+
+    @Test
     fun compactPhoneKeepsAllThreeTargetsBesideCards() {
         assertEquals(HomeShortcutPlacement.BESIDE, homeShortcutPlacement(303f, 63f, 1.3f))
         assertEquals(HomeShortcutPlacement.BESIDE, homeShortcutPlacement(343f, 80f, 1f))
