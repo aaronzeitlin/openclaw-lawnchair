@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicText
@@ -98,6 +99,7 @@ internal fun TmuxScreen(
     onDismissPrompt: () -> Unit,
     onConnect: (String) -> Unit,
     onSwitchTerminal: (() -> Unit)? = null,
+    onDetachDesk: (() -> Unit)? = null,
     terminalDetail: String? = null,
     onResize: ((Int, Int) -> Unit)? = null,
     onTrustHost: (() -> Unit)? = null,
@@ -575,6 +577,7 @@ internal fun TmuxScreen(
                 onCompose = {
                     composing = true
                 },
+                onDetachDesk = onDetachDesk,
                 onDisconnect = if (onSwitchTerminal != null) ({ confirmDisconnect = true }) else null,
                 ctrlArmed = modifiers.ctrl,
                 altArmed = modifiers.alt,
@@ -699,6 +702,37 @@ private val terminalKeys = listOf(
 
 @Composable
 private fun TerminalExtraKeysBar(
+    onCompose: () -> Unit,
+    ctrlArmed: Boolean,
+    altArmed: Boolean,
+    onDisconnect: (() -> Unit)?,
+    onDetachDesk: (() -> Unit)?,
+    onKeyPress: (TerminalExtraKey) -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            TerminalKeyRows(onCompose, ctrlArmed, altArmed, onDisconnect, onKeyPress)
+        }
+        if (onDetachDesk != null) {
+            Box(
+                modifier = Modifier.width(52.dp).height(72.dp)
+                    .semantics { contentDescription = "Detach from tmux desk" }
+                    .combinedClickable(onClick = onDetachDesk),
+                contentAlignment = Alignment.Center
+            ) {
+                BasicText(
+                    text = "DETACH",
+                    style = TextStyle(fontFamily = FontFamily.Monospace, color = LauncherColors.OpenClawCyan),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 12.sp),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TerminalKeyRows(
     onCompose: () -> Unit,
     ctrlArmed: Boolean,
     altArmed: Boolean,

@@ -510,8 +510,14 @@ class LawnchairLauncher : QuickstepLauncher() {
         return ActivityOptionsWrapper(options, callback)
     }
 
+    override fun onPause() {
+        OpenClawRuntime.onLauncherPaused()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        OpenClawRuntime.onLauncherResumed()
         restartIfPending()
         refreshPredictionContainersFromModel()
 

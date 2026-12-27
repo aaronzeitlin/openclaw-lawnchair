@@ -9,6 +9,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeskShortcutTest {
+    @Test fun detachIsOnlyAvailableOnALiveManagedDesk() {
+        for (target in TerminalTarget.entries) {
+            for (status in TerminalConnectionStatus.entries) {
+                val state = TerminalConnectionState(status, target = target)
+                assertEquals(target == TerminalTarget.DESK && status == TerminalConnectionStatus.CONNECTED, state.canDetachDesk)
+                assertFalse(state.copy(isDemoMode = true).canDetachDesk)
+                assertFalse(state.copy(hostKeyMismatchHost = "changed").canDetachDesk)
+                assertFalse(state.copy(untrustedHostKey = UntrustedSshHostKey("a", "fingerprint")).canDetachDesk)
+            }
+        }
+    }
+
     @Test fun explicitDeskDoesNotChangeOrdinarySsh() {
         val desk = deskDestination("az", "nacho-idea:2222")!!
         assertTrue(desk.desk)

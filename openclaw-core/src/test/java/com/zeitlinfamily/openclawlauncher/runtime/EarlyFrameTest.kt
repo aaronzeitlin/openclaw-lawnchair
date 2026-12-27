@@ -27,9 +27,11 @@ class EarlyFrameTest {
     // Let the callback enter first, then release the factory even when the callback waits for publication.
     private class EarlyFrame(private val frame: String?, private val open: Boolean = false) : WebSocket.Factory {
         val replies = ConcurrentLinkedQueue<String>()
+        var connections = 0
         private lateinit var reader: Thread
 
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+            connections++
             val socket = object : WebSocket {
                 override fun request() = request
                 override fun queueSize() = 0L
@@ -65,6 +67,33 @@ class EarlyFrameTest {
             awaitReader()
             assertEquals(listOf(reply), replies.toList())
         }
+    }
+
+    @Test fun silentHandshakesRecoverWithoutWaitingForeverOrAskingForCredentials() = runTest {
+        val gateway = EarlyFrame(null, open = true)
+        val home = EarlyFrame(null, open = true)
+        val claw = OpenClawGatewayClient(gateway, this)
+        val ha = HomeAssistantClient(home, this)
+        try {
+            claw.connect("ws://localhost/", OpenClawAuthMode.NONE, "")
+            ha.connect("ws://localhost/", "fixture")
+            gateway.awaitReader()
+            home.awaitReader()
+            delay(5000)
+            assertEquals(1, gateway.connections)
+            assertEquals(1, home.connections)
+            delay(20000)
+            assertEquals(2, gateway.connections)
+            assertEquals(2, home.connections)
+            assertTrue(!claw.connectionState.value.requiresSignIn)
+            assertTrue(!ha.connectionState.value.requiresSignIn)
+        } finally {
+            claw.disconnect(clearState = true)
+            ha.disconnect(clearState = true)
+        }
+        delay(60000)
+        assertEquals(2, gateway.connections)
+        assertEquals(2, home.connections)
     }
 
     @Test fun slowGatewayAndLegacyGatewayEachReceiveOneConnect() = runTest {

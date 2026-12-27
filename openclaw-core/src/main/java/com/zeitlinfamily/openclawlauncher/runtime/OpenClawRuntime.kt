@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.runtime
 
 import com.zeitlinfamily.openclawlauncher.data.briefing.morningBriefing
 import com.termux.terminal.TerminalSession
+import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.termux.terminal.TerminalSessionClient
@@ -204,6 +205,18 @@ class OpenClawRuntime private constructor(
     private var lastOpenClawReactiveRefreshMs: Long = 0L
     private var lastHaReactiveRefreshMs: Long = 0L
 
+    private val routes = RouteChanges<android.net.Network>(
+        scope,
+        invalidate = {
+            openClaw.markRouteUncertain()
+            homeAssistant.markRouteUncertain()
+        },
+        verify = {
+            launch(Dispatchers.IO) { openClaw.checkRoute() }
+            launch(Dispatchers.IO) { homeAssistant.checkRoute() }
+        }
+    )
+
     init {
         val pkgInfo = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0)
@@ -211,17 +224,7 @@ class OpenClawRuntime private constructor(
         appVersionName = pkgInfo?.versionName ?: "0.0.0"
         appVersionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 1
 
-        scope.observeDefaultNetwork(
-            appContext,
-            invalidate = {
-                openClaw.markRouteUncertain()
-                homeAssistant.markRouteUncertain()
-            },
-            verify = {
-                launch(Dispatchers.IO) { openClaw.checkRoute() }
-                launch(Dispatchers.IO) { homeAssistant.checkRoute() }
-            }
-        )
+        scope.observeDefaultNetwork(appContext, routes)
 
         openClaw.onAuthFailure = { _ ->
             scope.launch {
@@ -915,6 +918,21 @@ class OpenClawRuntime private constructor(
 
         @Volatile
         private var instance: OpenClawRuntime? = null
+
+        // Called on the main thread. Returning Home must never initialize a dormant runtime.
+        private var pausedAtMs: Long? = null
+
+        fun onLauncherPaused() {
+            SocketRetry.launcherVisible = false
+            pausedAtMs = android.os.SystemClock.elapsedRealtime()
+        }
+
+        fun onLauncherResumed() {
+            SocketRetry.launcherVisible = true
+            val start = pausedAtMs ?: return
+            pausedAtMs = null
+            instance?.routes?.resumed(android.os.SystemClock.elapsedRealtime() - start)
+        }
 
         fun getInstance(context: Context): OpenClawRuntime {
             return instance ?: synchronized(this) {

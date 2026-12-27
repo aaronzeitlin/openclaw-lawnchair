@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.data.openclaw
 
+import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import com.zeitlinfamily.openclawlauncher.smartspace.HomeGlance
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -105,7 +106,10 @@ class OpenClawGatewayClient(
     private val _pendingApprovals = MutableStateFlow<List<ExecApprovalRequest>>(emptyList())
     val pendingApprovals: StateFlow<List<ExecApprovalRequest>> = _pendingApprovals.asStateFlow()
 
-    private data class Watch(val key: String, val sessionId: String, val changes: Channel<Unit> = Channel(Channel.CONFLATED))
+    private class Watch(val key: String, val sessionId: String) {
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val reactionChecks = Channel<Unit>(Channel.CONFLATED)
+    }
     @Volatile private var watch: Watch? = null
     @Volatile private var viewerId: String? = null
     private val _reactionNotice = MutableStateFlow<ReactionNotice?>(null)
@@ -151,17 +155,12 @@ class OpenClawGatewayClient(
             ensureActive()
             if (socket !== source || watch !== active) return@coroutineScope
             launch {
-                if (viewerId == null) {
-                    val profile = rpc("users.self").getOrNull()?.get("profile") as? JsonObject
-                    if (socket !== source || watch !== active) return@launch
-                    viewerId = profile?.string("id")
+                // Serialize snapshots so a slow initial list cannot undo a later recovery.
+                refreshReactions(source, active, emptyMap())
+                for (check in active.reactionChecks) {
+                    if (socket !== source || watch !== active) break
+                    refreshReactions(source, active, _reactions.value)
                 }
-                val result = rpc("session.reactions.list", buildJsonObject { put("sessionKey", key) }).getOrNull()
-                if (watch !== active || socket !== source || result?.string("sessionId") != sessionId) return@launch
-                val rows = result["reactions"] as? JsonObject ?: return@launch
-                val read = rows.mapValues { (_, v) -> (v as? JsonArray)?.reactionSummary(viewerId).orEmpty() }
-                // A push received while listing always wins, including a removal.
-                _reactions.update { if (watch === active) read + it else it }
             }
             loadHistory(key)
             for (change in active.changes) {
@@ -170,6 +169,7 @@ class OpenClawGatewayClient(
                 loadHistory(key)
             }
         } finally {
+            active.reactionChecks.close()
             synchronized(this@OpenClawGatewayClient) {
                 if (watch === active) {
                     watch = null
@@ -208,6 +208,29 @@ class OpenClawGatewayClient(
         typingExpiry = scope.launch {
             delay(6500)
             if (watch === active) _typingActor.compareAndSet(indicator, null)
+        }
+    }
+
+    private suspend fun refreshReactions(
+        source: WebSocket,
+        active: Watch,
+        before: Map<String, List<MessageReaction>>
+    ) {
+        if (viewerId == null) {
+            val profile = request(source, "users.self", buildJsonObject {}).getOrNull()?.get("profile") as? JsonObject
+            if (socket !== source || watch !== active) return
+            viewerId = profile?.string("id")
+        }
+        val result = request(source, "session.reactions.list", buildJsonObject {
+            put("sessionKey", active.key)
+        }).getOrNull()
+        if (socket !== source || watch !== active || result?.string("sessionId") != active.sessionId) return
+        val rows = result["reactions"] as? JsonObject ?: return
+        val read = rows.mapValues { (_, v) -> (v as? JsonArray)?.reactionSummary(viewerId).orEmpty() }
+        // Drop reactions removed elsewhere, but keep pushes and acknowledgements newer than this read.
+        _reactions.update { current ->
+            if (watch !== active || socket !== source) current
+            else read + current.filter { (id, value) -> before[id] !== value }
         }
     }
 
@@ -542,6 +565,25 @@ class OpenClawGatewayClient(
                 }
             }
         })
+        // A peer can answer WebSocket pings indefinitely without completing startup.
+        // A handshake and a backoff are mutually exclusive, so share the retry job.
+        val opening = socket
+        reconnectJob = scope.launch {
+            delay(20_000)
+            synchronized(this@OpenClawGatewayClient) {
+                if (!isActive || !shouldReconnect || socket !== opening ||
+                    _connectionState.value.status != GatewayConnectionStatus.CONNECTING
+                ) return@launch
+                socket = null
+                opening?.cancel()
+                failPending("Connection timed out")
+                _connectionState.value = GatewayConnectionState(
+                    status = GatewayConnectionStatus.DISCONNECTED,
+                    detail = "Reconnecting…"
+                )
+                scheduleReconnect()
+            }
+        }
     }
 
     // Keep the socket, its subscriptions and known data while the new route settles.
@@ -580,14 +622,16 @@ class OpenClawGatewayClient(
                 detail = "Connected"
             )
             // A very quick check can complete between Compose frames, keeping the same watch.
-            watch?.changes?.trySend(Unit)
+            watch?.let { active ->
+                if (active.changes.trySend(Unit).isSuccess) active.reactionChecks.trySend(Unit)
+            }
         }
     }
 
     private fun scheduleReconnect() {
         if (!shouldReconnect) return
         reconnectJob?.cancel()
-        val backoffMs = minOf(30_000L, 1_500L * (1L shl minOf(reconnectAttempt, 4)))
+        val backoffMs = SocketRetry.delayMs(reconnectAttempt)
         reconnectAttempt++
         reconnectJob = scope.launch {
             delay(backoffMs)
@@ -613,6 +657,7 @@ class OpenClawGatewayClient(
             if (id == "connect") {
                 val ok = frame["ok"]?.jsonPrimitive?.booleanOrNull == true
                 if (ok) {
+                    reconnectJob?.cancel()
                     reconnectAttempt = 0
                     val payload = frame["payload"]?.jsonObject
                     viewerId = (payload?.get("auth") as? JsonObject)?.string("profileActivityViewerId")
