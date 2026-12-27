@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,8 +29,26 @@ private val remoteCommands = listOf("sudo -v") + hosts
 
 internal fun terminalCommands(remote: Boolean) = if (remote) remoteCommands else localCommands
 
+// A resize or cursor blink can publish another frame before the PTY echoes the
+// shortcut. Re-arm only after seeing actual text replace the empty prompt.
+internal class TerminalCommandLatch {
+    var pending by mutableStateOf(false)
+        private set
+
+    fun insertOnce(): Boolean {
+        if (pending) return false
+        pending = true
+        return true
+    }
+
+    fun observe(line: String) {
+        if (line.isNotBlank() && !emptyShellPrompt(line)) pending = false
+    }
+}
+
 @Composable
 internal fun TerminalCommands(
+    visible: Boolean,
     session: TerminalSession,
     remote: Boolean,
     output: State<Int>,
@@ -37,10 +56,15 @@ internal fun TerminalCommands(
     onInsert: () -> Unit
 ) {
     // Observe output here, so a busy PTY does not recompose the entire terminal.
+    val latch = remember(session) { TerminalCommandLatch() }
+    if (!visible && !latch.pending) return
     val revision = output.value
+    if (latch.pending) {
+        val line = session.emulator?.cursorLine().orEmpty()
+        SideEffect { latch.observe(line) }
+        return
+    }
     if (!session.readyForInsertion()) return
-    var inserted by remember(session, revision) { mutableStateOf(false) }
-    if (inserted) return
 
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         terminalCommands(remote).forEach { command ->
@@ -54,10 +78,9 @@ internal fun TerminalCommands(
                     .clickable(role = Role.Button, onClickLabel = "Insert without Enter") {
                         // A network echo can lag behind a second tap. Never queue two inserts or
                         // forward the text to a replacement session via a global input handler.
-                        if (!inserted && revision == output.value && canType() &&
-                            session.readyForInsertion() && canInsertTerminalLine(command)
+                        if (revision == output.value && canType() &&
+                            session.readyForInsertion() && canInsertTerminalLine(command) && latch.insertOnce()
                         ) {
-                            inserted = true
                             onInsert()
                             val bytes = command.toByteArray(Charsets.UTF_8)
                             session.write(bytes, 0, bytes.size)

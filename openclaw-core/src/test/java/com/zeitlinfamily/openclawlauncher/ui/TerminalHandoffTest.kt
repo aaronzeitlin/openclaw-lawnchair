@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalHandoffTest {
+    @Test fun shortcutWaitsForEchoAcrossRedrawsAndResizes() {
+        val latch = TerminalCommandLatch()
+        assertTrue(latch.insertOnce())
+        assertFalse(latch.insertOnce())
+        for (line in listOf("az@nacho-idea:~$ ", "", "  ", "az@nacho-idea:~$")) {
+            latch.observe(line)
+            assertFalse(latch.insertOnce())
+        }
+        latch.observe("az@nacho-idea:~$ sudo -v")
+        assertTrue(latch.insertOnce())
+    }
+
     @Test fun shortcutsAreLiteralInputAndPrioritizeSudoOnlyOnRemoteShells() {
         val commands = listOf("ssh nacho-idea", "ssh nacho-server", "ssh nacho-think", "ssh nacho-pi", "sudo -v")
         assertEquals(commands, terminalCommands(remote = false))
