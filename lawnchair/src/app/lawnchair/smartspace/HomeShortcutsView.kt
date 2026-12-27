@@ -1,11 +1,13 @@
 package app.lawnchair.smartspace
 
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.isVisible
@@ -15,8 +17,10 @@ import app.lawnchair.preferences2.PreferenceManager2
 import app.lawnchair.util.repeatOnAttached
 import com.android.launcher3.BuildConfig
 import com.android.launcher3.R
+import com.android.launcher3.util.Themes
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.HomeShortcuts
+import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import kotlin.math.roundToInt
 
 internal enum class HomeShortcutPlacement { HIDDEN, BESIDE, BELOW }
@@ -33,7 +37,10 @@ internal fun homeShortcutPlacement(widthDp: Float, heightDp: Float, fontScale: F
 
 internal fun homeShortcutCount(widthDp: Float, placement: HomeShortcutPlacement): Int = if (placement == HomeShortcutPlacement.BELOW || widthDp >= 336f) 4 else 3
 
-internal fun FrameLayout.addHomeShortcuts(cards: View) {
+internal val homeCardSurface = LauncherColors.Obsidian
+internal val homeCardContent = LauncherColors.TextPrimary
+
+internal fun FrameLayout.addHomeShortcuts(cards: BcSmartspaceView) {
     if (BuildConfig.FLAVOR_channel != "openclaw" || isInEditMode) return
     val density = resources.displayMetrics.density
     val buttonSize = (48 * density).roundToInt()
@@ -61,6 +68,14 @@ internal fun FrameLayout.addHomeShortcuts(cards: View) {
         }
     }
     addView(shortcuts, FrameLayout.LayoutParams(initialWidth, buttonSize, Gravity.END or Gravity.CENTER_VERTICAL))
+    // Wallpaper hints cover the entire screen. A pale sky can sit behind
+    // the cards even when the launcher has picked white labels for the dock.
+    val originalBackground = background
+    val originalColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+    val surface = GradientDrawable().apply {
+        cornerRadius = 24 * density
+        setColor(homeCardSurface.toArgb())
+    }
     var enabled = false
     fun resize() {
         val placement = if (enabled) {
@@ -91,6 +106,8 @@ internal fun FrameLayout.addHomeShortcuts(cards: View) {
     repeatOnAttached {
         PreferenceManager2.getInstance(context).enableSmartspaceOpenClaw.get().collect {
             enabled = it
+            background = if (it) surface else originalBackground
+            cards.setCardColor(if (it) homeCardContent.toArgb() else originalColor)
             resize()
         }
     }

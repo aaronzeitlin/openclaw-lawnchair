@@ -1,6 +1,5 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,7 +83,7 @@ private fun HomeShortcutRow(
         buildAgentPanel(agents, sessions, emptySet()).unreadCount
     } else 0
     val alerts = if (homeLive) home.alerts.size else 0
-    Row(Modifier.background(LauncherColors.Obsidian, CircleShape)) {
+    Row {
         if (showBriefing != null) {
             Shortcut(Icons.Rounded.Newspaper, "Morning briefing", LauncherColors.TextPrimary, onClick = showBriefing)
         }

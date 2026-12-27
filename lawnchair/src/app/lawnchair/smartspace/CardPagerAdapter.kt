@@ -12,7 +12,13 @@ import com.android.launcher3.util.Themes
 
 class CardPagerAdapter(context: Context) : PagerAdapter() {
 
-    private val currentTextColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+    internal var currentTextColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+        set(value) {
+            if (field == value) return
+            field = value
+            for (i in 0 until holders.size()) holders.valueAt(i).card.setPrimaryTextColor(value)
+        }
+
     private val targets = mutableListOf<SmartspaceTarget>()
     private var smartspaceTargets = targets
     private val holders = SparseArray<ViewHolder>()

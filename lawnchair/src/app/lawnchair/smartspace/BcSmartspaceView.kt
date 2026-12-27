@@ -73,6 +73,11 @@ class BcSmartspaceView @JvmOverloads constructor(
         }
     }
 
+    internal fun setCardColor(color: Int) {
+        adapter.currentTextColor = color
+        indicator.primaryColor = color
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val height = MeasureSpec.getSize(heightMeasureSpec)
         val smartspaceHeight =
