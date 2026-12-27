@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import com.zeitlinfamily.openclawlauncher.data.tmux.parseSshDestination
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
+import com.zeitlinfamily.openclawlauncher.data.tmux.canDetachDesk
 import com.zeitlinfamily.openclawlauncher.data.tmux.deskAction
 import com.zeitlinfamily.openclawlauncher.data.tmux.deskDestination
 import com.zeitlinfamily.openclawlauncher.data.tmux.DeskAction
@@ -716,6 +717,17 @@ fun OpenClawRightDeckScreen(
                                     "Verify the fingerprint for ${it.host} before connecting:\n${it.fingerprint}"
                                 } ?: connection?.detail,
                                 onSwitchTerminal = if (ssh == null) null else returnToShell,
+                                onDetachDesk = if (ssh != null && connection?.canDetachDesk == true) {
+                                    {
+                                        // Close only this dedicated PTY. Sending a prefix could type into a pane.
+                                        if (runtime.showSshTerminal.value && ssh.connectionState.value === connection &&
+                                            ssh.terminalSession.value === terminalSession
+                                        ) {
+                                            returnToShell()
+                                            runtime.showBanner("Detached from desk")
+                                        }
+                                    }
+                                } else null,
                                 onResize = ssh?.let { it::resize },
                                 onTrustHost = ssh?.let { manager ->
                                     hostKey?.let { key ->

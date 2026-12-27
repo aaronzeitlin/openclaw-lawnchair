@@ -66,6 +66,11 @@ data class TerminalConnectionState(
     val untrustedHostKey: UntrustedSshHostKey? = null
 )
 
+// Only a launcher-managed desk has its own tmux client as the remote foreground process.
+internal val TerminalConnectionState.canDetachDesk: Boolean
+    get() = target == TerminalTarget.DESK && status == TerminalConnectionStatus.CONNECTED &&
+        !isDemoMode && untrustedHostKey == null && hostKeyMismatchHost == null
+
 data class UntrustedSshHostKey(val host: String, val fingerprint: String)
 
 private val sshCommandHostPattern = Regex("[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]{1,5})?")
