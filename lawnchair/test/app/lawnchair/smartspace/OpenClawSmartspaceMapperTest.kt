@@ -41,7 +41,7 @@ class OpenClawSmartspaceMapperTest {
         )
         assertEquals(1, single.size)
         assertEquals(OpenClawSmartspaceCardKind.PENDING_APPROVAL, single[0].kind)
-        assertEquals("1 OpenClaw approval pending", single[0].title)
+        assertEquals("1 approval", single[0].title)
         assertEquals("Tap to review", single[0].subtitle)
         assertEquals(OpenClawDeckTab.OPENCLAW, single[0].targetTab)
         assertEquals(OpenClawSmartspaceMapper.SCORE_PENDING_APPROVAL, single[0].score)
@@ -55,7 +55,7 @@ class OpenClawSmartspaceMapperTest {
             ),
         )
         assertEquals(1, plural.size)
-        assertEquals("2 OpenClaw approvals pending", plural[0].title)
+        assertEquals("2 approvals", plural[0].title)
         assertEquals("Tap to review", plural[0].subtitle)
         assertEquals(OpenClawDeckTab.OPENCLAW, plural[0].targetTab)
 
@@ -100,15 +100,21 @@ class OpenClawSmartspaceMapperTest {
         val withAgent = OpenClawSmartspaceMapper.map(
             OpenClawSmartspaceSnapshot(
                 streamingBySession = mapOf("sess-1" to "Checking cluster status..."),
-                sessions = listOf(OpenClawSession(key = "sess-1", agentId = "owner")),
+                sessions = listOf(OpenClawSession(key = "sess-1", agentId = "owner", sessionId = "current")),
                 agents = listOf(OpenClawAgent(id = "owner", displayName = "Space Ghost")),
             ),
         )
         assertEquals(1, withAgent.size)
         assertEquals(OpenClawSmartspaceCardKind.ACTIVE_STREAM, withAgent[0].kind)
-        assertEquals("OpenClaw agent working", withAgent[0].title)
-        assertEquals("Space Ghost", withAgent[0].subtitle)
+        assertEquals("Space Ghost", withAgent[0].title)
+        assertEquals("Working…", withAgent[0].subtitle)
         assertEquals(OpenClawDeckTab.OPENCLAW, withAgent[0].targetTab)
+
+        val target = requireNotNull(withAgent.single().conversation)
+        val matched = OpenClawSession(key = "sess-1", agentId = "owner", sessionId = "current")
+        assertEquals(matched, target.sessionIn(listOf(matched)))
+        assertEquals(null, target.sessionIn(listOf(matched.copy(sessionId = "replacement"))))
+        assertEquals(null, target.sessionIn(listOf(matched.copy(agentId = "guest"))))
 
         val fallbackSubtitle = OpenClawSmartspaceMapper.map(
             OpenClawSmartspaceSnapshot(
@@ -117,8 +123,27 @@ class OpenClawSmartspaceMapperTest {
             ),
         )
         assertEquals(1, fallbackSubtitle.size)
-        assertEquals("Tap to view stream", fallbackSubtitle[0].subtitle)
+        assertEquals("OpenClaw", fallbackSubtitle.single().title)
+        assertEquals(null, fallbackSubtitle.single().conversation)
+        assertEquals("Working…", fallbackSubtitle[0].subtitle)
         assertEquals(OpenClawDeckTab.OPENCLAW, fallbackSubtitle[0].targetTab)
+    }
+
+    @Test
+    fun activeStreamSkipsOtherProfilesAndNeverShowsPrivateContent() {
+        val snapshot = OpenClawSmartspaceSnapshot(
+            sessions = listOf(
+                OpenClawSession("hidden", "private", "parent"),
+                OpenClawSession("current", "current-id", "owner", label = "Private chat"),
+            ),
+            agents = listOf(OpenClawAgent(id = "owner", displayName = "Space Ghost")),
+            streamingBySession = mapOf("hidden" to "private reply", "current" to "Typing…"),
+        )
+        val card = OpenClawSmartspaceMapper.map(snapshot).single()
+        assertEquals("Space Ghost", card.title)
+        assertEquals("Typing…", card.subtitle)
+        assertEquals("current", card.conversation?.key)
+        assertTrue(OpenClawSmartspaceMapper.map(snapshot.copy(sessions = snapshot.sessions.take(1))).isEmpty())
     }
 
     @Test
@@ -151,8 +176,8 @@ class OpenClawSmartspaceMapperTest {
         )
         assertEquals(1, singleDoor.size)
         assertEquals(OpenClawSmartspaceCardKind.HOME_ATTENTION, singleDoor[0].kind)
-        assertEquals("Open: Garage Door", singleDoor[0].title)
-        assertEquals("Tap to open Home", singleDoor[0].subtitle)
+        assertEquals("Garage Door", singleDoor[0].title)
+        assertEquals("Open", singleDoor[0].subtitle)
         assertEquals(OpenClawDeckTab.HOME_ASSISTANT, singleDoor[0].targetTab)
 
         val multiDoors = OpenClawSmartspaceMapper.map(
@@ -172,8 +197,8 @@ class OpenClawSmartspaceMapperTest {
             ),
         )
         assertEquals(1, combined.size)
-        assertEquals("1 open door · 1 unlocked lock · 1 low battery", combined[0].title)
-        assertEquals("Tap to open Home", combined[0].subtitle)
+        assertEquals("Garage Door", combined[0].title)
+        assertEquals("Open · 2 more", combined[0].subtitle)
         assertEquals(OpenClawDeckTab.HOME_ASSISTANT, combined[0].targetTab)
     }
 
@@ -278,6 +303,8 @@ class OpenClawSmartspaceMapperTest {
         assertTrue(cards[0].score > cards[1].score)
         assertTrue(cards[1].score > cards[2].score)
         assertTrue(cards[2].score > cards[3].score)
+        assertEquals("Build 200", cards[3].title)
+        assertEquals("View update", cards[3].subtitle)
     }
 
     @Test
@@ -298,8 +325,8 @@ class OpenClawSmartspaceMapperTest {
         )
         assertEquals(1, glanceOnly.size)
         assertEquals(OpenClawSmartspaceCardKind.HOUSEHOLD_GLANCE, glanceOnly[0].kind)
-        assertEquals("1 light on · Tacos", glanceOnly[0].title)
-        assertEquals("71°", glanceOnly[0].subtitle)
+        assertEquals("1 light on · 71°", glanceOnly[0].title)
+        assertEquals("Tacos", glanceOnly[0].subtitle)
         assertEquals(OpenClawDeckTab.HOME_ASSISTANT, glanceOnly[0].targetTab)
     }
 }

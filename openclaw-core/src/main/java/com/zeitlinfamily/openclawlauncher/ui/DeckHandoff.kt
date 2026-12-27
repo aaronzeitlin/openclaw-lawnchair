@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.termux.terminal.TerminalSession
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
@@ -129,6 +130,29 @@ class DeckHandoff(
         return true
     }
 
+    // An explicit card tap starts at the top, even when the last visit
+    // left that same filter scrolled down. Ordinary swipes retain position.
+    internal var homeVisit by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    fun openHomeCard(filter: HaFilterCategory) {
+        runtime.setHaFilter(filter)
+        homeVisit++
+        open(OpenClawDeckTab.HOME_ASSISTANT)
+    }
+
+    internal var activityRequested by mutableStateOf(false)
+        private set
+
+    fun openActivity() {
+        activityRequested = true
+        open(OpenClawDeckTab.OPENCLAW)
+    }
+
+    internal fun consumeActivityRequest() {
+        activityRequested = false
+    }
+
     internal var deskRequested by mutableStateOf(false)
         private set
 
@@ -142,7 +166,7 @@ class DeckHandoff(
     }
 
     fun onHidden(chat: Boolean) {
-        if (!chat) consumeDeskRequest()
+        if (chat) consumeActivityRequest() else consumeDeskRequest()
         val target = pending ?: return
         if (chat == (target.terminal == null)) clear()
     }

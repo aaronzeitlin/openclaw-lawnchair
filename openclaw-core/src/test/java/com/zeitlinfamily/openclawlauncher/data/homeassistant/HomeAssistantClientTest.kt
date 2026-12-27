@@ -20,6 +20,23 @@ class HomeAssistantClientTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun glanceUsesTheMealInsteadOfMenuDatesAndHelpers() {
+        fun dinner(vararg values: Pair<String, String>) = HomeAssistantClient.computeSummary(
+            values.associate { (id, state) -> id to HaEntity(id, state, id) }
+        ).dinnerSummary
+        val date = "sensor.menu_date" to "2026-12-27"
+        val meal = "sensor.tonights_dinner" to " Tacos "
+        val other = "input_text.dinner" to "Pizza"
+        assertEquals(null, dinner(date, "sensor.dinner_reminder" to "Tomorrow", "sensor.menu" to "2026-12-27"))
+        assertEquals("Tacos", dinner(date, other, meal))
+        assertEquals("Tacos", dinner(meal, other, date))
+        assertEquals("Pizza", dinner("sensor.tonights_dinner" to "2026-12-27T00:00:00Z", other))
+        for (invalid in listOf("unavailable", "Unknown", "None", "12/27/26", "18:00", "42", "[private]")) {
+            assertEquals(null, dinner("input_text.menu_today" to invalid))
+        }
+    }
+
+    @Test
     fun buildsWebSocketEndpoint() {
         assertEquals(
             "wss://home.zeitlinfamily.com/api/websocket",

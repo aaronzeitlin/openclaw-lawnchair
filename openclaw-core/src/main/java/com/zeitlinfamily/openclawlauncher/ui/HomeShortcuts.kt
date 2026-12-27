@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.alerts
 import androidx.compose.runtime.remember
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
@@ -51,12 +52,12 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 fun HomeShortcuts(
     runtime: OpenClawRuntime,
     showBriefing: () -> Unit,
-    openDesk: () -> Unit,
-    terminalModifier: Modifier,
+    handoff: DeckHandoff,
+    shortcutModifier: Modifier,
     open: (OpenClawDeckTab) -> Unit
 ) {
     BoxWithConstraints {
-        HomeShortcutRow(runtime, showBriefing.takeIf { maxWidth >= 190.dp }, openDesk, terminalModifier, open)
+        HomeShortcutRow(runtime, showBriefing.takeIf { maxWidth >= 190.dp }, handoff, shortcutModifier, open)
     }
 }
 
@@ -64,8 +65,8 @@ fun HomeShortcuts(
 private fun HomeShortcutRow(
     runtime: OpenClawRuntime,
     showBriefing: (() -> Unit)?,
-    openDesk: () -> Unit,
-    terminalModifier: Modifier,
+    handoff: DeckHandoff,
+    shortcutModifier: Modifier,
     open: (OpenClawDeckTab) -> Unit
 ) {
     val approvals by runtime.pendingApprovals.collectAsState()
@@ -96,7 +97,10 @@ private fun HomeShortcutRow(
                 unread == 1 -> "1 unread update"
                 unread > 1 -> "$unread unread updates"
                 else -> null
-            }
+            },
+            modifier = shortcutModifier,
+            longClickLabel = "Open activity",
+            onLongClick = handoff::openActivity
         ) { open(OpenClawDeckTab.OPENCLAW) }
         Shortcut(
             Icons.Rounded.Home, "Home Assistant", LauncherColors.HomeEmerald,
@@ -105,14 +109,18 @@ private fun HomeShortcutRow(
                 0 -> null
                 1 -> "1 home alert"
                 else -> "$alerts home alerts"
-            }
+            },
+            modifier = shortcutModifier,
+            longClickLabel = "Open alerts and locks",
+            onLongClick = { handoff.openHomeCard(HaFilterCategory.SECURITY) }
         ) { open(OpenClawDeckTab.HOME_ASSISTANT) }
         Shortcut(
             Icons.Rounded.Terminal,
             if (ssh?.status == TerminalConnectionStatus.CONNECTED) "Resume SSH terminal" else "Terminal",
             LauncherColors.WarmAmber,
-            modifier = terminalModifier,
-            onLongClick = openDesk,
+            modifier = shortcutModifier,
+            longClickLabel = "Open tmux desk",
+            onLongClick = handoff::openDesk,
             status = when {
                 ssh?.untrustedHostKey != null -> "Verify SSH host"
                 ssh?.status == TerminalConnectionStatus.CONNECTING -> "Connecting to SSH"
@@ -147,6 +155,7 @@ private fun Shortcut(
     attention: Boolean = false,
     status: String? = null,
     modifier: Modifier = Modifier,
+    longClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
@@ -156,7 +165,7 @@ private fun Shortcut(
             contentAlignment = Alignment.Center,
             modifier = Modifier.matchParentSize().clip(CircleShape).combinedClickable(
                 role = Role.Button,
-                onLongClickLabel = if (onLongClick == null) null else "Open tmux desk",
+                onLongClickLabel = longClickLabel,
                 onLongClick = onLongClick,
                 onClick = onClick
             ).semantics {

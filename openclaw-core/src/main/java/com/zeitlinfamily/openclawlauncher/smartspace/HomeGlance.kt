@@ -9,6 +9,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/** A live card may survive a chat reset. Never follow a reused key into another thread. */
+data class GlanceConversation(val key: String, val sessionId: String, val agentId: String) {
+    fun sessionIn(sessions: List<OpenClawSession>) = sessions.singleOrNull {
+        sessionId.isNotBlank() && it.key == key && it.sessionId == sessionId && it.agentId == agentId
+    }
+}
+
 /** Only routing metadata goes to Smartspace. A final can acquire its permanent ID on history reload. */
 data class GlanceResult(
     val key: String,

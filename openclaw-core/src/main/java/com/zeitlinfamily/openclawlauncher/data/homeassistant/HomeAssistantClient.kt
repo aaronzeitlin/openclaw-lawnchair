@@ -795,11 +795,6 @@ class HomeAssistantClient(
 
             val climate = entities.values.firstOrNull { it.domain == "climate" && it.hasKnownState }
             val vacuum = entities.values.firstOrNull { it.domain == "vacuum" }
-            val dinner = entities.values.firstOrNull {
-                (it.entityId.contains("dinner", ignoreCase = true) || it.entityId.contains("menu", ignoreCase = true)) &&
-                    it.domain in setOf("sensor", "input_text") &&
-                    it.state.isNotBlank() && it.state !in setOf("unknown", "unavailable")
-            }?.state
 
             return HomeSummary(
                 lightsOnCount = lightsOn,
@@ -809,7 +804,7 @@ class HomeAssistantClient(
                 lowBatteries = lowBatteries,
                 primaryClimate = climate,
                 vacuum = vacuum,
-                dinnerSummary = dinner
+                dinnerSummary = entities.tonightsDinner()
             )
         }
     }

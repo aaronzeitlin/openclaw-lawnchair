@@ -34,6 +34,10 @@ internal data class SessionUpdate(
 
 private val rosterOrder = HouseholdRoster.defaultAgents.map { it.id }
 
+val OpenClawSession.visibleInActivity: Boolean
+    get() = agentId != "parent" && agentId != "hilltop-acres" &&
+        !agentId.startsWith("parent-") && !agentId.startsWith("resident-parent-")
+
 internal fun buildAgentPanel(
     agents: List<OpenClawAgent>,
     sessions: List<OpenClawSession>,
@@ -43,9 +47,7 @@ internal fun buildAgentPanel(
     // Keep other private profiles out of the owner's combined activity view.
     val activity = sessions.distinctBy { it.key }.mapNotNull { session ->
         val agent = byId[session.agentId] ?: return@mapNotNull null
-        if (agent.id == "parent" || agent.id == "hilltop-acres" || agent.id.startsWith("parent-") ||
-            agent.id.startsWith("resident-parent-")
-        ) return@mapNotNull null
+        if (!session.visibleInActivity) return@mapNotNull null
         val streaming = session.key in streamingKeys
         if (!streaming && !session.unread && session.updatedAtMs <= 0L) return@mapNotNull null
         SessionUpdate(agent, session, streaming)
