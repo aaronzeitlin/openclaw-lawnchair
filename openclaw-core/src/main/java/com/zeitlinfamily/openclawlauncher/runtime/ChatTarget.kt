@@ -6,7 +6,12 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 
-internal data class ChatTarget(val agentId: String, val sessionKey: String?, val prompt: String)
+internal data class ChatTarget(
+    val agentId: String,
+    val sessionKey: String?,
+    val prompt: String,
+    val expectedSessionId: String? = null
+)
 
 internal fun resolveChatTarget(
     text: String,
@@ -31,5 +36,6 @@ internal fun resolveChatTarget(
     } else {
         sessions.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }?.key
     }
-    return ChatTarget(agentId, session, if (mentioned == null) text else text.substringAfter(' ').trim())
+    val expectedId = sessions.firstOrNull { it.key == session && it.agentId == agentId }?.sessionId?.ifBlank { null }
+    return ChatTarget(agentId, session, if (mentioned == null) text else text.substringAfter(' ').trim(), expectedId)
 }

@@ -123,13 +123,14 @@ internal fun AgentSheetContent(
     directory: AgentPanel,
     selectedAgentId: String,
     connection: GatewayConnectionState,
+    offline: Boolean,
     approvals: List<ExecApprovalRequest>,
     onDismiss: () -> Unit,
     onSelectAgent: (String) -> Unit,
     onSelectSession: (OpenClawSession) -> Unit,
     onResolveApproval: (ExecApprovalRequest, ExecApprovalDecision) -> Unit
 ) {
-    val connected = connection.status == GatewayConnectionStatus.CONNECTED
+    val connected = connection.status == GatewayConnectionStatus.CONNECTED && !connection.syncingSessions
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -161,7 +162,7 @@ internal fun AgentSheetContent(
                         item { PanelHeading(title) }
                         items(group, key = { it.id }) { agent ->
                             val active = agent.id == selectedAgentId
-                            val interactive = group !== directory.workers && connected
+                            val interactive = group !== directory.workers
                             AgentRow(
                                 agent = agent,
                                 heading = agent.displayName,
@@ -173,7 +174,7 @@ internal fun AgentSheetContent(
                     }
                 }
             } else {
-                if (connection.isDemoMode || !connected) {
+                if (connection.isDemoMode || offline) {
                     item {
                         PanelHeading(if (connection.isDemoMode) "Demo activity" else "Offline · last known activity")
                     }
@@ -218,7 +219,7 @@ internal fun AgentSheetContent(
                 groups.forEach { (title, group) ->
                     item { PanelHeading(if (title == "Recent") title else "$title · ${group.size}") }
                     items(group, key = { "session:${it.session.key}" }) { update ->
-                        ActivityRow(update, connected) { onSelectSession(update.session) }
+                        ActivityRow(update) { onSelectSession(update.session) }
                     }
                 }
             }

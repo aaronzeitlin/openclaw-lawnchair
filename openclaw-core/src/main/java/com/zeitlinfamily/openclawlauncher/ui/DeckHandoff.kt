@@ -75,7 +75,7 @@ class DeckHandoff(
         if (!current(item) || item.terminal != null || runtime.agents.value.none { it.id == item.agent && !it.isWorker }) {
             return complete(false)
         }
-        runtime.sendToChat(ChatTarget(item.agent, item.sessionKey, draft), complete)
+        runtime.sendToChat(ChatTarget(item.agent, item.sessionKey, draft, item.sessionId), complete)
     }
 
     internal fun moveDraft(item: Transfer, draft: String, target: OpenClawSession?) {

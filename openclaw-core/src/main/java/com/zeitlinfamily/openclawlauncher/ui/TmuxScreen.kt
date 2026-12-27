@@ -494,6 +494,25 @@ internal fun TmuxScreen(
             }
         }
 
+        TerminalCommands(
+            visible = directInput && imeVisible,
+            session = terminalSession,
+            remote = remote,
+            output = screenRevision,
+            canType = {
+                val view = terminalViewHolder.view
+                activeInput && keyboardOpen && view != null && !view.isSelectingText &&
+                    view.currentSession === terminalSession &&
+                    (sshOutputRevision == null || sshOutputRevision.value == screenRevision.value)
+            },
+            onInsert = {
+                modifiers.takeCtrl()
+                modifiers.takeAlt()
+                followPrompt()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        )
+
         if (isActivePage && !directInput && !reviewing) {
             // At large zoom, scroll long host details and their question together.
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

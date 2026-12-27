@@ -58,11 +58,11 @@ internal fun ActivityFilters(selected: ActivityFilter, onSelect: (ActivityFilter
 }
 
 @Composable
-internal fun ActivityRow(update: SessionUpdate, connected: Boolean, onSelect: () -> Unit) {
+internal fun ActivityRow(update: SessionUpdate, onSelect: () -> Unit) {
     val session = update.session
     val agent = update.agent
     val accent = Color(agent.accentHex)
-    val canOpen = update.kind == null && connected
+    val canOpen = update.kind == null
     val context = LocalContext.current
     val time = remember(session.updatedAtMs, context) {
         session.updatedAtMs.takeIf { it > 0 }?.let {

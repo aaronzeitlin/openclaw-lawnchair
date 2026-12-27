@@ -112,11 +112,14 @@ private val quickReactions = listOf("👍", "❤️", "😂", "😮", "🙏", "�
 @Composable
 internal fun ReactionBar(
     reactions: List<MessageReaction>,
-    canReact: Boolean,
+    showAction: Boolean,
+    connected: Boolean,
     onReact: (String, Boolean) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(connected, showAction) { mutableStateOf(false) }
+    val canReact = showAction && connected
     fun toggle(emoji: String) {
+        if (!canReact) return
         expanded = false
         onReact(emoji, reactions.any { it.emoji == emoji && it.mine })
     }
@@ -132,13 +135,14 @@ internal fun ReactionBar(
                     }.padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
-        if (canReact) {
+        if (showAction) {
             Box {
-                IconButton(onClick = { expanded = true }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.AddReaction, contentDescription = "Add reaction", tint = LauncherColors.TextSecondary,
+                IconButton(enabled = connected, onClick = { expanded = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.AddReaction, contentDescription = "Add reaction",
+                        tint = if (connected) LauncherColors.TextSecondary else LauncherColors.TextMuted,
                         modifier = Modifier.size(19.dp))
                 }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+                DropdownMenu(expanded = expanded && connected, onDismissRequest = { expanded = false },
                     shape = CircleShape, containerColor = LauncherColors.SurfaceElevated.copy(alpha = 1f)) {
                     Row(Modifier.padding(horizontal = 4.dp)) {
                         quickReactions.forEach { emoji ->

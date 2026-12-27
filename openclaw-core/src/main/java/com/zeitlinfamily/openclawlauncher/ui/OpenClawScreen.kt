@@ -103,6 +103,10 @@ fun OpenClawScreen(
     sessions: List<OpenClawSession>,
     activeSessionKey: String?,
     messages: List<OpenClawMessage>,
+    partialReply: String?,
+    historyLoaded: Boolean,
+    retryHistory: (String) -> Unit,
+    offline: Boolean,
     streamingText: String?,
     working: Boolean = false,
     typingActor: String? = null,
@@ -121,21 +125,24 @@ fun OpenClawScreen(
     onRefreshActivity: () -> Unit = {}
 ) {
     // Memory only. Never persist a draft in the Activity saved-state bundle.
-    val savedDrafts = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, TextFieldValue>() }
+    val savedDrafts = remember(connection.isDemoMode) { mutableStateMapOf<Triple<String, String?, String?>, TextFieldValue>() }
     val conversation = selectedAgentId to activeSessionKey
+    val sessionId = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }?.sessionId
+    // A reset can reuse the same gateway key. Keep drafts and late voice results on their original session.
+    val draftKey = Triple(selectedAgentId, activeSessionKey, sessionId)
     // A review draft is disposable. It never overwrites the user's existing conversation.
     val transfer = handoff.pending?.takeIf {
         it.terminal == null && it.agent == selectedAgentId && activeSessionKey == it.sessionKey && handoff.current(it)
     }
     val drafts = if (transfer == null) savedDrafts else remember(transfer) {
-        mutableStateMapOf(conversation to chatDraft(transfer.text))
+        mutableStateMapOf(draftKey to chatDraft(transfer.text))
     }
     fun finishTransfer() {
         if (transfer != null && handoff.pending === transfer) handoff.clear()
     }
-    val pending = remember(connection.isDemoMode) { mutableStateMapOf<Pair<String, String?>, Boolean>() }
-    val sending = pending[conversation] == true
-    val draft = drafts[conversation] ?: TextFieldValue()
+    val pending = remember(connection.isDemoMode) { mutableStateMapOf<Triple<String, String?, String?>, Boolean>() }
+    val sending = pending[draftKey] == true
+    val draft = drafts[draftKey] ?: TextFieldValue()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var focusDraft by remember(isActive) { mutableStateOf<Pair<String, String?>?>(null) }
@@ -149,12 +156,14 @@ fun OpenClawScreen(
             focusDraft = null
         }
     }
-    val positions = remember(connection.isDemoMode) { ChatReadingPositions() }
     val hasStreaming = streamingText != null
+    val showProgress = hasStreaming || sending || typingActor != null
+    val showPartial = partialReply != null && !showProgress && transfer == null && messages.lastOrNull()?.text != partialReply
+    val positions = remember(connection.isDemoMode) { ChatReadingPositions() }
     // Restore once when the transcript is available. New turns must not reset an active reader.
-    val listState = key(connection.isDemoMode, conversation, messages.isEmpty()) {
+    val listState = key(connection.isDemoMode, draftKey, messages.isEmpty()) {
         val start = remember {
-            positions.restore(conversation, messages.size, hasStreaming || typingActor != null) { messages[it].id }
+            positions.restore(conversation, messages.size, showProgress || showPartial) { messages[it].id }
         }
         rememberLazyListState(start?.first ?: 0, start?.second ?: 0)
     }
@@ -166,9 +175,10 @@ fun OpenClawScreen(
     val agentSessions = remember(sessions, selectedAgentId) {
         sessions.filter { it.agentId == selectedAgentId && !it.isBackgroundSession }
     }
-    val connected = connection.status == GatewayConnectionStatus.CONNECTED
-    val canChat = connected && currentAgent != null && !currentAgent.isWorker
-    val canSend = canChat && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
+    val connected = connection.status == GatewayConnectionStatus.CONNECTED && !connection.syncingSessions
+    val historyDelayed = key(draftKey) { prolongedOutage(historyLoaded || !connected) }
+    val canDraft = !connection.requiresSignIn && currentAgent != null && !currentAgent.isWorker
+    val canSend = connected && canDraft && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
     var panel by remember(connection.isDemoMode, isActive) { mutableStateOf<AgentSheet?>(null) }
     val history = remember(connection.isDemoMode, isActive) { ConversationHistory() }
     fun rememberDeparture(addToHistory: Boolean = true) {
@@ -223,6 +233,7 @@ fun OpenClawScreen(
             directory = directory,
             selectedAgentId = selectedAgentId,
             connection = connection,
+            offline = offline,
             approvals = approvals,
             onDismiss = { panel = null },
             onSelectAgent = {
@@ -253,10 +264,9 @@ fun OpenClawScreen(
         )
     }
 
-    val showProgress = hasStreaming || sending || typingActor != null
-    GlanceReadEffect(glance, fullyOpen && isActive && panel == null, activeSessionKey, sessions, messages, listState, showProgress)
-    val reactionEnabled = connected && (connection.isDemoMode ||
-        agentSessions.any { it.key == activeSessionKey && it.isDashboardChat })
+    GlanceReadEffect(glance, fullyOpen && isActive && panel == null, activeSessionKey, sessions, messages, listState, showProgress || showPartial)
+    val showReactionAction = connection.isDemoMode ||
+        agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
 
     // A reversed lazy list anchors the previous first key when a new reply
     // arrives. Follow index zero only if the reader was already at the bottom.
@@ -269,15 +279,15 @@ fun OpenClawScreen(
     }
 
     fun sendDraft() {
-        val text = drafts[conversation]?.text.orEmpty()
+        val text = drafts[draftKey]?.text.orEmpty()
         if (transfer != null && !handoff.current(transfer)) return
-        if (text.isBlank() || hasStreaming || pending.containsKey(conversation) || !canSend) return
-        pending[conversation] = true
+        if (text.isBlank() || hasStreaming || pending.containsKey(draftKey) || !canSend) return
+        pending[draftKey] = true
         val complete: (Boolean) -> Unit = { accepted ->
-            pending.remove(conversation)
+            pending.remove(draftKey)
             if (accepted) {
                 finishTransfer()
-                drafts.remove(conversation)
+                drafts.remove(draftKey)
                 listState.requestScrollToItem(0)
             }
         }
@@ -300,8 +310,41 @@ fun OpenClawScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
-                if (messages.isEmpty() && !showProgress && transfer == null) {
-                    item(key = "empty_starters") {
+                if (showPartial && partialReply != null) {
+                    item(key = "partial") {
+                        Column {
+                            AssistantMessage(partialReply, streaming = true, onReview = {})
+                            if (connected && activeSessionKey != null) {
+                                TextButton(onClick = { retryHistory(activeSessionKey) }) {
+                                    Text("Partial reply · Check for updates", color = LauncherColors.OpenClawCyan)
+                                }
+                            } else {
+                                Text("Partial reply", color = LauncherColors.TextSecondary,
+                                    style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(4.dp))
+                            }
+                        }
+                    }
+                } else if (messages.isEmpty() && !showProgress && transfer == null) {
+                    if (!historyLoaded) {
+                        item(key = "waiting_history") {
+                            when {
+                                connected && sessionId == null -> Text(
+                                    "Choose a conversation to continue.",
+                                    color = LauncherColors.TextSecondary
+                                )
+                                historyDelayed && activeSessionKey != null -> TextButton(onClick = { retryHistory(activeSessionKey) }) {
+                                    Text("Messages haven’t loaded · Retry", color = LauncherColors.OpenClawCyan)
+                                }
+                                else -> Text(
+                                    if (offline) "Messages will load when you’re back online. You can draft a reply here."
+                                    else "Loading messages…",
+                                    color = LauncherColors.TextSecondary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(4.dp)
+                                )
+                            }
+                        }
+                    } else item(key = "empty_starters") {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(bottom = 4.dp)
@@ -325,8 +368,8 @@ fun OpenClawScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable(enabled = !sending, onClickLabel = "Edit suggestion") {
-                                                if (drafts[conversation] == null) {
-                                                    drafts[conversation] = chatDraft(prompt)
+                                                if (drafts[draftKey] == null) {
+                                                    drafts[draftKey] = chatDraft(prompt)
                                                     focusDraft = conversation
                                                 }
                                             }
@@ -372,10 +415,10 @@ fun OpenClawScreen(
                                 Text(reactionNotice.text, style = MaterialTheme.typography.bodySmall,
                                     color = LauncherColors.TextSecondary, modifier = Modifier.padding(vertical = 6.dp))
                             }
-                            val canReact = reactionNotice?.readOnly != true && reactionEnabled && msg.role == MessageRole.ASSISTANT
+                            val showAction = reactionNotice?.readOnly != true && showReactionAction && msg.role == MessageRole.ASSISTANT
                             val summary = reactions[id].orEmpty()
-                            if (canReact || summary.isNotEmpty()) {
-                                ReactionBar(summary, canReact) { emoji, remove ->
+                            if (showAction || summary.isNotEmpty()) {
+                                ReactionBar(summary, showAction, connected) { emoji, remove ->
                                     onReact(activeSessionKey, id, emoji, remove)
                                 }
                             }
@@ -430,7 +473,7 @@ fun OpenClawScreen(
                             1.dp,
                             if (active) LauncherColors.OpenClawCyan.copy(alpha = 0.5f) else LauncherColors.Border
                         ),
-                        modifier = Modifier.selectable(selected = active, enabled = connected, role = Role.Tab) {
+                        modifier = Modifier.selectable(selected = active, role = Role.Tab) {
                             if (!active) openSession(session)
                         }
                     ) {
@@ -490,12 +533,12 @@ fun OpenClawScreen(
                 }
                 IconButton(
                     onClick = ::newChat,
-                    enabled = canChat
+                    enabled = canDraft
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AddComment,
                         contentDescription = "New conversation",
-                        tint = if (canChat) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
+                        tint = if (canDraft) LauncherColors.OpenClawCyan else LauncherColors.TextMuted,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -526,13 +569,13 @@ fun OpenClawScreen(
                     value = draft,
                     readOnly = sending,
                     onValueChange = {
-                        if (it.text.isEmpty()) drafts.remove(conversation) else drafts[conversation] = it
+                        if (it.text.isEmpty()) drafts.remove(draftKey) else drafts[draftKey] = it
                     },
                     placeholder = {
                         Text(
                             text = when {
-                                !connected -> "Draft…"
-                                !canSend -> "Choose a conversation"
+                                offline -> "Draft…"
+                                connected && !canSend -> "Choose a conversation"
                                 else -> "Message…"
                             },
                             color = LauncherColors.TextMuted,
@@ -571,8 +614,8 @@ fun OpenClawScreen(
                             onClick = {
                                 onVoiceInput { spoken ->
                                     // The original conversation owns the result, even if the screen changed.
-                                    if (pending[conversation] != true) {
-                                        drafts[conversation] = chatDraft(spoken, drafts[conversation]?.text.orEmpty())
+                                    if (pending[draftKey] != true) {
+                                        drafts[draftKey] = chatDraft(spoken, drafts[draftKey]?.text.orEmpty())
                                     }
                                 }
                             },

@@ -6,6 +6,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalHandoffTest {
+    @Test fun shortcutWaitsForEchoAcrossRedrawsAndResizes() {
+        val latch = TerminalCommandLatch()
+        assertTrue(latch.insertOnce())
+        assertFalse(latch.insertOnce())
+        for (line in listOf("az@nacho-idea:~$ ", "", "  ", "az@nacho-idea:~$")) {
+            latch.observe(line)
+            assertFalse(latch.insertOnce())
+        }
+        latch.observe("az@nacho-idea:~$ sudo -v")
+        assertTrue(latch.insertOnce())
+    }
+
+    @Test fun shortcutsAreLiteralInputAndPrioritizeSudoOnlyOnRemoteShells() {
+        val commands = listOf("ssh nacho-idea", "ssh nacho-server", "ssh nacho-think", "ssh nacho-pi", "sudo -v")
+        assertEquals(commands, terminalCommands(remote = false))
+        assertEquals(listOf("sudo -v") + commands.dropLast(1), terminalCommands(remote = true))
+        assertTrue(commands.all(::canInsertTerminalLine))
+        assertTrue(emptyShellPrompt("az@nacho-idea:~$ "))
+        assertFalse(emptyShellPrompt("az@nacho-idea:~$ sudo -v"))
+        assertFalse(emptyShellPrompt("[sudo] password for az: "))
+    }
+
     @Test fun renderedTextDiscardsTerminalEscapesAndInvisibleFormatting() {
         val raw = "\u001b]0;title\u0007\u001b[1;32mhello\u001b[0m\u0000\u202e\r\nworld"
         assertEquals("hello\nworld", sanitizeTerminalExcerpt(raw))

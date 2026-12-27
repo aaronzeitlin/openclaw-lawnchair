@@ -219,6 +219,7 @@ fun HomeAssistantScreen(
                     Icon(Icons.Rounded.Refresh, "Reconnect Home Assistant", tint = LauncherColors.TextSecondary)
                 }
             }
+            FullAppButton(FullApp.HOME_ASSISTANT, homeAssistantUrl, onShowToast)
         }
 
         Spacer(modifier = Modifier.height(6.dp))
