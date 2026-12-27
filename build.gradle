@@ -358,6 +358,9 @@ android {
         }
 
         lawnWithQuickstepOpenclaw {
+            // The app dimension outranks the channel. Override only settings
+            // strings here, leaving icon and other resource precedence intact.
+            res.srcDirs = ["openclaw/settings-res"]
             manifest.srcFile "quickstep/AndroidManifest-launcher.xml"
         }
 
@@ -383,7 +386,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             def prefix = channel == "openclaw" ? "OpenClaw" : "Lawnchair"
             if (channel == "openclaw") {
-                output.versionCode.set(16_00_02_01_51)
+                output.versionCode.set(16_00_02_01_52)
             }
             output.outputFileName.set("${prefix}.${output.versionName.get()}.$channel.${variant.buildType}.apk")
         }

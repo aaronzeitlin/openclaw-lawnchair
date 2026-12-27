@@ -107,9 +107,7 @@ fun PreferencesDashboard(
     val prefs = preferenceManager()
     val prefs2 = preferenceManager2()
 
-    val aboutDescrption = if (ghost) {
-        "Version, credits and licenses"
-    } else if (prefs.hideVersionInfo.get()) {
+    val aboutDescrption = if (prefs.hideVersionInfo.get()) {
         prefs.pseudonymVersion.get()
     } else {
         "${context.getString(R.string.derived_app_name)} ${BuildConfig.MAJOR_VERSION}"
@@ -124,7 +122,7 @@ fun PreferencesDashboard(
         actions = { PreferencesOverflowMenu(currentRoute = currentRoute, onNavigate = onNavigate) },
     ) {
         if (ghost) {
-            GhostSettingsHeader(onNavigate, currentRoute)
+            GhostUpdates()
         } else {
             AnnouncementPreference()
         }
@@ -140,6 +138,10 @@ fun PreferencesDashboard(
         }
 
         val deckLayout = prefs2.deckLayout.getAdapter()
+        if (ghost) {
+            GhostSettingsGroups(onNavigate, currentRoute, deckLayout.state.value)
+            return@PreferenceLayout
+        }
         PreferenceGroup {
             PreferenceCategory(
                 label = stringResource(R.string.general_label),
@@ -166,15 +168,13 @@ fun PreferencesDashboard(
                 isSelected = currentRoute is Smartspace,
             )
 
-            if (!ghost) {
-                PreferenceCategory(
-                    label = stringResource(R.string.openclaw_label),
-                    description = stringResource(R.string.openclaw_description),
-                    iconResource = R.drawable.ic_smartspace,
-                    onNavigate = { onNavigate(OpenClaw) },
-                    isSelected = currentRoute is OpenClaw,
-                )
-            }
+            PreferenceCategory(
+                label = stringResource(R.string.openclaw_label),
+                description = stringResource(R.string.openclaw_description),
+                iconResource = R.drawable.ic_smartspace,
+                onNavigate = { onNavigate(OpenClaw) },
+                isSelected = currentRoute is OpenClaw,
+            )
 
             PreferenceCategory(
                 label = stringResource(R.string.dock_label),

@@ -45,6 +45,11 @@ class HomeAssistantTodoTest {
         assertEquals(original, items.first())
         assertEquals(listOf(selected.uid), items.filter { it.isCompleted }.map { it.uid })
         assertTrue(client.completeTodoItem(listId, selected).isFailure)
+        assertTrue(client.setTodoCompleted(listId, selected, false).isFailure)
+        client.setTodoCompleted(listId, items.last(), false).getOrThrow()
+        assertEquals(selected, client.todoItems.value.getValue(listId).last())
+        assertEquals(original, client.todoItems.value.getValue(listId).first())
+        assertTrue(client.setTodoCompleted(listId, items.last(), false).isFailure)
     }
 
     @Test
@@ -56,7 +61,8 @@ class HomeAssistantTodoTest {
             {"summary":"Milk"},
             {"uid":" ","summary":"Bread"},
             {"uid":"eggs","summary":"Eggs"},
-            {"summary":"eggs"}
+            {"summary":"eggs"},
+            {"uid":"third","summary":"Milk","status":"completed"}
         ]}}}"""
         val socket = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -99,11 +105,14 @@ class HomeAssistantTodoTest {
 
                 client.completeTodoItem(listId, items[1]).getOrThrow()
                 client.completeTodoItem(listId, items[3]).getOrThrow()
-                assertEquals(listOf("second", "Bread"), updates.map { frame ->
+                assertTrue(client.setTodoCompleted(listId, items[1], false).isFailure)
+                client.setTodoCompleted(listId, items[6], false).getOrThrow()
+                assertEquals(listOf("second", "Bread", "third"), updates.map { frame ->
                     assertEquals("todo", frame.getValue("domain").jsonPrimitive.content)
                     val data = frame.getValue("service_data").jsonObject
                     assertEquals(listId, data.getValue("entity_id").jsonPrimitive.content)
-                    assertEquals("completed", data.getValue("status").jsonPrimitive.content)
+                    val expected = if (data.getValue("item").jsonPrimitive.content == "third") "needs_action" else "completed"
+                    assertEquals(expected, data.getValue("status").jsonPrimitive.content)
                     data.getValue("item").jsonPrimitive.content
                 })
             } finally {

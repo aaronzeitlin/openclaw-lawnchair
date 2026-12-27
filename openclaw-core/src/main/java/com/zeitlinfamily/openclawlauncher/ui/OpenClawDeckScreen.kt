@@ -649,7 +649,9 @@ fun OpenClawRightDeckScreen(
                                 onAddTodoItem = { list, text, onResult ->
                                     runtime.addTodoItem(haAccount, list, text, onResult)
                                 },
-                                onCompleteTodoItem = runtime::completeTodoItem,
+                                onSetTodoCompleted = { list, item, completed ->
+                                    runtime.setTodoCompleted(haAccount, list, item, completed)
+                                },
                                 onReconnect = runtime::reconnectHomeAssistant,
                                 lastUpdateMs = runtime.homeAssistant.lastUpdateMs,
                                 onAskOpenClaw = { handoff.ask(OpenClawDeckTab.HOME_ASSISTANT, it) },

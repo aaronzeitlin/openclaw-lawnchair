@@ -70,7 +70,7 @@ fun AppDrawerPreferences(
     val isFoldable = InvariantDeviceProfile.deviceType == InvariantDeviceProfile.TYPE_MULTI_DISPLAY
 
     PreferenceLayout(
-        label = stringResource(id = R.string.app_drawer_label),
+        label = if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") "App drawer & search" else stringResource(id = R.string.app_drawer_label),
         backArrowVisible = !LocalIsExpandedScreen.current,
         modifier = modifier,
     ) {
