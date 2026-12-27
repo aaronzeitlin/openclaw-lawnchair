@@ -6,7 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -68,7 +68,7 @@ internal fun FullAppButton(
         }
     ) {
         Icon(
-            Icons.Rounded.OpenInNew,
+            Icons.AutoMirrored.Rounded.OpenInNew,
             contentDescription = "Open full ${app.label}",
             modifier = Modifier.size(21.dp),
             tint = LauncherColors.TextSecondary

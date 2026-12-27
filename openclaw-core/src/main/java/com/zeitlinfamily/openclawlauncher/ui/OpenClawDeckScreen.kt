@@ -242,7 +242,7 @@ fun OpenClawMinusOneScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (config.demoMode && keyboardVisible) {
+                            if (config.demoMode && keyboardVisible && currentSession != null) {
                                 Text("Preview", style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
                             }
                             if (currentSession == null || openClawSignedOut) {
