@@ -3,6 +3,9 @@ package com.zeitlinfamily.openclawlauncher.ui
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +66,8 @@ internal fun ActivityFilters(selected: ActivityFilter, onSelect: (ActivityFilter
 internal fun ActivityRow(
     update: SessionUpdate,
     archived: Boolean = false,
+    checked: Boolean? = null,
+    toggle: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onSelect: () -> Unit
 ) {
@@ -70,6 +75,23 @@ internal fun ActivityRow(
     val agent = update.agent
     val accent = Color(agent.accentHex)
     val canOpen = !archived && update.kind == null
+    val interaction = when {
+        checked != null -> Modifier.toggleable(
+            value = checked, enabled = toggle != null, role = Role.Checkbox,
+            onValueChange = { toggle?.invoke() }
+        )
+        toggle != null -> Modifier.combinedClickable(
+            onLongClickLabel = "Select", onLongClick = toggle,
+            onClick = if (canOpen) onSelect else toggle
+        )
+        canOpen -> Modifier.clickable(onClick = onSelect)
+        else -> Modifier
+    }
+    val background = when {
+        checked == true -> androidx.compose.ui.graphics.lerp(LauncherColors.Surface, LauncherColors.OpenClawCyan, 0.22f)
+        session.unread -> LauncherColors.SurfaceElevated
+        else -> LauncherColors.Surface
+    }
     val context = LocalContext.current
     val time = remember(session.updatedAtMs, context) {
         session.updatedAtMs.takeIf { it > 0 }?.let {
@@ -92,9 +114,9 @@ internal fun ActivityRow(
     }
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background((if (session.unread) LauncherColors.SurfaceElevated else LauncherColors.Surface).copy(alpha = 1f))
+            .background(background.copy(alpha = 1f))
             .semantics { stateDescription = if (session.unread) "Unread" else "Read" }
-            .then(if (canOpen) Modifier.clickable(onClick = onSelect) else Modifier)
+            .then(interaction)
             .padding(start = 12.dp, end = if (trailing == null) 12.dp else 0.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
