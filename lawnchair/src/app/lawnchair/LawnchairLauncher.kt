@@ -108,6 +108,15 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
     private val briefing = com.zeitlinfamily.openclawlauncher.ui.BriefingPanel()
 
+    private val player = com.zeitlinfamily.openclawlauncher.ui.SpotifyPanel()
+
+    internal fun showSpotify(controller: android.media.session.MediaController) {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw" || isFinishing || isDestroyed) return
+        defaultOverlay.hideOverlay(false)
+        rightOverlay.hideOverlay(false)
+        player.show(this, controller, deckHandoff) { showSpotify(controller) }
+    }
+
     internal fun showMorningBriefing() {
         if (com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw") return
         defaultOverlay.hideOverlay(false)
@@ -291,6 +300,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
         super.onNewIntent(intent)
         if (intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            player.close()
             briefing.close()
             rightOverlay.hideOverlay(false)
             defaultOverlay.hideOverlay(false)
@@ -511,6 +521,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onPause() {
+        player.close()
         OpenClawRuntime.onLauncherPaused()
         super.onPause()
     }
@@ -566,6 +577,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun getDefaultOverlay(): LauncherOverlayManager = defaultOverlay
 
     fun openOpenClawDeck(tab: OpenClawDeckTab? = null) {
+        player.close()
         briefing.close()
         when (tab) {
             OpenClawDeckTab.HOME_ASSISTANT, OpenClawDeckTab.TMUX -> {

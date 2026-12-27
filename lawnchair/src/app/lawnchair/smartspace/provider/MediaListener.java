@@ -56,8 +56,15 @@ public class MediaListener extends MediaController.Callback {
     }
 
     public void onPause() {
-        updateTracking();
         mFlowCollector.stop();
+        mHandler.removeCallbacks(mOnChange);
+        updateControllers(Collections.emptyList());
+        mNotifications = Collections.emptyList();
+        mTracking = null;
+    }
+
+    List<MediaNotificationController> getSessions() {
+        return mControllers;
     }
 
     public MediaNotificationController getTracking() {
@@ -230,6 +237,10 @@ public class MediaListener extends MediaController.Callback {
                 info = new MediaInfo();
                 info.title = sbn.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE);
             }
+        }
+
+        MediaController getController() {
+            return controller;
         }
 
         public String getPackageName() {

@@ -34,13 +34,14 @@ class DeckHandoff(
         val identity: Int,
         val homeAccount: Int,
         val terminal: TerminalSession?,
-        val startingLocalShell: Boolean
+        val startingLocalShell: Boolean,
+        val returnToPlayer: (() -> Unit)? = null
     )
 
     internal var pending by mutableStateOf<Transfer?>(null)
         private set
 
-    internal fun ask(origin: OpenClawDeckTab?, text: String): Boolean {
+    internal fun ask(origin: OpenClawDeckTab?, text: String, returnToPlayer: (() -> Unit)? = null): Boolean {
         val agent = runtime.config.value.defaultAgentId
         if (runtime.agents.value.none { it.id == agent && !it.isWorker } ||
             runtime.openClawConnection.value.requiresSignIn
@@ -49,7 +50,7 @@ class DeckHandoff(
             return false
         }
         runtime.restoreDraft(agent)
-        if (!begin(origin, text, null)) return false
+        if (!begin(origin, text, null, returnToPlayer)) return false
         open(OpenClawDeckTab.OPENCLAW)
         return true
     }
@@ -90,10 +91,10 @@ class DeckHandoff(
             ) return
             runtime.selectSession(target)
         }
-        begin(item.origin, draft, null)
+        begin(item.origin, draft, null, item.returnToPlayer)
     }
 
-    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?): Boolean {
+    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?, returnToPlayer: (() -> Unit)? = null): Boolean {
         val key = runtime.activeSessionKey.value
         val sessionId = runtime.sessions.value.firstOrNull { it.key == key }?.sessionId
         if (key != null && sessionId.isNullOrBlank()) {
@@ -103,7 +104,7 @@ class DeckHandoff(
         pending = Transfer(
             origin, text, runtime.selectedAgentId.value, key, sessionId,
             runtime.chatIdentity.value, runtime.homeAssistant.accountGeneration.value, shell,
-            shell != null && !runtime.showSshTerminal.value && shell.emulator == null
+            shell != null && !runtime.showSshTerminal.value && shell.emulator == null, returnToPlayer
         )
         return true
     }
@@ -120,7 +121,11 @@ class DeckHandoff(
     internal fun back(): Boolean {
         val item = pending ?: return false
         clear()
-        if (item.origin == null) returnToBriefing() else open(item.origin)
+        when {
+            item.returnToPlayer != null -> item.returnToPlayer.invoke()
+            item.origin != null -> open(item.origin)
+            else -> returnToBriefing()
+        }
         return true
     }
 

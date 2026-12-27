@@ -3,7 +3,9 @@ package app.lawnchair.smartspace.provider
 import android.app.Activity
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.media.session.PlaybackState
 import app.lawnchair.BlankActivity
+import app.lawnchair.LawnchairLauncher
 import app.lawnchair.getAppName
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceScores
@@ -12,7 +14,9 @@ import app.lawnchair.ui.preferences.PreferenceActivity
 import app.lawnchair.ui.preferences.components.isNotificationServiceEnabled
 import app.lawnchair.ui.preferences.components.notificationDotsEnabled
 import app.lawnchair.ui.preferences.navigation.General
+import com.android.launcher3.BuildConfig
 import com.android.launcher3.R
+import com.zeitlinfamily.openclawlauncher.ui.SpotifyPanel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
@@ -35,8 +39,14 @@ class NowPlayingProvider(context: Context) :
     }
 
     private fun getSmartspaceTarget(media: MediaListener): SmartspaceTarget? {
-        val tracking = media.tracking ?: return null
-        val title = tracking.info.title ?: return null
+        val ghost = BuildConfig.FLAVOR_channel == "openclaw"
+        val playing = media.tracking
+        // Keep resume one swipe away while Spotify still has a paused session.
+        val tracking = playing ?: media.sessions.firstOrNull {
+            ghost && SpotifyPanel.matches(it.sbn.packageName, it.packageName) &&
+                it.controller.playbackState?.state == PlaybackState.STATE_PAUSED
+        } ?: return null
+        val title = tracking.info?.title ?: return null
 
         val sbn = tracking.sbn
         val icon = sbn.notification.smallIcon ?: defaultIcon
@@ -45,18 +55,29 @@ class NowPlayingProvider(context: Context) :
         val subtitle = mediaInfo.artist?.takeIf { it.isNotEmpty() }
             ?: sbn?.getAppName(context)
             ?: context.getAppName(tracking.packageName)
-        val intent = sbn?.notification?.contentIntent
+        val spotify = tracking.controller.takeIf { ghost && SpotifyPanel.matches(sbn.packageName, it.packageName) }
+        val intent = sbn.notification.contentIntent.takeIf { spotify == null }
         return SmartspaceTarget(
             id = "nowPlaying-${mediaInfo.hashCode()}",
             headerAction = SmartspaceAction(
                 id = "nowPlayingAction-${mediaInfo.hashCode()}",
                 icon = icon,
                 title = title,
-                subtitle = subtitle,
+                subtitle = if (playing == null) "Paused · $subtitle" else subtitle,
                 pendingIntent = intent,
-                onClick = if (intent == null) Runnable { media.toggle(true) } else null,
+                onClick = when {
+                    spotify != null -> Runnable {
+                        if (media.sessions.any { it.controller.sessionToken == spotify.sessionToken }) {
+                            LawnchairLauncher.instance?.showSpotify(spotify)
+                        }
+                    }
+
+                    intent == null -> Runnable { media.toggle(true) }
+
+                    else -> null
+                },
             ),
-            score = SmartspaceScores.SCORE_MEDIA,
+            score = if (spotify != null && playing != null) 5f else SmartspaceScores.SCORE_MEDIA,
             featureType = SmartspaceTarget.FeatureType.FEATURE_MEDIA,
         )
     }
