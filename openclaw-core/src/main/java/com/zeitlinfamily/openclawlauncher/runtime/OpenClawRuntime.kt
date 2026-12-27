@@ -763,10 +763,13 @@ class OpenClawRuntime private constructor(
         }
     }
 
-    fun completeTodoItem(todoEntityId: String, item: HaTodoItem) {
+    fun setTodoCompleted(accountGeneration: Int, todoEntityId: String, item: HaTodoItem, completed: Boolean) {
         scope.launch {
-            homeAssistant.completeTodoItem(todoEntityId, item)
-                .onFailure { showBanner(it.message ?: "Failed to complete item") }
+            if (accountGeneration != homeAssistant.accountGeneration.value) return@launch
+            val result = homeAssistant.setTodoCompleted(todoEntityId, item, completed)
+            if (accountGeneration == homeAssistant.accountGeneration.value) {
+                result.onFailure { showBanner("Couldn’t update this item. Check the list in Home Assistant.") }
+            }
         }
     }
 
@@ -802,10 +805,19 @@ class OpenClawRuntime private constructor(
         }
     }
 
-    fun saveConfigPatch(patch: OpenClawConfigPatch) {
+    fun saveConfigPatch(patch: OpenClawConfigPatch, onSaved: ((Boolean) -> Unit)? = null) {
         scope.launch {
-            configRepository.applyPatch(patch)
+            try {
+                configRepository.applyPatch(patch)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (onSaved == null) throw failure
+                onSaved(false)
+                return@launch
+            }
             showBanner(if (patch.demoMode == true) "Demo preview enabled" else "Settings saved — reconnecting")
+            onSaved?.invoke(true)
         }
     }
 

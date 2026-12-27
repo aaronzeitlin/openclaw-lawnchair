@@ -62,7 +62,7 @@ fun GeneralPreferences(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = preferenceManager()
     val prefs2 = preferenceManager2()
-    val liveInfoManager = liveInformationManager()
+    val ghost = BuildConfig.FLAVOR_channel == "openclaw"
     val iconPacks by LocalPreferenceInteractor.current.iconPacks.collectAsStateWithLifecycle()
     val themedIconsAdapter = prefs.themedIcons.getAdapter()
     val drawerThemedIconsAdapter = prefs.drawerThemedIcons.getAdapter()
@@ -83,54 +83,62 @@ fun GeneralPreferences(modifier: Modifier = Modifier) {
 
     PreferenceLayout(
         backArrowVisible = !LocalIsExpandedScreen.current,
-        label = stringResource(id = R.string.general_label),
+        label = if (ghost) "Appearance" else stringResource(id = R.string.general_label),
         modifier = modifier,
     ) {
-        PreferenceGroup {
-            SwitchPreference(
-                adapter = prefs.allowRotation.getAdapter(),
-                label = stringResource(id = R.string.home_screen_rotation_label),
-                description = stringResource(id = R.string.home_screen_rotation_description),
-            )
-        }
-        PreferenceGroup(heading = stringResource(id = R.string.updater)) {
-            if (BuildConfig.APPLICATION_ID.contains("nightly")) {
+        if (!ghost) {
+            val liveInfoManager = liveInformationManager()
+            PreferenceGroup {
                 SwitchPreference(
-                    adapter = prefs2.autoUpdaterNightly.getAdapter(),
-                    label = stringResource(id = R.string.auto_updater_label),
-                    description = stringResource(id = R.string.auto_updater_description),
+                    adapter = prefs.allowRotation.getAdapter(),
+                    label = stringResource(id = R.string.home_screen_rotation_label),
+                    description = stringResource(id = R.string.home_screen_rotation_description),
                 )
             }
-            SwitchPreference(
-                adapter = liveInfoManager.enabled.getAdapter(),
-                label = stringResource(id = R.string.live_information_label),
-                description = stringResource(id = R.string.live_information_description),
-            )
-        }
-        ExpandAndShrink(visible = prefs2.enableFontSelection.asState().value) {
-            PreferenceGroup(heading = stringResource(id = R.string.font_label)) {
-                FontPreference(
-                    fontPref = prefs.fontWorkspace,
-                    label = stringResource(R.string.fontWorkspace),
-                )
-                FontPreference(
-                    fontPref = prefs.fontHeading,
-                    label = stringResource(R.string.fontHeading),
-                )
-                FontPreference(
-                    fontPref = prefs.fontHeadingMedium,
-                    label = stringResource(R.string.fontHeadingMedium),
-                )
-                FontPreference(
-                    fontPref = prefs.fontBody,
-                    label = stringResource(R.string.fontBody),
-                )
-                FontPreference(
-                    fontPref = prefs.fontBodyMedium,
-                    label = stringResource(R.string.fontBodyMedium),
+            PreferenceGroup(heading = stringResource(id = R.string.updater)) {
+                if (BuildConfig.APPLICATION_ID.contains("nightly")) {
+                    SwitchPreference(
+                        adapter = prefs2.autoUpdaterNightly.getAdapter(),
+                        label = stringResource(id = R.string.auto_updater_label),
+                        description = stringResource(id = R.string.auto_updater_description),
+                    )
+                }
+                SwitchPreference(
+                    adapter = liveInfoManager.enabled.getAdapter(),
+                    label = stringResource(id = R.string.live_information_label),
+                    description = stringResource(id = R.string.live_information_description),
                 )
             }
         }
+        @Composable
+        fun Fonts() {
+            ExpandAndShrink(visible = prefs2.enableFontSelection.asState().value) {
+                PreferenceGroup(heading = stringResource(id = R.string.font_label)) {
+                    FontPreference(
+                        fontPref = prefs.fontWorkspace,
+                        label = stringResource(R.string.fontWorkspace),
+                    )
+                    FontPreference(
+                        fontPref = prefs.fontHeading,
+                        label = stringResource(R.string.fontHeading),
+                    )
+                    FontPreference(
+                        fontPref = prefs.fontHeadingMedium,
+                        label = stringResource(R.string.fontHeadingMedium),
+                    )
+                    FontPreference(
+                        fontPref = prefs.fontBody,
+                        label = stringResource(R.string.fontBody),
+                    )
+                    FontPreference(
+                        fontPref = prefs.fontBodyMedium,
+                        label = stringResource(R.string.fontBodyMedium),
+                    )
+                }
+            }
+        }
+
+        if (!ghost) Fonts()
 
         PreferenceGroup(
             modifier = Modifier,
@@ -201,6 +209,7 @@ fun GeneralPreferences(modifier: Modifier = Modifier) {
                 )
             }
         }
+        if (ghost) Fonts()
     }
 }
 

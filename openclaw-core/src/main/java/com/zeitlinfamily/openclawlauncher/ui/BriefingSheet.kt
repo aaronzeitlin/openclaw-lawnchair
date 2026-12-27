@@ -202,8 +202,9 @@ private fun BriefingSheet(
                     .padding(vertical = 8.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("Save each morning", color = LauncherColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
-                        Text("7 AM Pacific or when Home next wakes", color = LauncherColors.TextSecondary,
+                        Text("Auto-refresh briefing", color = LauncherColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
+                        Text(if (state.automatic) "Save five headlines on this phone at 7 AM Pacific or when Ghost next wakes."
+                            else "Get the daily edition when you open the briefing.", color = LauncherColors.TextSecondary,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = state.automatic, onCheckedChange = null)

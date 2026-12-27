@@ -85,6 +85,10 @@ fun HomeScreenPreferences(
         val lockHomeScreenAdapter = prefs2.lockHomeScreen.getAdapter()
         val showDeckLayout = prefs2.showDeckLayout.getAdapter().state.value
 
+        val ghost = com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw"
+        val columns by prefs.workspaceColumns.getAdapter()
+        val rows by prefs.workspaceRows.getAdapter()
+        if (ghost) GhostHomeLinks(columns, rows)
         if (showDeckLayout) {
             HomeLayoutSettings()
         }
@@ -101,10 +105,18 @@ fun HomeScreenPreferences(
                     enabled = lockHomeScreenAdapter.state.value.not(),
                 )
             }
-            GestureHandlerPreference(
-                adapter = prefs2.doubleTapGestureHandler.getAdapter(),
-                label = stringResource(id = R.string.gesture_double_tap),
-            )
+            if (ghost) {
+                SwitchPreference(
+                    adapter = prefs.allowRotation.getAdapter(),
+                    label = stringResource(id = R.string.home_screen_rotation_label),
+                    description = stringResource(id = R.string.home_screen_rotation_description),
+                )
+            } else {
+                GestureHandlerPreference(
+                    adapter = prefs2.doubleTapGestureHandler.getAdapter(),
+                    label = stringResource(id = R.string.gesture_double_tap),
+                )
+            }
             SwitchPreference(
                 prefs.infiniteScrolling.getAdapter(),
                 label = stringResource(id = R.string.infinite_scrolling_label),
@@ -127,28 +139,35 @@ fun HomeScreenPreferences(
                 }
             }
         }
-        PreferenceGroup(heading = stringResource(id = R.string.home_screen_actions)) {
-            ClickablePreference(
-                label = stringResource(id = R.string.remove_all_views_from_home_screen),
-                confirmationText = stringResource(id = R.string.remove_all_views_from_home_screen_desc),
-                onClick = {
-                    scope.launch {
-                        clearAllViewsFromHomeScreen(context, LauncherSettings.Favorites.CONTAINER_DESKTOP)
-                    }
-                },
-            )
+        @Composable
+        fun HomeActions() {
+            PreferenceGroup(heading = stringResource(id = R.string.home_screen_actions)) {
+                ClickablePreference(
+                    label = stringResource(id = R.string.remove_all_views_from_home_screen),
+                    confirmationText = stringResource(id = R.string.remove_all_views_from_home_screen_desc),
+                    onClick = {
+                        scope.launch {
+                            clearAllViewsFromHomeScreen(context, LauncherSettings.Favorites.CONTAINER_DESKTOP)
+                        }
+                    },
+                )
+            }
         }
-        val feedAvailable = OverlayCallbackImpl.minusOneAvailable(LocalContext.current)
-        val enableFeedAdapter = prefs2.enableFeed.getAdapter()
-        PreferenceGroup(heading = stringResource(id = R.string.minus_one)) {
-            SwitchPreference(
-                adapter = enableFeedAdapter,
-                label = stringResource(id = R.string.minus_one_enable),
-                description = if (feedAvailable) null else stringResource(id = R.string.minus_one_unavailable),
-                enabled = feedAvailable,
-            )
-            ExpandAndShrink(visible = feedAvailable && enableFeedAdapter.state.value) {
-                FeedPreference()
+
+        if (!ghost) {
+            HomeActions()
+            val feedAvailable = OverlayCallbackImpl.minusOneAvailable(LocalContext.current)
+            val enableFeedAdapter = prefs2.enableFeed.getAdapter()
+            PreferenceGroup(heading = stringResource(id = R.string.minus_one)) {
+                SwitchPreference(
+                    adapter = enableFeedAdapter,
+                    label = stringResource(id = R.string.minus_one_enable),
+                    description = if (feedAvailable) null else stringResource(id = R.string.minus_one_unavailable),
+                    enabled = feedAvailable,
+                )
+                ExpandAndShrink(visible = feedAvailable && enableFeedAdapter.state.value) {
+                    FeedPreference()
+                }
             }
         }
         PreferenceGroup(heading = stringResource(R.string.style)) {
@@ -175,14 +194,14 @@ fun HomeScreenPreferences(
                 label = stringResource(id = R.string.show_sys_ui_scrim),
             )
         }
-        val columns by prefs.workspaceColumns.getAdapter()
-        val rows by prefs.workspaceRows.getAdapter()
         PreferenceGroup(heading = stringResource(id = R.string.layout)) {
-            NavigationActionPreference(
-                label = stringResource(id = R.string.home_screen_grid),
-                destination = HomeScreenGrid,
-                subtitle = stringResource(id = R.string.x_by_y, columns, rows),
-            )
+            if (!ghost) {
+                NavigationActionPreference(
+                    label = stringResource(id = R.string.home_screen_grid),
+                    destination = HomeScreenGrid,
+                    subtitle = stringResource(id = R.string.x_by_y, columns, rows),
+                )
+            }
             SliderPreference(
                 label = stringResource(id = R.string.horizontal_padding_label),
                 adapter = prefs2.workspacePaddingHorizontalFactor.getAdapter(),
@@ -287,6 +306,7 @@ fun HomeScreenPreferences(
                 showAsPercentage = true,
             )
         }
+        if (ghost) HomeActions()
     }
 }
 

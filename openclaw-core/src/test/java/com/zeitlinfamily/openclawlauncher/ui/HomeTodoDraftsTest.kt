@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaTodoItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,5 +56,16 @@ class HomeTodoDraftsTest {
         finish(true)
         assertEquals("Bread", drafts[groceries].text)
         assertTrue(drafts.canSubmit(groceries, online = true))
+    }
+    @Test fun completedItemStaysInPlaceForUndoEvenWhenHomeAssistantReordersIt() {
+        val first = HaTodoItem("first", "Milk", "needs_action")
+        val second = first.copy(uid = "second")
+        val checked = first.copy(status = "completed")
+        val other = second.copy(status = "completed")
+        val remaining = mutableListOf(second)
+        val recent = RecentCheck(first, 0)
+        assertEquals(null, recent.insertForUndo(remaining, listOf(other)))
+        assertEquals(checked, recent.insertForUndo(remaining, listOf(other, checked)))
+        assertEquals(listOf(checked, second), remaining)
     }
 }

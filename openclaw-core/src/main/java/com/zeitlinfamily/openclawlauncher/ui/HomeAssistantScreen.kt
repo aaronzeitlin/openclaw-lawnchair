@@ -102,6 +102,7 @@ private val SceneDomains = setOf("scene", "script", "automation")
 
 @Composable
 fun HomeAssistantScreen(
+    backDispatcher: DeckBackDispatcher,
     accountGeneration: Int,
     onAlert: (HomeAlert, AlertAction) -> Unit,
     connection: HaConnectionState,
@@ -119,7 +120,7 @@ fun HomeAssistantScreen(
     onSetClimateTemp: (String, Double) -> Unit,
     onTogglePin: (String) -> Unit,
     onAddTodoItem: (String, String, (Boolean) -> Unit) -> Unit,
-    onCompleteTodoItem: (String, HaTodoItem) -> Unit = { _, _ -> },
+    onSetTodoCompleted: (String, HaTodoItem, Boolean) -> Unit,
     onReconnect: () -> Unit,
     lastUpdateMs: Long?,
     onAskOpenClaw: (String) -> Unit,
@@ -183,7 +184,9 @@ fun HomeAssistantScreen(
     val pairCompact = with(LocalDensity.current) {
         (windowWidth.toDp() - 32.dp - 10.dp) / 2 >= 64.dp + 96.sp.toDp()
     }
-    val entityRows = remember(filteredEntities, pairCompact) { homeDeviceRows(filteredEntities, pairCompact) }
+    val entityRows = remember(filteredEntities, pairCompact, selectedFilter) {
+        if (selectedFilter == HaFilterCategory.ALL) emptyList() else homeDeviceRows(filteredEntities, pairCompact)
+    }
 
     Column(
         modifier = Modifier
@@ -229,6 +232,19 @@ fun HomeAssistantScreen(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
+
+        if (selectedFilter == HaFilterCategory.ALL) {
+            key(drafts) {
+                DeviceDirectory(
+                    devices = filteredEntities, pins = pinnedEntityIds, online = dashboard.online,
+                    active = isActive, backDispatcher = backDispatcher, onToggle = requestToggle,
+                    onPin = onTogglePin, onBrightness = onSetLightBrightness, onTemperature = onSetClimateTemp,
+                    onLists = { onSelectFilter(HaFilterCategory.LISTS) }, modifier = Modifier.weight(1f)
+                )
+            }
+            HomeFilters(selectedFilter, onSelectFilter)
+            return@Column
+        }
 
         // Entity / Todo List
         LazyColumn(
@@ -295,7 +311,7 @@ fun HomeAssistantScreen(
                         items = todoItems[todoEntity.entityId].orEmpty(),
                         drafts = drafts,
                         onAddTodoItem = onAddTodoItem,
-                        onCompleteTodoItem = { item -> onCompleteTodoItem(todoEntity.entityId, item) }
+                        onSetCompleted = { item, done -> onSetTodoCompleted(todoEntity.entityId, item, done) }
                     )
                 }
             } else {
@@ -560,30 +576,7 @@ private fun HaEntityExpandedCard(
             }
 
             if (entity.domain == "climate" && entity.hasKnownState && entity.targetTemp != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Target ${entity.targetTemp.degrees()}",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = LauncherColors.OpenClawCyan
-                    )
-                    val colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = LauncherColors.OpenClawCyan.copy(alpha = 0.15f),
-                        contentColor = LauncherColors.OpenClawCyan
-                    )
-                    FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(entity.targetTemp - 1.0) }) {
-                        Icon(Icons.Rounded.Remove, "Decrease temp", modifier = Modifier.size(20.dp))
-                    }
-                    FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(entity.targetTemp + 1.0) }) {
-                        Icon(Icons.Rounded.Add, "Increase temp", modifier = Modifier.size(20.dp))
-                    }
-                }
+                TargetTemperature(entity.targetTemp, online, onTempAdjust)
             }
         }
     }
@@ -596,12 +589,28 @@ private fun HaTodoListCard(
     items: List<HaTodoItem>,
     drafts: HomeTodoDrafts,
     onAddTodoItem: (String, String, (Boolean) -> Unit) -> Unit,
-    onCompleteTodoItem: (HaTodoItem) -> Unit
+    onSetCompleted: (HaTodoItem, Boolean) -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
     val listId = todoEntity.entityId
     val submit = { drafts.submit(listId, online, onAddTodoItem) }
-    val activeItems = remember(items) { items.filterNot { it.isCompleted } }
+    val completed = remember(items) { items.filter { it.isCompleted } }
+    val remaining = items.size - completed.size
+    val visible = items.filterNotTo(mutableListOf()) { it.isCompleted }
+    var expanded by remember(drafts, listId) { mutableStateOf(false) }
+    var limit by remember(expanded) { mutableStateOf(10) }
+    var recent by remember(drafts, listId) { mutableStateOf<RecentCheck?>(null) }
+    // Keep the checked row in place briefly so a double tap cannot hit its neighbor.
+    val undo = recent?.insertForUndo(visible, completed)
+    LaunchedEffect(recent, undo) {
+        if (recent != null) {
+            kotlinx.coroutines.delay(if (undo == null) 30000L else 6000L)
+            recent = null
+        }
+    }
+    val update: (HaTodoItem) -> Unit = { item ->
+        recent = if (item.isCompleted) null else RecentCheck(item, visible.indexOf(item))
+        onSetCompleted(item, !item.isCompleted)
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -618,32 +627,11 @@ private fun HaTodoListCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = LauncherColors.TextPrimary
             )
-            activeItems.forEach { item ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = online) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCompleteTodoItem(item)
-                        }
-                        .padding(vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (item.isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = "Complete ${item.summary}",
-                        tint = LauncherColors.HomeEmerald,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = item.summary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LauncherColors.TextPrimary
-                    )
-                }
-            }
+            Text(
+                if (remaining == 1) "1 item remaining" else "$remaining items remaining",
+                style = MaterialTheme.typography.bodySmall,
+                color = LauncherColors.TextSecondary
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -671,13 +659,85 @@ private fun HaTodoListCard(
                     )
                 }
             }
+            visible.forEach { item ->
+                TodoRow(item, online, undo = item == undo, update = update)
+            }
+            val history = completed.filterNot { it == undo }
+            if (history.isNotEmpty()) {
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                    Text("Completed", Modifier.weight(1f))
+                    Text(history.size.toString())
+                }
+                if (expanded) {
+                    history.take(limit).forEach { TodoRow(it, online, undo = false, update = update) }
+                    if (history.size > limit) TextButton(onClick = { limit += 10 }) { Text("Show more") }
+                }
+            }
         }
     }
 }
 
-private fun entityAccentColor(entity: HaEntity): Color = when (entity.domain) {
+@Composable
+private fun TodoRow(item: HaTodoItem, online: Boolean, undo: Boolean, update: (HaTodoItem) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    // A tap on the name or whitespace must never write to Home Assistant.
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val icon = if (item.isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked
+        if (undo) {
+            Icon(icon, null, Modifier.padding(12.dp).size(24.dp), tint = LauncherColors.HomeEmerald)
+        } else {
+            IconButton(
+                enabled = online,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    update(item)
+                }
+            ) {
+                val action = if (item.isCompleted) "Restore" else "Complete"
+                Icon(icon, "$action ${item.summary}", tint = if (online) LauncherColors.HomeEmerald else LauncherColors.TextMuted)
+            }
+        }
+        Text(
+            item.summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+            color = if (item.isCompleted) LauncherColors.TextSecondary else LauncherColors.TextPrimary,
+            textDecoration = if (item.isCompleted) androidx.compose.ui.text.style.TextDecoration.LineThrough else null
+        )
+        if (undo) TextButton(onClick = { update(item) }, enabled = online) { Text("Undo") }
+    }
+}
+
+internal fun entityAccentColor(entity: HaEntity): Color = when (entity.domain) {
     "light" -> LauncherColors.WarmAmber
     "lock" -> if (entity.state == "locked") LauncherColors.HomeEmerald else LauncherColors.AlertCoral
     "climate", "media_player", "vacuum" -> LauncherColors.OpenClawCyan
     else -> LauncherColors.HomeEmerald
+}
+
+@Composable
+internal fun TargetTemperature(target: Double, online: Boolean, onTempAdjust: (Double) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Target ${target.degrees()}",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            color = LauncherColors.OpenClawCyan
+        )
+        val colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = LauncherColors.OpenClawCyan.copy(alpha = 0.15f),
+            contentColor = LauncherColors.OpenClawCyan
+        )
+        FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(target - 1.0) }) {
+            Icon(Icons.Rounded.Remove, "Decrease temp", modifier = Modifier.size(20.dp))
+        }
+        FilledTonalIconButton(enabled = online, colors = colors, onClick = { onTempAdjust(target + 1.0) }) {
+            Icon(Icons.Rounded.Add, "Increase temp", modifier = Modifier.size(20.dp))
+        }
+    }
 }

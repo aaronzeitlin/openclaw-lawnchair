@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.text.input.TextFieldValue
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaTodoItem
 
 internal class HomeTodoDrafts {
     private val values = mutableStateMapOf<String, TextFieldValue>()
@@ -25,5 +26,15 @@ internal class HomeTodoDrafts {
             // The user may have edited this list while the server was responding.
             if (success && this[listId].text == text) values.remove(listId)
         }
+    }
+}
+
+// Home Assistant may move a finished item to the end of the list on refresh.
+internal data class RecentCheck(val item: HaTodoItem, val index: Int) {
+    fun insertForUndo(remaining: MutableList<HaTodoItem>, completed: List<HaTodoItem>): HaTodoItem? {
+        val expected = item.copy(status = "completed")
+        val checked = completed.singleOrNull { it == expected } ?: return null
+        remaining.add(index.coerceIn(0, remaining.size), checked)
+        return checked
     }
 }

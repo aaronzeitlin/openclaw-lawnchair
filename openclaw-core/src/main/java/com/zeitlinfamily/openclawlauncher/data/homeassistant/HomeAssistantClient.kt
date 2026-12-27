@@ -652,20 +652,24 @@ class HomeAssistantClient(
         }
     }
 
-    suspend fun completeTodoItem(entityId: String, selected: HaTodoItem): Result<Unit> {
+    suspend fun completeTodoItem(entityId: String, selected: HaTodoItem): Result<Unit> =
+        setTodoCompleted(entityId, selected, true)
+
+    internal suspend fun setTodoCompleted(entityId: String, selected: HaTodoItem, completed: Boolean): Result<Unit> {
+        val status = if (completed) "completed" else "needs_action"
         val items = _todoItems.value[entityId].orEmpty()
         val demo = _connectionState.value.isDemoMode
         // Home Assistant accepts a UID or a name in the same field and picks the first match.
         // Fall back to a name only when it unambiguously identifies the selected row.
         val target = selected.uid.ifBlank { selected.summary }
         val match = items.singleOrNull { it.uid == target || (!demo && it.summary == target) }
-        if (target.isBlank() || match != selected || selected.isCompleted) {
+        if (target.isBlank() || match != selected || selected.isCompleted == completed) {
             return Result.failure(IllegalStateException("Can't identify this item. Check the list in Home Assistant."))
         }
         if (demo) {
             _todoItems.update { map ->
                 val updated = map[entityId].orEmpty().map { item ->
-                    if (item.uid == target) item.copy(status = "completed") else item
+                    if (item.uid == target) item.copy(status = status) else item
                 }
                 map + (entityId to updated)
             }
@@ -677,7 +681,7 @@ class HomeAssistantClient(
             serviceData = buildJsonObject {
                 put("entity_id", entityId)
                 put("item", target)
-                put("status", "completed")
+                put("status", status)
             }
         ).onSuccess {
             scope.launch { refreshTodoList(entityId) }

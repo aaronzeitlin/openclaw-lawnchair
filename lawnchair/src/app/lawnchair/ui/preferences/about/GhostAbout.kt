@@ -8,7 +8,6 @@ import app.lawnchair.ui.preferences.components.NavigationActionPreference
 import app.lawnchair.ui.preferences.components.controls.ClickablePreference
 import app.lawnchair.ui.preferences.components.layout.PreferenceGroup
 import app.lawnchair.ui.preferences.components.layout.PreferenceLayout
-import app.lawnchair.ui.preferences.destinations.GhostUpdates
 import app.lawnchair.ui.preferences.navigation.AboutLicenses
 import com.android.launcher3.BuildConfig
 import com.android.launcher3.R
@@ -23,7 +22,6 @@ internal fun GhostAbout() {
     ) {
         GhostAboutContent(
             version = if (preferenceManager().hideVersionInfo.get()) null else BuildConfig.VERSION_DISPLAY_NAME,
-            updates = { GhostUpdates() },
             group = { title, rows -> PreferenceGroup(heading = title, content = rows) },
             action = { title, subtitle, click -> ClickablePreference(label = title, subtitle = subtitle, onClick = click) },
             licenses = {

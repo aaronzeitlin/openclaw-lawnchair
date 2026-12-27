@@ -30,7 +30,7 @@ fun OpenClawPreferences(
         modifier = modifier,
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            OpenClawSettingsContent(runtime = runtime)
+            OpenClawSettingsContent(runtime = runtime, showUpdates = com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw")
         }
     }
 }

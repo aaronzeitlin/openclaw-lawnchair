@@ -17,7 +17,6 @@ import androidx.core.net.toUri
 @Composable
 fun GhostAboutContent(
     version: String?,
-    updates: @Composable () -> Unit,
     group: @Composable (String, @Composable () -> Unit) -> Unit,
     action: @Composable (String, String?, () -> Unit) -> Unit,
     licenses: @Composable () -> Unit,
@@ -35,7 +34,6 @@ fun GhostAboutContent(
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         style = MaterialTheme.typography.bodyLarge
     )
-    updates()
     group("Ghost Launcher") {
         action("Source code", version) { visit("https://github.com/aaronzeitlin/openclaw-lawnchair") }
         licenses()
