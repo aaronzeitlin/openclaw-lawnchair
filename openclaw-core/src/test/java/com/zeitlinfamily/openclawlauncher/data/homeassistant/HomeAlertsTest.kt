@@ -32,4 +32,20 @@ class HomeAlertsTest {
         assertEquals(listOf(next), reopened.openDoors)
         assertTrue(reopened.hasAttentionAlerts)
     }
+
+    @Test fun dismissalSurvivesSnoozeExpiryButNeverHidesANewOccurrence() {
+        val (front, entry) = home.alerts
+        val quiet = mapOf(front.key to DISMISSED, entry.key to expiry)
+        val before = home.withSnoozes(quiet, 1000L)
+        assertEquals(listOf(front), before.dismissed)
+        assertEquals(listOf(entry), before.snoozed)
+        assertEquals(1, before.alerts.size)
+        val later = home.withSnoozes(quiet, expiry + SNOOZE_DAY)
+        assertEquals(listOf(front), later.dismissed)
+        assertTrue(later.snoozed.isEmpty())
+        assertEquals(2, later.alerts.size)
+        val reopened = home.copy(openDoors = listOf(door.copy(lastChanged = "reopened")))
+        assertEquals(reopened, reopened.withSnoozes(quiet, expiry))
+        assertEquals(home, home.withSnoozes(quiet - front.key, expiry))
+    }
 }

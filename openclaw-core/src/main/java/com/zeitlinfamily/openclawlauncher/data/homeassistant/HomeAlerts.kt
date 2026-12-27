@@ -26,14 +26,19 @@ internal val HomeSummary.alerts get() = (
     lowBatteries.map { HomeAlert(AlertKind.BATTERY, it) }
 ).distinctBy { it.key }
 
+enum class AlertAction { SNOOZE, DISMISS, RESTORE }
+
+// Only this occurrence stays hidden. The key changes when the door opens again.
+internal const val DISMISSED = Long.MAX_VALUE
 internal const val SNOOZE_DAY = 86_400_000L
 
 internal fun HomeSummary.withSnoozes(until: Map<String, Long>, now: Long): HomeSummary {
-    val (quiet, active) = alerts.partition { (until[it.key] ?: 0L) - now in 1..SNOOZE_DAY }
-    if (quiet.isEmpty()) return this
+    val (dismissed, remainingAlerts) = alerts.partition { until[it.key] == DISMISSED }
+    val (quiet, active) = remainingAlerts.partition { (until[it.key] ?: 0L) - now in 1..SNOOZE_DAY }
+    if (quiet.isEmpty() && dismissed.isEmpty()) return this
     fun remaining(kind: AlertKind) = active.filter { it.kind == kind }.map { it.entity }
     return copy(openDoors = remaining(AlertKind.DOOR), unlockedLocks = remaining(AlertKind.LOCK),
-        lowBatteries = remaining(AlertKind.BATTERY), snoozed = quiet)
+        lowBatteries = remaining(AlertKind.BATTERY), snoozed = quiet, dismissed = dismissed)
 }
 
 // Filter presentation only. Entity states, security controls and HA itself are unchanged.
@@ -54,12 +59,17 @@ internal class HomeAlerts(context: Context, private val scope: CoroutineScope, p
         refresh()
     }
 
-    fun toggle(alert: HomeAlert, generation: Int, quiet: Boolean) {
+    fun applyAction(alert: HomeAlert, generation: Int, action: AlertAction) {
         if (generation != client.accountGeneration.value || alert !in client.summary.value.alerts) return
-        until = if (quiet) until + (alert.key to System.currentTimeMillis() + SNOOZE_DAY) else until - alert.key
+        val expiry = when (action) {
+            AlertAction.SNOOZE -> System.currentTimeMillis() + SNOOZE_DAY
+            AlertAction.DISMISS -> DISMISSED
+            AlertAction.RESTORE -> null
+        }
+        until = if (expiry != null) until + (alert.key to expiry) else until - alert.key
         if (!client.connectionState.value.isDemoMode) {
             val edit = prefs.edit()
-            if (quiet) edit.putLong(alert.key, until.getValue(alert.key)) else edit.remove(alert.key)
+            if (expiry != null) edit.putLong(alert.key, expiry) else edit.remove(alert.key)
             edit.apply()
         }
         refresh()
@@ -77,7 +87,7 @@ internal class HomeAlerts(context: Context, private val scope: CoroutineScope, p
             prefs.edit().also { edit -> expired.forEach { edit.remove(it) } }.apply()
         }
         current.value = raw.withSnoozes(until, now)
-        until.values.minOrNull()?.let { end ->
+        until.values.filterNot { it == DISMISSED }.minOrNull()?.let { end ->
             timer = scope.launch { delay(end - now); refresh() }
         }
     }

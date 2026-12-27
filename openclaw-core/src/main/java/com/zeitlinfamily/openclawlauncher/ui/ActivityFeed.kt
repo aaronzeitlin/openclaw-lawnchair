@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Schedule
@@ -58,11 +60,16 @@ internal fun ActivityFilters(selected: ActivityFilter, onSelect: (ActivityFilter
 }
 
 @Composable
-internal fun ActivityRow(update: SessionUpdate, onSelect: () -> Unit) {
+internal fun ActivityRow(
+    update: SessionUpdate,
+    archived: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    onSelect: () -> Unit
+) {
     val session = update.session
     val agent = update.agent
     val accent = Color(agent.accentHex)
-    val canOpen = update.kind == null
+    val canOpen = !archived && update.kind == null
     val context = LocalContext.current
     val time = remember(session.updatedAtMs, context) {
         session.updatedAtMs.takeIf { it > 0 }?.let {
@@ -85,9 +92,10 @@ internal fun ActivityRow(update: SessionUpdate, onSelect: () -> Unit) {
     }
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(if (session.unread) LauncherColors.SurfaceElevated else LauncherColors.Surface)
+            .background((if (session.unread) LauncherColors.SurfaceElevated else LauncherColors.Surface).copy(alpha = 1f))
+            .semantics { stateDescription = if (session.unread) "Unread" else "Read" }
             .then(if (canOpen) Modifier.clickable(onClick = onSelect) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(start = 12.dp, end = if (trailing == null) 12.dp else 0.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -119,7 +127,8 @@ internal fun ActivityRow(update: SessionUpdate, onSelect: () -> Unit) {
                 if (time != null) Text(time, style = MaterialTheme.typography.labelMedium, color = LauncherColors.TextSecondary)
             }
         }
-        if (canOpen) Icon(
+        if (session.unread) Box(Modifier.size(8.dp).background(LauncherColors.OpenClawCyan, CircleShape))
+        if (trailing != null) trailing() else if (canOpen) Icon(
             Icons.Rounded.ChevronRight, contentDescription = null,
             tint = LauncherColors.TextSecondary, modifier = Modifier.size(16.dp)
         )

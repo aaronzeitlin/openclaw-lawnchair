@@ -359,6 +359,7 @@ fun OpenClawMinusOneScreen(
                                 fullyOpen = fullyOpen,
                                 onReact = runtime::react,
                                 streamingSessionKeys = streamingBySession.keys,
+                                inbox = runtime.inbox,
                                 onRefreshActivity = runtime::refreshActivity,
                                 privateReview = {
                                     val client = remember(config.openClawUrl, config.openClawAuthMode, config.openClawCredential) {
@@ -629,7 +630,7 @@ fun OpenClawRightDeckScreen(
                             val haAccount = runtime.homeAssistant.accountGeneration.collectAsState().value
                             HomeAssistantScreen(
                                 accountGeneration = haAccount,
-                                onSnooze = { alert, quiet -> runtime.homeAlerts.toggle(alert, haAccount, quiet) },
+                                onAlert = { alert, action -> runtime.homeAlerts.applyAction(alert, haAccount, action) },
                                 connection = haConnection,
                                 homeAssistantUrl = config.homeAssistantUrl,
                                 onLivingRoomTvPower = runtime::powerLivingRoomTv,

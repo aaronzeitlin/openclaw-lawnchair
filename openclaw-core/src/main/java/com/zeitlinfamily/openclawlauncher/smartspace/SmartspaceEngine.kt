@@ -72,7 +72,11 @@ class HouseholdGlanceSmartspaceProvider : SmartspaceProvider {
     override fun provide(context: SmartspaceContext): SmartspaceTarget {
         val summary = context.homeSummary
         val parts = buildList {
-            if (summary.lightsOnCount > 0) add("${summary.lightsOnCount} lights on") else add("House secure")
+            when {
+                summary.lightsOnCount > 0 -> add("${summary.lightsOnCount} lights on")
+                summary.dismissed.isNotEmpty() || summary.snoozed.isNotEmpty() -> add("Home")
+                else -> add("House secure")
+            }
             summary.dinnerSummary?.takeIf { it.isNotBlank() }?.let { add(it) }
         }
         return SmartspaceTarget(

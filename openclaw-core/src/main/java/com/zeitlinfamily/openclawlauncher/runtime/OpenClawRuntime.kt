@@ -176,6 +176,9 @@ class OpenClawRuntime private constructor(
 
     private val _activeSessionKey = MutableStateFlow<String?>(null)
     val activeSessionKey: StateFlow<String?> = _activeSessionKey.asStateFlow()
+    internal val inbox = ActivityInbox(scope, openClaw) { row ->
+        if (_selectedAgentId.value == row.agentId) _activeSessionKey.compareAndSet(row.key, null)
+    }
 
     private val _haFilter = MutableStateFlow(HaFilterCategory.FAVORITES)
     val haFilter: StateFlow<HaFilterCategory> = _haFilter.asStateFlow()
