@@ -389,7 +389,7 @@ class SshTerminalManager(
                 if (isActive && connectionGen.get() == myGen) {
                     val exit = channel.exitStatus
                     val detail = when {
-                        exit < 0 -> "SSH connection lost. Retry to open a new shell."
+                        exit < 0 -> "SSH connection lost."
                         exit == 0 && target == TerminalTarget.DESK -> "Detached from desk"
                         exit == 0 -> "Session closed"
                         target == TerminalTarget.DESK -> "Couldn’t start desk. Check tmux on ${creds.host} (exit $exit)."
