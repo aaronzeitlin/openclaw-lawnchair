@@ -20,6 +20,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConnectionRecoveryTest {
+    @Test fun temporaryOutagesHaveShortForegroundRetriesAndBoundedBackgroundWork() {
+        val visible = (0..12).map { SocketRetry.delayMs(it, visible = true) }
+        val background = (0..12).map { SocketRetry.delayMs(it, visible = false) }
+        assertEquals(listOf(1500L, 3000L, 6000L, 12000L, 24000L, 30000L), background.take(6))
+        val retries = visible.runningReduce(Long::plus)
+        for (outageMs in 0L..30000L step 100L) {
+            assertTrue(retries.first { it > outageMs } - outageMs <= 5000)
+        }
+        assertEquals(30000L, visible.last())
+        assertEquals(30000L, background.last())
+    }
+
     @Test fun refreshRetriesTransportAndServerErrorsButStopsAtRejection() = runTest {
         var attempts = 0
         val result = retryTokenRefresh {

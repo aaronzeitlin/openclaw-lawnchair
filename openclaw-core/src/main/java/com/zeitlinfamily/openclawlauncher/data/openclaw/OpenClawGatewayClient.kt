@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.data.openclaw
 
+import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import com.zeitlinfamily.openclawlauncher.smartspace.HomeGlance
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -630,7 +631,7 @@ class OpenClawGatewayClient(
     private fun scheduleReconnect() {
         if (!shouldReconnect) return
         reconnectJob?.cancel()
-        val backoffMs = minOf(30_000L, 1_500L * (1L shl minOf(reconnectAttempt, 4)))
+        val backoffMs = SocketRetry.delayMs(reconnectAttempt)
         reconnectAttempt++
         reconnectJob = scope.launch {
             delay(backoffMs)

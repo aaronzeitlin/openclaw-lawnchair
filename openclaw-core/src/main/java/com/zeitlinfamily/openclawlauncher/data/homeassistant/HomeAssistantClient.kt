@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.data.homeassistant
 
+import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -313,7 +314,7 @@ class HomeAssistantClient(
     private fun scheduleReconnect() {
         if (!shouldReconnect) return
         reconnectJob?.cancel()
-        val backoffMs = minOf(30_000L, 1_500L * (1L shl minOf(reconnectAttempt, 4)))
+        val backoffMs = SocketRetry.delayMs(reconnectAttempt)
         reconnectAttempt++
         reconnectJob = scope.launch {
             delay(backoffMs)

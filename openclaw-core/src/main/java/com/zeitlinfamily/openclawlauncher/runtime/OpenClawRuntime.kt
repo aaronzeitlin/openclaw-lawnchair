@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.runtime
 
 import com.zeitlinfamily.openclawlauncher.data.briefing.morningBriefing
 import com.termux.terminal.TerminalSession
+import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.termux.terminal.TerminalSessionClient
@@ -919,8 +920,18 @@ class OpenClawRuntime private constructor(
         private var instance: OpenClawRuntime? = null
 
         // Called on the main thread. Returning Home must never initialize a dormant runtime.
-        fun onLauncherResumed(afterMs: Long) {
-            instance?.routes?.resumed(afterMs)
+        private var pausedAtMs: Long? = null
+
+        fun onLauncherPaused() {
+            SocketRetry.launcherVisible = false
+            pausedAtMs = android.os.SystemClock.elapsedRealtime()
+        }
+
+        fun onLauncherResumed() {
+            SocketRetry.launcherVisible = true
+            val start = pausedAtMs ?: return
+            pausedAtMs = null
+            instance?.routes?.resumed(android.os.SystemClock.elapsedRealtime() - start)
         }
 
         fun getInstance(context: Context): OpenClawRuntime {
