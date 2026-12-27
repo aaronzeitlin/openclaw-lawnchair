@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.runtime
 
+import com.zeitlinfamily.openclawlauncher.data.briefing.morningBriefing
 import com.termux.terminal.TerminalSession
 import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
@@ -91,6 +92,7 @@ class OpenClawRuntime private constructor(
     val sessions: StateFlow<List<OpenClawSession>> = openClaw.sessions
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = openClaw.messagesBySession
     val glance = openClaw.glance
+    internal val briefing = appContext.morningBriefing(scope)
     val liveReplies = openClaw.streamingBySession
     // Smartspace only needs activity. Keep partial message content inside chat.
     val streamingBySession = liveReplies.map { replies ->

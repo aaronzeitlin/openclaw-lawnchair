@@ -22,10 +22,11 @@ import java.util.Date
 /** Scoped to a launcher Activity. No clipboard, saved-state bundle or intent extras. */
 class DeckHandoff(
     private val runtime: OpenClawRuntime,
-    private val open: (OpenClawDeckTab) -> Unit
+    private val open: (OpenClawDeckTab) -> Unit,
+    private val returnToBriefing: () -> Unit
 ) {
     internal class Transfer(
-        val origin: OpenClawDeckTab,
+        val origin: OpenClawDeckTab?,
         val text: String,
         val agent: String,
         val sessionKey: String?,
@@ -39,17 +40,18 @@ class DeckHandoff(
     internal var pending by mutableStateOf<Transfer?>(null)
         private set
 
-    internal fun ask(origin: OpenClawDeckTab, text: String) {
+    internal fun ask(origin: OpenClawDeckTab?, text: String): Boolean {
         val agent = runtime.config.value.defaultAgentId
         if (runtime.agents.value.none { it.id == agent && !it.isWorker } ||
             runtime.openClawConnection.value.requiresSignIn
         ) {
-            runtime.showBanner("Open your personal OpenClaw chat first")
-            return
+            if (origin != null) runtime.showBanner("Open your personal OpenClaw chat first")
+            return false
         }
         runtime.restoreDraft(agent)
-        begin(origin, text, null)
+        if (!begin(origin, text, null)) return false
         open(OpenClawDeckTab.OPENCLAW)
+        return true
     }
 
     private fun activeShell(): TerminalSession? {
@@ -66,7 +68,7 @@ class DeckHandoff(
             runtime.showBanner("Open a shell in Terminal first")
             return
         }
-        begin(OpenClawDeckTab.OPENCLAW, text, shell)
+        if (!begin(OpenClawDeckTab.OPENCLAW, text, shell)) return
         open(OpenClawDeckTab.TMUX)
     }
 
@@ -91,18 +93,19 @@ class DeckHandoff(
         begin(item.origin, draft, null)
     }
 
-    private fun begin(origin: OpenClawDeckTab, text: String, shell: TerminalSession?) {
+    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?): Boolean {
         val key = runtime.activeSessionKey.value
         val sessionId = runtime.sessions.value.firstOrNull { it.key == key }?.sessionId
         if (key != null && sessionId.isNullOrBlank()) {
             runtime.showBanner("Reopen this conversation first")
-            return
+            return false
         }
         pending = Transfer(
             origin, text, runtime.selectedAgentId.value, key, sessionId,
             runtime.chatIdentity.value, runtime.homeAssistant.accountGeneration.value, shell,
             shell != null && !runtime.showSshTerminal.value && shell.emulator == null
         )
+        return true
     }
 
     internal fun current(transfer: Transfer): Boolean =
@@ -117,7 +120,7 @@ class DeckHandoff(
     internal fun back(): Boolean {
         val item = pending ?: return false
         clear()
-        open(item.origin)
+        if (item.origin == null) returnToBriefing() else open(item.origin)
         return true
     }
 

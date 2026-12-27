@@ -8,6 +8,7 @@ import androidx.annotation.DrawableRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.createBitmap
 import app.lawnchair.gestures.handlers.GestureHandler
+import app.lawnchair.gestures.handlers.MorningBriefingHandler
 import app.lawnchair.gestures.handlers.NoOpGestureHandler
 import app.lawnchair.gestures.handlers.OpenAppDrawerGestureHandler
 import app.lawnchair.gestures.handlers.OpenAppGestureHandler
@@ -105,6 +106,13 @@ sealed class GestureHandlerConfig {
 
         override fun isExternallyInvokable() = true
     }
+
+    @Serializable
+    @SerialName("morningBriefing")
+    data object MorningBriefing : Simple(
+        com.zeitlinfamily.openclawlauncher.core.R.string.morning_briefing_gesture,
+        ::MorningBriefingHandler,
+    )
 
     @Serializable
     @SerialName("openAppSearch")
