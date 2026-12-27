@@ -40,7 +40,11 @@ internal fun FrameLayout.addHomeShortcuts(cards: View) {
     val shortcuts = ComposeView(context).apply {
         isVisible = false
         setContent {
-            HomeShortcuts(OpenClawRuntime.getInstance(context), { context.launcher.showMorningBriefing() }) {
+            HomeShortcuts(
+                OpenClawRuntime.getInstance(context),
+                showBriefing = { context.launcher.showMorningBriefing() },
+                openDesk = { context.launcher.deckHandoff.openDesk() },
+            ) {
                 context.launcher.openOpenClawDeck(it)
             }
         }

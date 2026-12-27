@@ -27,6 +27,7 @@ sealed class GestureHandlerOption(
     data object Recents : Simple(GestureHandlerConfig.Recents)
     data object OpenNotifications : Simple(GestureHandlerConfig.OpenNotifications)
     data object OpenQuickSettings : Simple(GestureHandlerConfig.OpenQuickSettings)
+    data object TmuxDesk : Simple(GestureHandlerConfig.TmuxDesk)
     data object MorningBriefing : Simple(GestureHandlerConfig.MorningBriefing)
     data object OpenAppDrawer : Simple(GestureHandlerConfig.OpenAppDrawer)
     data object OpenAppSearch : Simple(GestureHandlerConfig.OpenAppSearch)

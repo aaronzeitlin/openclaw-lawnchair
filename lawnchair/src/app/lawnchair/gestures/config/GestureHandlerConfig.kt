@@ -7,6 +7,7 @@ import android.graphics.drawable.Icon
 import androidx.annotation.DrawableRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.createBitmap
+import app.lawnchair.gestures.handlers.DeskGestureHandler
 import app.lawnchair.gestures.handlers.GestureHandler
 import app.lawnchair.gestures.handlers.MorningBriefingHandler
 import app.lawnchair.gestures.handlers.NoOpGestureHandler
@@ -106,6 +107,13 @@ sealed class GestureHandlerConfig {
 
         override fun isExternallyInvokable() = true
     }
+
+    @Serializable
+    @SerialName("tmuxDesk")
+    data object TmuxDesk : Simple(
+        com.zeitlinfamily.openclawlauncher.core.R.string.tmux_desk_gesture,
+        ::DeskGestureHandler,
+    )
 
     @Serializable
     @SerialName("morningBriefing")

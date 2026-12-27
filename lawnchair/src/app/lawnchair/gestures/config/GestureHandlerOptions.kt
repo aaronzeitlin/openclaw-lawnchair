@@ -15,7 +15,7 @@ val gestureHandlerOptions = listOf(
     GestureHandlerOption.OpenSearch,
     GestureHandlerOption.OpenApp,
     GestureHandlerOption.OpenAssistant,
-) + if (BuildConfig.FLAVOR_channel == "openclaw") listOf(GestureHandlerOption.MorningBriefing) else emptyList()
+) + if (BuildConfig.FLAVOR_channel == "openclaw") listOf(GestureHandlerOption.MorningBriefing, GestureHandlerOption.TmuxDesk) else emptyList()
 
 private val optionsDisabledInDeckLayout = setOf(
     GestureHandlerOption.OpenAppDrawer,

@@ -539,7 +539,7 @@ fun OpenClawSettingsContent(
                                         supportingText = {
                                             Text(
                                                 if (shortcutInvalid) "Enter a hostname-style name without a port."
-                                                else "Type this name in Terminal to use the SSH Host above."
+                                                else "Type this name in Terminal for the host above. Hold Terminal on Home to open its tmux desk."
                                             )
                                         },
                                         singleLine = true,

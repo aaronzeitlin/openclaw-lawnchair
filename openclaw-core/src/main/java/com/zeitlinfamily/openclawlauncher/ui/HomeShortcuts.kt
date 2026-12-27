@@ -1,6 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,14 +45,14 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 /** Page zero surfaces counts only. Commands, private chats and camera content stay in their panels. */
 @Composable
-fun HomeShortcuts(runtime: OpenClawRuntime, showBriefing: () -> Unit, open: (OpenClawDeckTab) -> Unit) {
+fun HomeShortcuts(runtime: OpenClawRuntime, showBriefing: () -> Unit, openDesk: () -> Unit, open: (OpenClawDeckTab) -> Unit) {
     BoxWithConstraints {
-        HomeShortcutRow(runtime, showBriefing.takeIf { maxWidth >= 190.dp }, open)
+        HomeShortcutRow(runtime, showBriefing.takeIf { maxWidth >= 190.dp }, openDesk, open)
     }
 }
 
 @Composable
-private fun HomeShortcutRow(runtime: OpenClawRuntime, showBriefing: (() -> Unit)?, open: (OpenClawDeckTab) -> Unit) {
+private fun HomeShortcutRow(runtime: OpenClawRuntime, showBriefing: (() -> Unit)?, openDesk: () -> Unit, open: (OpenClawDeckTab) -> Unit) {
     val approvals by runtime.pendingApprovals.collectAsState()
     val sessions by runtime.sessions.collectAsState()
     val home by runtime.haSummary.collectAsState()
@@ -95,6 +96,7 @@ private fun HomeShortcutRow(runtime: OpenClawRuntime, showBriefing: (() -> Unit)
             Icons.Rounded.Terminal,
             if (ssh?.status == TerminalConnectionStatus.CONNECTED) "Resume SSH terminal" else "Terminal",
             LauncherColors.WarmAmber,
+            onLongClick = openDesk,
             status = when {
                 ssh?.untrustedHostKey != null -> "Verify SSH host"
                 ssh?.status == TerminalConnectionStatus.CONNECTING -> "Connecting to SSH"
@@ -128,13 +130,19 @@ private fun Shortcut(
     count: Int = 0,
     attention: Boolean = false,
     status: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val text = HomeShortcutLayout.badgeText(count)
     Box(Modifier.size(HomeShortcutLayout.targetSize)) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier.matchParentSize().semantics {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.matchParentSize().combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = if (onLongClick == null) null else "Open tmux desk",
+                onLongClick = onLongClick,
+                onClick = onClick
+            ).semantics {
                 contentDescription = label
                 if (status != null) stateDescription = status
             }

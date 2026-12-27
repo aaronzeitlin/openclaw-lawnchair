@@ -35,6 +35,7 @@ import kotlin.math.abs
 internal enum class ShellPrompt(val label: String) {
     TRUST("Trust this host (yes/no)? "),
     DISCONNECT("Disconnect SSH (yes/no)? "),
+    DESK("Resume desk [r] or Enter for local shell: "),
     RECOVER("Retry [r], edit [e], or Enter for local shell: "),
     RESTART("Press Enter for a new shell: ");
 
@@ -44,9 +45,9 @@ internal enum class ShellPrompt(val label: String) {
             "no" -> ShellReply.CANCEL
             else -> null
         }
-        RECOVER -> when (text.lowercase()) {
+        DESK, RECOVER -> when (text.lowercase()) {
             "r", "retry" -> ShellReply.RETRY
-            "e", "edit" -> ShellReply.EDIT
+            "e", "edit" -> if (this == DESK) null else ShellReply.EDIT
             "" -> ShellReply.CANCEL
             else -> null
         }

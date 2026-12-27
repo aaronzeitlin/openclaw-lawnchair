@@ -74,6 +74,7 @@ class LawnchairShortcutActivity : ComponentActivity() {
                             @Suppress("DEPRECATION")
                             val resultReceiver = intent.getParcelableExtra<ResultReceiver>(EXTRA_RESULT_RECEIVER)
                             CreateActionsScreen(
+                                forIconGesture = resultReceiver != null,
                                 onSelect = {
                                     if (resultReceiver != null) {
                                         val bundle = Bundle().apply {

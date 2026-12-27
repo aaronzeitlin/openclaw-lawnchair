@@ -136,7 +136,7 @@ internal fun TmuxScreen(
         confirmDisconnect -> ShellPrompt.DISCONNECT
         isRunning -> null
         onTrustHost != null -> ShellPrompt.TRUST
-        onRetrySsh != null -> ShellPrompt.RECOVER
+        onRetrySsh != null -> if (onEditSsh == null) ShellPrompt.DESK else ShellPrompt.RECOVER
         onRestartSession != null -> ShellPrompt.RESTART
         else -> null
     }
@@ -539,7 +539,7 @@ internal fun TmuxScreen(
                                         ShellPrompt.TRUST -> onTrustHost?.invoke()
                                         ShellPrompt.DISCONNECT -> onSwitchTerminal?.invoke()
                                         ShellPrompt.RESTART -> onRestartSession?.invoke()
-                                        ShellPrompt.RECOVER -> Unit
+                                        ShellPrompt.DESK, ShellPrompt.RECOVER -> Unit
                                     }
                                 }
                             }
@@ -649,7 +649,8 @@ private fun SshPasswordPrompt(
 
     Box(modifier.fillMaxWidth().background(Color.Black).verticalScroll(rememberScrollState())) {
         // The cursor stays put, even during selection or paste. Never draw the editor.
-        Text("${destination.user}@${destination.host}'s password: █", style = style)
+        val prefix = if (destination.desk) "tmux · desk\n" else ""
+        Text("$prefix${destination.user}@${destination.host}'s password: █", style = style)
         BasicSecureTextField(
             state = password,
             modifier = Modifier

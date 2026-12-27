@@ -124,7 +124,20 @@ class DeckHandoff(
         return true
     }
 
+    internal var deskRequested by mutableStateOf(false)
+        private set
+
+    fun openDesk() {
+        deskRequested = true
+        open(OpenClawDeckTab.TMUX)
+    }
+
+    internal fun consumeDeskRequest() {
+        deskRequested = false
+    }
+
     fun onHidden(chat: Boolean) {
+        if (!chat) consumeDeskRequest()
         val target = pending ?: return
         if (chat == (target.terminal == null)) clear()
     }

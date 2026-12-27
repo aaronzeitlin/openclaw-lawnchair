@@ -84,7 +84,30 @@ internal fun resolveSshShortcut(host: String, alias: String, configuredHost: Str
         host
     }
 
-internal data class SshDestination(val command: String, val host: String, val user: String)
+internal data class SshDestination(
+    val command: String,
+    val host: String,
+    val user: String,
+    val desk: Boolean = false
+)
+
+// The saved host is already the destination. Never resolve it through another alias on retry.
+internal fun deskDestination(user: String, host: String): SshDestination? {
+    if (!isValidSshCommandHost(host)) return null
+    return parseSshDestination("ssh $user@$host", "", "", "")
+        ?.takeIf { it.user == user && it.host == host }
+        ?.copy(desk = true)
+}
+
+internal enum class DeskAction { START, RESUME, KEEP_SHELL, VERIFY_HOST }
+
+internal fun deskAction(connection: TerminalConnectionState?): DeskAction = when {
+    connection == null -> DeskAction.START
+    connection.untrustedHostKey != null || connection.hostKeyMismatchHost != null -> DeskAction.VERIFY_HOST
+    connection.status == TerminalConnectionStatus.CONNECTING || connection.status == TerminalConnectionStatus.CONNECTED ->
+        if (connection.target == TerminalTarget.DESK) DeskAction.RESUME else DeskAction.KEEP_SHELL
+    else -> DeskAction.START
+}
 
 internal fun parseSshDestination(
     command: String,

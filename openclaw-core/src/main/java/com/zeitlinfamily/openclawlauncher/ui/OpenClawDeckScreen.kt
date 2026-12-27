@@ -2,6 +2,10 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import com.zeitlinfamily.openclawlauncher.data.tmux.parseSshDestination
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshDestination
+import com.zeitlinfamily.openclawlauncher.data.tmux.deskAction
+import com.zeitlinfamily.openclawlauncher.data.tmux.deskDestination
+import com.zeitlinfamily.openclawlauncher.data.tmux.DeskAction
+import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalTarget
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalConnectionStatus
@@ -455,6 +459,36 @@ fun OpenClawRightDeckScreen(
         if (!terminalActive) sshPrompt = null
     }
 
+    LaunchedEffect(handoff.deskRequested, terminalActive) {
+        if (!handoff.deskRequested || !terminalActive) return@LaunchedEffect
+        fun currentConnection() = if (runtime.showSshTerminal.value) runtime.sshTerminal?.connectionState?.value else null
+        val destination = if (deskAction(currentConnection()) == DeskAction.START) {
+            try {
+                runtime.configRepository.savedDeskDestination()
+            } catch (_: java.io.IOException) {
+                null
+            }
+        } else null
+        if (!handoff.deskRequested) return@LaunchedEffect
+        handoff.consumeDeskRequest()
+        if (sshPrompt != null || handoff.pending != null || runtime.activeDeckTab.value != OpenClawDeckTab.TMUX) return@LaunchedEffect
+        val existing = currentConnection()
+        when (deskAction(existing)) {
+            DeskAction.RESUME -> Unit
+            DeskAction.KEEP_SHELL -> runtime.showBanner("Your SSH shell is still open. Disconnect it before opening desk.")
+            DeskAction.VERIFY_HOST -> runtime.showBanner("Check the SSH host before opening desk.")
+            DeskAction.START -> {
+                if (destination == null) {
+                    runtime.showBanner("Check SSH Host and SSH Username in settings.")
+                } else {
+                    if (existing != null) runtime.returnToLocalShell()
+                    sshCommand = destination.command
+                    sshPrompt = destination
+                }
+            }
+        }
+    }
+
     val haSignedOut = !config.demoMode && haConnection.requiresSignIn
     DeckBackHandler(backDispatcher) {
         when {
@@ -641,7 +675,14 @@ fun OpenClawRightDeckScreen(
                             }
                             val retry = {
                                 returnToShell()
-                                requestSsh(sshCommand)
+                                if (connection?.target == TerminalTarget.DESK) {
+                                    // The retry goes to the exact destination shown for this connection.
+                                    val user = connection.hostLabel.substringBefore('@')
+                                    val host = connection.hostLabel.substringAfter('@')
+                                    sshPrompt = deskDestination(user, host)
+                                } else {
+                                    requestSsh(sshCommand)
+                                }
                             }
                             TmuxScreen(
                                 backDispatcher = backDispatcher,
@@ -668,7 +709,7 @@ fun OpenClawRightDeckScreen(
                                     val destination = sshPrompt
                                     if (destination != null && terminalActive && canAcceptShellRequest() && ssh == null) {
                                         sshPrompt = null
-                                        runtime.connectTerminalSsh(destination.command, destination.host, destination.user, password)
+                                        runtime.connectTerminalSsh(destination, password)
                                     }
                                 },
                                 terminalDetail = hostKey?.let {
@@ -688,7 +729,7 @@ fun OpenClawRightDeckScreen(
                                     (connection.status == TerminalConnectionStatus.ERROR ||
                                         connection.status == TerminalConnectionStatus.DISCONNECTED)
                                 ) retry else null,
-                                onEditSsh = if (ssh == null) null else {
+                                onEditSsh = if (ssh == null || connection?.target == TerminalTarget.DESK) null else {
                                     {
                                         returnToShell()
                                         runtime.sendTerminalBytes(sshCommand.toByteArray(Charsets.UTF_8))
