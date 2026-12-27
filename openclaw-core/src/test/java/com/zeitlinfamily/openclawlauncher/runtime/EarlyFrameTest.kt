@@ -7,10 +7,14 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
@@ -21,7 +25,7 @@ import org.junit.Test
 class EarlyFrameTest {
     // A fast peer can deliver its first frame on OkHttp's reader before newWebSocket returns.
     // Let the callback enter first, then release the factory even when the callback waits for publication.
-    private class EarlyFrame(private val frame: String) : WebSocket.Factory {
+    private class EarlyFrame(private val frame: String?, private val open: Boolean = false) : WebSocket.Factory {
         val replies = ConcurrentLinkedQueue<String>()
         private lateinit var reader: Thread
 
@@ -40,16 +44,43 @@ class EarlyFrameTest {
             val entering = CountDownLatch(1)
             reader = thread(isDaemon = true) {
                 entering.countDown()
-                listener.onMessage(socket, frame)
+                if (open) {
+                    val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                        .code(101).message("Switching Protocols").build()
+                    listener.onOpen(socket, response)
+                }
+                if (frame != null) listener.onMessage(socket, frame)
             }
             assertTrue(entering.await(5, TimeUnit.SECONDS))
             reader.join(200)
             return socket
         }
 
-        fun verify(reply: String) {
+        fun awaitReader() {
             reader.join(5000)
+            assertTrue(!reader.isAlive)
+        }
+
+        fun verify(reply: String) {
+            awaitReader()
             assertEquals(listOf(reply), replies.toList())
+        }
+    }
+
+    @Test fun slowGatewayAndLegacyGatewayEachReceiveOneConnect() = runTest {
+        val challenge = """{"type":"event","event":"connect.challenge","payload":{}}"""
+        for (frame in listOf(challenge, null)) {
+            val early = EarlyFrame(frame, open = true)
+            val client = OpenClawGatewayClient(early, this)
+            try {
+                client.connect("ws://localhost/", OpenClawAuthMode.NONE, "")
+                early.awaitReader()
+                assertEquals(if (frame == null) 0 else 1, early.replies.size)
+                delay(2000)
+                early.verify("connect")
+            } finally {
+                client.disconnect(clearState = true)
+            }
         }
     }
 

@@ -469,6 +469,10 @@ class OpenClawGatewayClient(
         }
 
         socket = httpClient.newWebSocket(requestBuilder.build(), object : WebSocketListener() {
+            // Per socket, guarded by the client lock. A slow reply to a challenge is
+            // different from a legacy server which never sent a challenge.
+            private var challenged = false
+
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(this@OpenClawGatewayClient) {
                     if (socket !== webSocket) return
@@ -476,8 +480,10 @@ class OpenClawGatewayClient(
                 // Wait for connect.challenge; some older gateways accept immediate connect if no challenge arrives.
                 scope.launch {
                     delay(1200)
-                    if (_connectionState.value.status == GatewayConnectionStatus.CONNECTING && socket === webSocket) {
-                        sendConnectFrame(webSocket, nonce = null)
+                    synchronized(this@OpenClawGatewayClient) {
+                        if (!challenged && socket === webSocket && _connectionState.value.status == GatewayConnectionStatus.CONNECTING) {
+                            sendConnectFrame(webSocket, nonce = null)
+                        }
                     }
                 }
             }
@@ -488,6 +494,7 @@ class OpenClawGatewayClient(
                 val frame = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 synchronized(this@OpenClawGatewayClient) {
                     if (socket !== webSocket) return
+                    if (frame["event"]?.jsonPrimitive?.contentOrNull == "connect.challenge") challenged = true
                     handleIncomingFrame(webSocket, frame)
                 }
             }
