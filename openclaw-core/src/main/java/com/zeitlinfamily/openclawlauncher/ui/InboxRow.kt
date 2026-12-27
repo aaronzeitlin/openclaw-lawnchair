@@ -1,10 +1,13 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Unarchive
@@ -24,10 +27,36 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun InboxActions(
     archive: Boolean, enabled: Boolean, busy: Boolean, unread: Int, filtered: Boolean,
-    notice: String?, switch: () -> Unit, read: () -> Unit
+    notice: String?, switch: () -> Unit, read: () -> Unit,
+    selection: ActivitySelection, clear: () -> Unit, archiveSelected: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().background(LauncherColors.SolidObsidian)) {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (selection.ids.isNotEmpty()) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = clear) {
+                        Icon(Icons.Rounded.Close, "Clear selection", tint = LauncherColors.TextPrimary)
+                    }
+                    Text(
+                        "${selection.ids.size} selected", color = LauncherColors.TextPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
+                Row {
+                    TextButton(onClick = read, enabled = enabled && selection.unread.isNotEmpty()) { Text("Mark read") }
+                    TextButton(onClick = archiveSelected, enabled = enabled && selection.archivable.isNotEmpty()) {
+                        Text("Archive")
+                    }
+                }
+            }
+            if (selection.archivable.isEmpty()) {
+                Text(
+                    "Deselect live or worktree sessions to archive.",
+                    style = MaterialTheme.typography.bodySmall, color = LauncherColors.TextSecondary
+                )
+            }
+        } else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = switch, enabled = !busy) {
                 Icon(if (archive) Icons.Rounded.Inbox else Icons.Rounded.Archive, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -53,26 +82,33 @@ internal fun InboxActions(
 
 @Composable
 internal fun InboxRow(
-    update: SessionUpdate, archive: Boolean, enabled: Boolean, onSelect: () -> Unit, act: (InboxAction) -> Unit
+    update: SessionUpdate, archive: Boolean, enabled: Boolean, checked: Boolean?,
+    toggle: () -> Unit, onSelect: () -> Unit, act: (InboxAction) -> Unit
 ) {
     val row = update.session
     val read = if (row.unread) InboxAction.READ else InboxAction.UNREAD
     val move = if (archive) InboxAction.RESTORE else InboxAction.ARCHIVE
-    val canMove = !update.streaming && !row.hasWorktree
+    val canMove = update.canMove
     val editable = enabled && row.sessionId.isNotBlank()
+    val swipe = editable && checked == null
     val scope = rememberCoroutineScope()
     val state = remember(row.key, row.sessionId, archive, row.unread) {
         SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled) { it * 0.38f }
     }
+    // With swiping disabled, a horizontal drag ending inside a wide row
+    // can otherwise count as a tap and add an unintended batch target.
+    val blockSwipe = if (checked == null) Modifier else Modifier.pointerInput(Unit) {
+        detectHorizontalDragGestures { change, _ -> change.consume() }
+    }
     SwipeToDismissBox(
         state = state,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(blockSwipe),
         enableDismissFromStartToEnd = !archive,
         enableDismissFromEndToStart = canMove,
-        gesturesEnabled = editable,
+        gesturesEnabled = swipe,
         onDismiss = { direction ->
             scope.launch { state.reset() }
-            if (editable) when (direction) {
+            if (swipe) when (direction) {
                 SwipeToDismissBoxValue.StartToEnd -> if (!archive) act(read)
                 SwipeToDismissBoxValue.EndToStart -> if (canMove) act(move)
                 SwipeToDismissBoxValue.Settled -> Unit
@@ -91,8 +127,12 @@ internal fun InboxRow(
             }
         }
     ) {
-        ActivityRow(update, archived = archive, trailing = {
-            if (archive) {
+        ActivityRow(update, archived = archive, checked = checked, toggle = toggle.takeIf { editable && !archive }, trailing = {
+            if (checked != null) {
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Checkbox(checked = checked, enabled = editable, onCheckedChange = null)
+                }
+            } else if (archive) {
                 IconButton(onClick = { act(move) }, enabled = editable && canMove) {
                     Icon(Icons.Rounded.Unarchive, "Restore", tint = LauncherColors.HomeEmerald)
                 }
@@ -103,6 +143,10 @@ internal fun InboxRow(
                         Icon(Icons.Rounded.MoreVert, "Activity options", tint = LauncherColors.TextSecondary)
                     }
                     DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Select") }, enabled = editable,
+                            onClick = { show = false; toggle() }
+                        )
                         for (action in listOf(read, move)) {
                             DropdownMenuItem(
                                 text = { Text(action.title) },

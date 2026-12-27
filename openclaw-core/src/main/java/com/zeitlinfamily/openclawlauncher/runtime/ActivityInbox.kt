@@ -21,23 +21,29 @@ internal class ActivityInbox(
 
     // Snapshot the visible selection once. Never carry the remainder of a bulk
     // action over to a new connection or a different account.
-    fun change(rows: List<OpenClawSession>, action: InboxAction, done: (String) -> Unit) {
+    fun change(
+        rows: List<OpenClawSession>, action: InboxAction,
+        onRemaining: (List<OpenClawSession>) -> Unit = {},
+        done: (String) -> Unit
+    ) {
         if (rows.isEmpty() || !working.compareAndSet(false, true)) return
         val feed = client.connectionState.value.feedId
         scope.launch {
-            var changed = 0
+            val completed = mutableSetOf<String>()
             try {
                 for (row in rows.distinctBy { it.key }) {
                     if (client.connectionState.value.feedId != feed) break
                     if (client.changeInbox(row, action)) {
                         if (action == InboxAction.ARCHIVE) onArchive(row)
-                        changed++
+                        completed.add(row.key)
                     }
                 }
+                onRemaining(rows.filterNot { it.key in completed })
+                val changed = completed.size
                 done(when {
                     changed == 0 -> "Couldn’t update. Check your connection and chat access."
                     changed < rows.size -> "Updated $changed of ${rows.size}. Check the remaining items."
-                    action == InboxAction.ARCHIVE -> "Moved to Archived"
+                    action == InboxAction.ARCHIVE -> if (changed == 1) "Moved to Archived" else "Archived $changed"
                     action == InboxAction.RESTORE -> "Restored to inbox"
                     action == InboxAction.UNREAD -> "Marked unread"
                     changed == 1 -> "Marked read"

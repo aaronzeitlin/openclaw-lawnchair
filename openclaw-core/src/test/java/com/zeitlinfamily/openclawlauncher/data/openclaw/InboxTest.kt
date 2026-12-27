@@ -69,6 +69,25 @@ class InboxTest {
         client.disconnect(clearState = true)
     }
 
+    @Test fun partialArchiveKeepsOnlyFailedTargetsForRetry() = runBlocking {
+        val client = OpenClawGatewayClient()
+        client.enableDemoMode()
+        val inbox = ActivityInbox(this, client) {}
+        val before = client.sessions.value
+        val (first, second, third) = before
+        val stale = second.copy(sessionId = "stale")
+        val done = CompletableDeferred<String>()
+        var remaining = emptyList<OpenClawSession>()
+        inbox.change(listOf(first, stale, third), InboxAction.ARCHIVE, onRemaining = { remaining = it }) {
+            done.complete(it)
+        }
+        assertTrue(withTimeout(3000) { done.await() }.startsWith("Updated 2 of 3"))
+        assertEquals(listOf(stale), remaining)
+        assertEquals(setOf(first.copy(pinned = false), third), client.archived.value.toSet())
+        assertEquals(before - first - third, client.sessions.value)
+        client.disconnect(clearState = true)
+    }
+
     @Test fun nativeArchiveReadbackFailureAndSignOutAreIsolated() = runBlocking {
         val calls = CopyOnWriteArrayList<String>()
         val client = OpenClawGatewayClient()

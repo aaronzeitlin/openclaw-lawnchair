@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -137,9 +138,21 @@ internal fun AgentSheetContent(
     onResolveApproval: (ExecApprovalRequest, ExecApprovalDecision) -> Unit
 ) {
     val connected = connection.status == GatewayConnectionStatus.CONNECTED && !connection.syncingSessions
+    var selected by remember(sheet, connection.feedId, connected) { mutableStateOf(emptySet<ActivityId>()) }
+    // The modal owns Back in a separate window. Consume its first hide
+    // request to leave selection without losing the search or scroll position.
+    val clearSelection by androidx.compose.runtime.rememberUpdatedState {
+        if (selected.isEmpty()) false else {
+            selected = emptySet()
+            true
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || !clearSelection() }
+        ),
         containerColor = LauncherColors.SolidObsidian,
         // The sheet has its own window and an always-dark surface.
         properties = ModalBottomSheetProperties(
@@ -172,7 +185,19 @@ internal fun AgentSheetContent(
             buildAgentPanel(agents, stored.map { it.forDisplay(emptyList()) }, emptySet()).activity
         }
         val groups = feed.activityGroups(filter, query)
-        val unread = groups.flatMap { it.second }.map { it.session }.filter { it.unread }
+        val visible = groups.flatMap { it.second }
+        val unread = visible.map { it.session }.filter { it.unread }
+        val selection = ActivitySelection(visible, selected)
+        LaunchedEffect(selection.ids, selected) {
+            if (selection.ids != selected) selected = selection.ids
+        }
+        val focus = LocalFocusManager.current
+        fun applySelection(action: InboxAction) {
+            val targets = if (action == InboxAction.READ) selection.unread else selection.archivable
+            inbox.change(targets, action, onRemaining = { remaining ->
+                selected = selected.intersect(remaining.map { it.activityId }.toSet())
+            }) { notice = it }
+        }
         val enabled = connected && !busy && !loading && !archiveFailed
         val listState = key(filter, archive) { rememberLazyListState() }
         LazyColumn(
@@ -227,17 +252,22 @@ internal fun AgentSheetContent(
                             filter = ActivityFilter.ALL
                             notice = null
                         },
-                        read = { inbox.change(unread, InboxAction.READ) { notice = it } }
+                        read = {
+                            if (selection.ids.isNotEmpty()) applySelection(InboxAction.READ)
+                            else inbox.change(unread, InboxAction.READ) { notice = it }
+                        },
+                        selection = selection,
+                        clear = { selected = emptySet() },
+                        archiveSelected = { applySelection(InboxAction.ARCHIVE) }
                     )
                 }
                 if (archiveFailed) item {
                     androidx.compose.material3.TextButton(onClick = { reload++ }) { Text("Couldn’t load archive · Retry") }
                 }
                 item(key = "activitySearch") {
-                    val focus = LocalFocusManager.current
                     OutlinedTextField(
                         value = query,
-                        onValueChange = { query = it },
+                        onValueChange = { selected = emptySet(); query = it },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         placeholder = {
@@ -246,7 +276,7 @@ internal fun AgentSheetContent(
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) {
+                                IconButton(onClick = { selected = emptySet(); query = "" }) {
                                     Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
                                 }
                             }
@@ -257,6 +287,7 @@ internal fun AgentSheetContent(
                     )
                     ActivityFilters(filter) {
                         focus.clearFocus()
+                        if (filter != it) selected = emptySet()
                         filter = it
                     }
                 }
@@ -270,7 +301,17 @@ internal fun AgentSheetContent(
                 groups.forEach { (title, group) ->
                     item { PanelHeading(if (title == "Recent") title else "$title · ${group.size}") }
                     items(group, key = { "session:${it.session.key}" }) { update ->
-                        InboxRow(update, archive, enabled, onSelect = { onSelectSession(update.session) }) { action ->
+                        val id = update.session.activityId
+                        InboxRow(
+                            update, archive, enabled,
+                            checked = if (selection.ids.isEmpty()) null else id in selection.ids,
+                            toggle = {
+                                focus.clearFocus()
+                                notice = null
+                                selected = if (id in selected) selected - id else selected + id
+                            },
+                            onSelect = { onSelectSession(update.session) }
+                        ) { action ->
                             inbox.change(listOf(update.session), action) { notice = it }
                         }
                     }

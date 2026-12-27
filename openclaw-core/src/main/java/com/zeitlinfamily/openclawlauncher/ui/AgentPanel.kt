@@ -89,3 +89,18 @@ internal fun List<SessionUpdate>.activityGroups(
     val (unread, recent) = remaining.partition { it.session.unread }
     return listOf("Live now" to live, "Unread" to unread, "Recent" to recent).filter { it.second.isNotEmpty() }
 }
+
+// A gateway can reuse a session key after a reset. Keep the identity, not its
+// position, preview or unread state, when the activity list changes.
+internal data class ActivityId(val key: String, val sessionId: String, val agentId: String)
+
+internal val OpenClawSession.activityId get() = ActivityId(key, sessionId, agentId)
+internal val SessionUpdate.canMove get() = !streaming && !session.hasWorktree
+
+internal class ActivitySelection(visible: List<SessionUpdate>, requested: Set<ActivityId>) {
+    private val rows = visible.filter { it.session.sessionId.isNotBlank() && it.session.activityId in requested }
+    val ids = rows.mapTo(mutableSetOf()) { it.session.activityId }
+    val unread = rows.map { it.session }.filter { it.unread }
+    // Never silently archive a subset when a chat goes live during selection.
+    val archivable = if (rows.all { it.canMove }) rows.map { it.session } else emptyList()
+}
