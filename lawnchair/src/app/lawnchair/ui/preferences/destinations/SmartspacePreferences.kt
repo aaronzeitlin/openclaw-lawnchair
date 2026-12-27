@@ -137,6 +137,13 @@ private fun LawnchairSmartspaceSettings(
                         SwitchPreference(
                             adapter = it.enabledPref.getAdapter(),
                             label = stringResource(id = it.providerName),
+                            description = if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw" &&
+                                it.providerName == R.string.smartspace_now_playing
+                            ) {
+                                "Tap the track on Home for Spotify controls. Requires notification dots and notification access."
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
