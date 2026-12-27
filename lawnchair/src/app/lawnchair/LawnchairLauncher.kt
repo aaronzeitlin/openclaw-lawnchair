@@ -510,8 +510,19 @@ class LawnchairLauncher : QuickstepLauncher() {
         return ActivityOptionsWrapper(options, callback)
     }
 
+    private var pausedAtMs: Long? = null
+
+    override fun onPause() {
+        pausedAtMs = android.os.SystemClock.elapsedRealtime()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        pausedAtMs?.let {
+            pausedAtMs = null
+            OpenClawRuntime.onLauncherResumed(android.os.SystemClock.elapsedRealtime() - it)
+        }
         restartIfPending()
         refreshPredictionContainersFromModel()
 

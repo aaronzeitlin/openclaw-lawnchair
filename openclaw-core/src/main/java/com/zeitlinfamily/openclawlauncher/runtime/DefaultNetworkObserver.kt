@@ -14,12 +14,10 @@ import kotlinx.coroutines.launch
 /** One process-wide callback. Transport changes also cover a VPN keeping its network ID. */
 internal fun CoroutineScope.observeDefaultNetwork(
     context: Context,
-    invalidate: () -> Unit,
-    verify: suspend CoroutineScope.() -> Unit
+    changes: RouteChanges<Network>
 ) {
     if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) return
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
-    val changes = RouteChanges<Network>(this, invalidate, verify)
     val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             launch { changes.available(network) }
@@ -62,8 +60,19 @@ internal class RouteChanges<N : Any>(
     private var route: Route? = null
     private var check: Job? = null
 
+    // A suspended phone can miss events even when the VPN and Wi-Fi keep their IDs.
+    // Ignore short app switches. Reuse a pending handover check and wait out a known loss.
+    private var offline = false
+
+    fun resumed(afterMs: Long) {
+        if (afterMs < 15_000L || offline || check?.isActive == true) return
+        invalidate()
+        check = scope.launch { verify() }
+    }
+
     fun available(network: N) {
         if (current == network) return
+        offline = false
         current = network
         route = null
         changed()
@@ -71,6 +80,7 @@ internal class RouteChanges<N : Any>(
 
     fun lost(network: N) {
         if (current != network) return
+        offline = true
         current = null
         route = null
         changed()

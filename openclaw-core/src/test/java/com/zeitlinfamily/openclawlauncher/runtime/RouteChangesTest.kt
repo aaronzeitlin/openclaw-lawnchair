@@ -28,6 +28,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteChangesTest {
+    @Test fun wakingOnTheSameNetworkChecksOnceAndRespectsLossAndPendingHandovers() = runTest {
+        var checks = 0
+        var invalidations = 0
+        val routes = RouteChanges<Int>(this, { invalidations++ }) {
+            checks++
+            delay(200)
+        }
+        routes.available(1)
+        routes.resumed(30_000)
+        delay(800)
+        assertEquals(1, checks)
+        routes.resumed(5_000)
+        assertEquals(1, invalidations)
+        routes.resumed(30_000)
+        routes.resumed(30_000)
+        assertEquals(2, invalidations)
+        delay(250)
+        assertEquals(2, checks)
+        routes.lost(1)
+        routes.resumed(60_000)
+        delay(30_000)
+        assertEquals(2, checks)
+        routes.available(2)
+        delay(800)
+        assertEquals(3, checks)
+    }
+
     @Test fun changesAreCoalescedAndLossCancelsInFlightVerification() = runTest {
         var stale = false
         var starts = 0
@@ -375,6 +402,49 @@ class RouteChangesTest {
                     client.sessions.first { it.singleOrNull()?.key == "updated" }
                     assertEquals(GatewayConnectionStatus.CONNECTED, client.connectionState.value.status)
                     assertEquals(2, server.requestCount)
+                }
+            } finally {
+                client.disconnect(clearState = true)
+            }
+        }
+    }
+
+    @Test fun routeRecoveryRereadsReactionsWithoutReplayingWrites() = runBlocking {
+        val client = OpenClawGatewayClient()
+        val calls = ConcurrentLinkedQueue<String>()
+        MockWebServer().use { server ->
+            lateinit var peer: WebSocket
+            server.enqueue(socket(opened = { peer = it }) { method ->
+                calls.add(method)
+                when (method) {
+                    "sessions.list" -> """{"sessions":[{"key":"thread","sessionId":"id"}]}"""
+                    "chat.history" -> """{"messages":[]}"""
+                    "session.reactions.list" -> {
+                        if (calls.count { it == method } == 1) {
+                            """{"sessionId":"id","reactions":{"removed":[{"emoji":"👍","count":1}]}}"""
+                        } else {
+                            // The push is newer than the snapshot being read.
+                            peer.send("""{"type":"event","event":"session.reaction","payload":{"sessionKey":"thread","sessionId":"id","messageId":"live","reactions":[{"emoji":"🔥","count":1}]}}""")
+                            """{"sessionId":"id","reactions":{"added":[{"emoji":"👍","count":1}],"live":[]}}"""
+                        }
+                    }
+                    else -> "{}"
+                }
+            })
+            server.start()
+            try {
+                withTimeout(6000) {
+                    client.connect(server.url("/").toString(), OpenClawAuthMode.NONE, "")
+                    client.sessions.first { it.isNotEmpty() }
+                    val watching = launch { client.observeConversation("thread", "id") }
+                    client.reactions.first { "removed" in it }
+                    client.markRouteUncertain()
+                    client.checkRoute()
+                    val refreshed = client.reactions.first { it.keys == setOf("added", "live") }
+                    assertEquals("🔥", refreshed.getValue("live").single().emoji)
+                    assertEquals(1, calls.count { it == "sessions.messages.subscribe" })
+                    assertEquals(0, calls.count { it == "session.reactions.set" })
+                    watching.cancelAndJoin()
                 }
             } finally {
                 client.disconnect(clearState = true)

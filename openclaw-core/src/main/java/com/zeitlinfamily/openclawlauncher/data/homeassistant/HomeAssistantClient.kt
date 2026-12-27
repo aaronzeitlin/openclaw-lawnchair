@@ -252,6 +252,25 @@ class HomeAssistantClient(
                 }
             }
         })
+        // A peer can answer WebSocket pings indefinitely without completing startup.
+        // A handshake and a backoff are mutually exclusive, so share the retry job.
+        val opening = socket
+        reconnectJob = scope.launch {
+            delay(20_000)
+            synchronized(this@HomeAssistantClient) {
+                if (!isActive || !shouldReconnect || socket !== opening ||
+                    _connectionState.value.status != HaConnectionStatus.CONNECTING
+                ) return@launch
+                socket = null
+                opening?.cancel()
+                failPending("Connection timed out")
+                _connectionState.value = HaConnectionState(
+                    status = HaConnectionStatus.DISCONNECTED,
+                    detail = "Reconnecting…"
+                )
+                scheduleReconnect()
+            }
+        }
     }
 
     // Keep the socket, its subscriptions and known data while the new route settles.
@@ -324,6 +343,7 @@ class HomeAssistantClient(
                             webSocket.cancel()
                             return@launch
                         }
+                        reconnectJob?.cancel()
                         reconnectAttempt = 0
                         _connectionState.value = HaConnectionState(
                             status = HaConnectionStatus.CONNECTED,

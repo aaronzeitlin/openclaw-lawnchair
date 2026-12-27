@@ -204,6 +204,18 @@ class OpenClawRuntime private constructor(
     private var lastOpenClawReactiveRefreshMs: Long = 0L
     private var lastHaReactiveRefreshMs: Long = 0L
 
+    private val routes = RouteChanges<android.net.Network>(
+        scope,
+        invalidate = {
+            openClaw.markRouteUncertain()
+            homeAssistant.markRouteUncertain()
+        },
+        verify = {
+            launch(Dispatchers.IO) { openClaw.checkRoute() }
+            launch(Dispatchers.IO) { homeAssistant.checkRoute() }
+        }
+    )
+
     init {
         val pkgInfo = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0)
@@ -211,17 +223,7 @@ class OpenClawRuntime private constructor(
         appVersionName = pkgInfo?.versionName ?: "0.0.0"
         appVersionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 1
 
-        scope.observeDefaultNetwork(
-            appContext,
-            invalidate = {
-                openClaw.markRouteUncertain()
-                homeAssistant.markRouteUncertain()
-            },
-            verify = {
-                launch(Dispatchers.IO) { openClaw.checkRoute() }
-                launch(Dispatchers.IO) { homeAssistant.checkRoute() }
-            }
-        )
+        scope.observeDefaultNetwork(appContext, routes)
 
         openClaw.onAuthFailure = { _ ->
             scope.launch {
@@ -915,6 +917,11 @@ class OpenClawRuntime private constructor(
 
         @Volatile
         private var instance: OpenClawRuntime? = null
+
+        // Called on the main thread. Returning Home must never initialize a dormant runtime.
+        fun onLauncherResumed(afterMs: Long) {
+            instance?.routes?.resumed(afterMs)
+        }
 
         fun getInstance(context: Context): OpenClawRuntime {
             return instance ?: synchronized(this) {
