@@ -22,7 +22,7 @@ fun OpenClawPreferences(
     val runtime = remember(context) { OpenClawRuntime.getInstance(context) }
 
     PreferenceScaffold(
-        label = stringResource(id = R.string.openclaw_label),
+        label = if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") "Connections" else stringResource(id = R.string.openclaw_label),
         backArrowVisible = !LocalIsExpandedScreen.current,
         // Use Lawnchair's compact, pinned title even on phones.
         isExpandedScreen = true,

@@ -125,6 +125,7 @@ fun OpenClawMinusOneScreen(
     val statusBanner by runtime.statusBanner.collectAsState()
     val updateState by runtime.updateState.collectAsState()
 
+    var profileOpen by remember(isOverlayVisible, selectedAgentId, config.demoMode, config.openClawUrl) { mutableStateOf(false) }
     var showOpenClawSignIn by remember(config.openClawUrl, isOverlayVisible) { mutableStateOf(false) }
     DeckBackHandler(backDispatcher) {
         if (!showOpenClawSignIn) return@DeckBackHandler false
@@ -228,7 +229,10 @@ fun OpenClawMinusOneScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (currentAgent != null) key(currentAgent.id) {
-                        Box(Modifier.size(40.dp)) {
+                        Box(Modifier.size(48.dp).clip(CircleShape)
+                            .clickable(enabled = !openClawSignedOut, onClickLabel = "View ${currentAgent.displayName} profile") {
+                                profileOpen = true
+                            }.padding(4.dp)) {
                             AgentPortrait(currentAgent, Modifier.fillMaxSize())
                             Box(Modifier.align(Alignment.BottomEnd).size(12.dp)
                                 .background(LauncherColors.SolidObsidian, CircleShape).padding(2.dp)
@@ -325,6 +329,8 @@ fun OpenClawMinusOneScreen(
                                 backDispatcher = backDispatcher,
                                 isActive = isOverlayVisible && !showOpenClawSignIn,
                                 connection = openClawConnection,
+                                profileOpen = profileOpen,
+                                closeProfile = { profileOpen = false },
                                 agents = agents,
                                 selectedAgentId = selectedAgentId,
                                 sessions = remember(sessions, messagesBySession) {
@@ -619,6 +625,7 @@ fun OpenClawRightDeckScreen(
                             val haAccount = runtime.homeAssistant.accountGeneration.collectAsState().value
                             HomeAssistantScreen(
                                 accountGeneration = haAccount,
+                                onSnooze = { alert, quiet -> runtime.homeAlerts.toggle(alert, haAccount, quiet) },
                                 connection = haConnection,
                                 homeAssistantUrl = config.homeAssistantUrl,
                                 onLivingRoomTvPower = runtime::powerLivingRoomTv,

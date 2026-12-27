@@ -62,7 +62,6 @@ import com.zeitlinfamily.openclawlauncher.data.tmux.isValidSshCommandHost
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAuthMode
-import com.zeitlinfamily.openclawlauncher.data.update.UpdateState
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawConfigPatch
 import com.zeitlinfamily.openclawlauncher.runtime.changesGateway
 import com.zeitlinfamily.openclawlauncher.runtime.changesHome
@@ -88,7 +87,6 @@ fun OpenClawSettingsContent(
     val config by runtime.config.collectAsState()
     val openClawConnection by runtime.openClawConnection.collectAsState()
     val haConnection by runtime.haConnection.collectAsState()
-    val updateState by runtime.updateState.collectAsState()
 
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
 
@@ -161,18 +159,6 @@ fun OpenClawSettingsContent(
         }
     }
 
-    fun triggerInstallUpdate() {
-        if (onInstallUpdate != null) {
-            onInstallUpdate()
-            return
-        }
-        when (val state = updateState) {
-            is UpdateState.Available -> runtime.downloadAndInstallUpdate(context, state.manifest)
-            is UpdateState.ReadyToInstall -> runtime.installDownloadedUpdate(context, state.apkFile)
-            else -> Unit
-        }
-    }
-
     fun saveAdvanced() {
         val target = OpenClawConfigPatch(
             openClawUrl = openClawUrl,
@@ -215,30 +201,6 @@ fun OpenClawSettingsContent(
         haConnected -> "Connected"
         haConfigured -> "Reconnecting…"
         else -> "Sign in required"
-    }
-
-    val updateNotes = when (val state = updateState) {
-        is UpdateState.Available -> state.manifest.notes.trim()
-        is UpdateState.Downloading -> state.manifest.notes.trim()
-        is UpdateState.ReadyToInstall -> state.manifest.notes.trim()
-        else -> ""
-    }
-
-    val updateVersionLabel = when (val state = updateState) {
-        is UpdateState.Available -> "v${runtime.appVersionName} → v${state.manifest.versionName}"
-        is UpdateState.Downloading -> "v${runtime.appVersionName} → v${state.manifest.versionName}"
-        is UpdateState.ReadyToInstall -> "v${runtime.appVersionName} → v${state.manifest.versionName}"
-        else -> "v${runtime.appVersionName}"
-    }
-
-    val updateButtonLabel = when (val state = updateState) {
-        is UpdateState.Checking -> "Checking…"
-        is UpdateState.Available -> "Install v${state.manifest.versionName}"
-        is UpdateState.Downloading -> "Downloading ${state.progressPct}%…"
-        is UpdateState.ReadyToInstall -> "Install v${state.manifest.versionName}"
-        is UpdateState.UpToDate -> "Up to date"
-        is UpdateState.Error -> "Retry update check"
-        UpdateState.Idle -> "Check for Updates"
     }
 
     OpenClawLauncherTheme {
@@ -300,87 +262,7 @@ fun OpenClawSettingsContent(
                         onSignOut = runtime::clearHomeAssistantAuth
                     )
 
-                    // Compact Updates card
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = LauncherColors.Surface,
-                        border = BorderStroke(0.75.dp, LauncherColors.BorderSubtle),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "App Updates",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = LauncherColors.TextPrimary
-                                    )
-                                    Text(
-                                        text = updateVersionLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = LauncherColors.TextMuted
-                                    )
-                                }
-                                OutlinedButton(
-                                    enabled = updateState !is UpdateState.Checking && updateState !is UpdateState.Downloading,
-                                    onClick = {
-                                        when (updateState) {
-                                            is UpdateState.Available, is UpdateState.ReadyToInstall -> triggerInstallUpdate()
-                                            is UpdateState.Checking, is UpdateState.Downloading -> Unit
-                                            else -> triggerCheckUpdates()
-                                        }
-                                    },
-                                    border = BorderStroke(1.dp, LauncherColors.OpenClawCyan.copy(alpha = 0.55f)),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text(updateButtonLabel, color = LauncherColors.OpenClawCyan)
-                                }
-                            }
-
-                            if (updateNotes.isNotBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = LauncherColors.GlassPill,
-                                    border = BorderStroke(0.5.dp, LauncherColors.BorderSubtle),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "What's new",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = LauncherColors.OpenClawCyan
-                                        )
-                                        Text(
-                                            text = updateNotes,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = LauncherColors.TextSecondary
-                                        )
-                                    }
-                                }
-                            }
-
-                            val updateError = updateState as? UpdateState.Error
-                            if (updateError != null && updateError.message.isNotBlank()) {
-                                Text(
-                                    text = updateError.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LauncherColors.AlertCoral
-                                )
-                            }
-                        }
-                    }
+                    GhostUpdateCard(runtime, onCheck = ::triggerCheckUpdates, onInstall = onInstallUpdate)
 
                     // Collapsible Advanced / Server Setup
                     Surface(

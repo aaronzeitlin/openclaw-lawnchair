@@ -39,7 +39,8 @@ data class OpenClawAgent(
     val recommendedPrompts: List<String> = emptyList(),
     val isPrimary: Boolean = false,
     val portrait: String? = null,
-    val emoji: String? = null
+    val emoji: String? = null,
+    val email: String? = null
 )
 
 data class OpenClawSession(
@@ -67,7 +68,8 @@ data class OpenClawMessage(
     val text: String,
     val timestampMs: Long = System.currentTimeMillis(),
     val isStreaming: Boolean = false,
-    val messageId: String? = null
+    val messageId: String? = null,
+    val paper: PaperSnapshot? = null
 )
 
 enum class ExecApprovalDecision(val wireValue: String, val label: String) {
@@ -276,4 +278,8 @@ object HouseholdRoster {
                 it.displayName.lowercase().startsWith(clean)
         }
     }
+}
+
+internal fun kotlinx.serialization.json.JsonObject.contactEmail() = string("email")?.trim()?.takeIf {
+    it.length <= 254 && it.matches(Regex("""[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"""))
 }

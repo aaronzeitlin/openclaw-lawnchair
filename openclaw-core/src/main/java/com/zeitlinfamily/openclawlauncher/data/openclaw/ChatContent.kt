@@ -77,7 +77,7 @@ internal fun chatRows(message: JsonObject, fallbackId: String, fallbackText: Str
     }
     return buildList {
         if (names.isNotEmpty()) {
-            add(OpenClawMessage("tools:$id", MessageRole.TOOL, names.filter(String::isNotBlank).joinToString(", "), timestamp))
+            add(OpenClawMessage("tools:$id", MessageRole.TOOL, names.filter(String::isNotBlank).joinToString(", "), timestamp, paper = message.paperSnapshot()))
         }
         val body = text.joinToString("\n")
         if (body.isNotBlank()) add(OpenClawMessage(id, role, body, timestamp, messageId = messageId))
@@ -89,7 +89,7 @@ internal fun List<OpenClawMessage>.groupToolRows(): List<OpenClawMessage> = buil
         val previous = lastOrNull()
         if (row.role == MessageRole.TOOL && previous?.role == MessageRole.TOOL) {
             val labels = (previous.text.split(", ") + row.text.split(", ")).filter(String::isNotBlank).distinct()
-            set(lastIndex, previous.copy(text = labels.joinToString(", ")))
+            set(lastIndex, previous.copy(text = labels.joinToString(", "), paper = row.paper ?: previous.paper))
         } else add(row)
     }
 }

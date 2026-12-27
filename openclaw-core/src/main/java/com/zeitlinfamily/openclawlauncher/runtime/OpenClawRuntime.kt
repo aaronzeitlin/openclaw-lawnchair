@@ -22,6 +22,7 @@ import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaTodoItem
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAssistantAuthManager
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAssistantClient
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAlerts
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalDecision
 import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionState
@@ -123,7 +124,8 @@ class OpenClawRuntime private constructor(
 
     val haConnection: StateFlow<HaConnectionState> = homeAssistant.connectionState
     val haEntities: StateFlow<Map<String, HaEntity>> = homeAssistant.entities
-    val haSummary: StateFlow<HomeSummary> = homeAssistant.summary
+    internal val homeAlerts = HomeAlerts(appContext, scope, homeAssistant)
+    val haSummary: StateFlow<HomeSummary> = homeAlerts.visible
     val haTodoItems: StateFlow<Map<String, List<HaTodoItem>>> = homeAssistant.todoItems
 
     val tmuxConnection: StateFlow<TmuxConnectionState> = tmux.connectionState
@@ -189,6 +191,8 @@ class OpenClawRuntime private constructor(
 
     private var lastAppliedConfig: OpenClawConfig? = null
     private var didAutoCheckUpdates: Boolean = false
+    private var checkingFeed: Job? = null
+    private var lastUpdateCheckMs: Long? = null
     private var pendingOidcIssuer: String = OpenClawAuthManager.DEFAULT_ISSUER_URL
     private var pendingOidcClientId: String = ""
     private var openClawRefreshTimerJob: Job? = null
@@ -297,6 +301,7 @@ class OpenClawRuntime private constructor(
                         if (haTargetChanged || cfg.homeAssistantToken != rotatedHaCredential) {
                             haRefreshJob?.cancel()
                             homeAssistant.disconnect(clearState = true)
+                            homeAlerts.clear()
                             lastHaReactiveRefreshMs = 0L
                         }
                         rotatedHaCredential = null
@@ -586,6 +591,7 @@ class OpenClawRuntime private constructor(
         rotatedHaCredential = null
         haAuthManager.clearPending()
         homeAssistant.disconnect(clearState = true)
+        homeAlerts.clear()
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
@@ -800,13 +806,23 @@ class OpenClawRuntime private constructor(
         }
     }
 
+    fun refreshUpdateCard() {
+        val age = lastUpdateCheckMs?.let { android.os.SystemClock.elapsedRealtime() - it } ?: return
+        if (age >= 60_000L && (_updateState.value is UpdateState.UpToDate || _updateState.value is UpdateState.Idle)) {
+            checkForUpdates(manual = false)
+        }
+    }
+
     fun checkForUpdates(manual: Boolean = true, overrideUrl: String? = null) {
         val url = overrideUrl?.trim()?.takeIf { it.isNotEmpty() } ?: config.value.updateFeedUrl
         if (url.isBlank()) {
             if (manual) _updateState.value = UpdateState.Error("Set an Update Feed URL first")
             return
         }
-        scope.launch {
+        if (_updateState.value is UpdateState.Downloading || _updateState.value is UpdateState.ReadyToInstall) return
+        if (checkingFeed?.isActive == true) return
+        lastUpdateCheckMs = android.os.SystemClock.elapsedRealtime()
+        checkingFeed = scope.launch {
             if (manual) _updateState.value = UpdateState.Checking
             updateManager.checkForUpdate(url, appVersionCode)
                 .onSuccess { manifest ->
@@ -929,6 +945,7 @@ class OpenClawRuntime private constructor(
 
         fun onLauncherResumed() {
             SocketRetry.launcherVisible = true
+            instance?.homeAlerts?.refresh()
             val start = pausedAtMs ?: return
             pausedAtMs = null
             instance?.routes?.resumed(android.os.SystemClock.elapsedRealtime() - start)

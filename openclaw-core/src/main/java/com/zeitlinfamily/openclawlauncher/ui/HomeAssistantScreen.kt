@@ -1,6 +1,8 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAlert
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.alerts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -100,6 +102,7 @@ private val SceneDomains = setOf("scene", "script", "automation")
 @Composable
 fun HomeAssistantScreen(
     accountGeneration: Int,
+    onSnooze: (HomeAlert, Boolean) -> Unit,
     connection: HaConnectionState,
     homeAssistantUrl: String,
     onLivingRoomTvPower: () -> Unit,
@@ -244,50 +247,19 @@ fun HomeAssistantScreen(
                 }
             }
 
-            if (summary.hasAttentionAlerts && (selectedFilter == HaFilterCategory.FAVORITES || selectedFilter == HaFilterCategory.SECURITY)) {
-                item(key = "attention_card") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = LauncherColors.AlertCoral.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, LauncherColors.AlertCoral.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "ATTENTION",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = LauncherColors.AlertCoral
-                            )
-                            if (summary.openDoors.isNotEmpty()) {
-                                Text(
-                                    text = "Open doors: ${summary.openDoors.joinToString { it.friendlyName }}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = LauncherColors.TextPrimary
-                                )
-                            }
-                            if (summary.unlockedLocks.isNotEmpty()) {
-                                Text(
-                                    text = "Unlocked: ${summary.unlockedLocks.joinToString { it.friendlyName }}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = LauncherColors.TextPrimary
-                                )
-                            }
-                            if (summary.lowBatteries.isNotEmpty()) {
-                                Text(
-                                    text = "Low battery: ${summary.lowBatteries.joinToString { it.friendlyName }}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = LauncherColors.TextPrimary
-                                )
-                            }
-                            TextButton(onClick = {
-                                val time = if (dashboard.online) System.currentTimeMillis() else lastUpdateMs
-                                onAskOpenClaw(summary.alertDraft(dashboard.online, shortTime(time)))
-                            }) { Text("Ask OpenClaw", color = LauncherColors.HomeEmerald) }
-                        }
+            if (selectedFilter == HaFilterCategory.FAVORITES || selectedFilter == HaFilterCategory.SECURITY) {
+                val alerts = summary.alerts
+                if (alerts.isNotEmpty()) item(key = "attention_heading") {
+                    Text("Attention · ${alerts.size}", style = MaterialTheme.typography.titleMedium, color = LauncherColors.AlertCoral)
+                }
+                items(alerts, key = { "alert:" + it.key }) { alert ->
+                    AttentionRow(alert, { onSnooze(alert, true) }) {
+                        val time = if (dashboard.online) System.currentTimeMillis() else lastUpdateMs
+                        onAskOpenClaw(alert.summary().alertDraft(dashboard.online, shortTime(time)))
                     }
+                }
+                if (summary.snoozed.isNotEmpty()) item(key = "quiet_alerts") {
+                    SnoozedAlerts(summary.snoozed) { onSnooze(it, false) }
                 }
             }
 

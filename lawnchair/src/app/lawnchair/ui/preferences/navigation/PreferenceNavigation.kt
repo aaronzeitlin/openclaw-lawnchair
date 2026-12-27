@@ -213,7 +213,13 @@ fun PreferenceNavigation(
 
         composable<About>(
             deepLinks = getDeepLink(About),
-        ) { About() }
+        ) {
+            if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") {
+                app.lawnchair.ui.preferences.about.GhostAbout()
+            } else {
+                About()
+            }
+        }
         composable<AboutLicenses>(
             deepLinks = getDeepLink(AboutLicenses),
         ) { Acknowledgements() }
