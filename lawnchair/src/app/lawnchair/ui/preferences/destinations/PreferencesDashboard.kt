@@ -61,6 +61,7 @@ import app.lawnchair.preferences.preferenceManager
 import app.lawnchair.preferences2.firstCached
 import app.lawnchair.preferences2.preferenceManager2
 import app.lawnchair.ui.OverflowMenuGrouped
+import app.lawnchair.ui.preferences.LocalIsExpandedScreen
 import app.lawnchair.ui.preferences.components.AnnouncementPreference
 import app.lawnchair.ui.preferences.components.controls.PreferenceCategory
 import app.lawnchair.ui.preferences.components.controls.WarningPreference
@@ -101,24 +102,32 @@ fun PreferencesDashboard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    SyncLiveInformation()
+    val ghost = BuildConfig.FLAVOR_channel == "openclaw"
+    if (!ghost) SyncLiveInformation()
     val prefs = preferenceManager()
     val prefs2 = preferenceManager2()
 
-    val aboutDescrption = if (prefs.hideVersionInfo.get()) {
+    val aboutDescrption = if (ghost) {
+        "Version, credits and licenses"
+    } else if (prefs.hideVersionInfo.get()) {
         prefs.pseudonymVersion.get()
     } else {
         "${context.getString(R.string.derived_app_name)} ${BuildConfig.MAJOR_VERSION}"
     }
 
     PreferenceLayout(
-        label = stringResource(id = R.string.settings),
+        label = stringResource(id = if (ghost) R.string.derived_app_name else R.string.settings),
+        isExpandedScreen = ghost || LocalIsExpandedScreen.current,
         modifier = modifier,
         verticalArrangement = Arrangement.Top,
         backArrowVisible = false,
         actions = { PreferencesOverflowMenu(currentRoute = currentRoute, onNavigate = onNavigate) },
     ) {
-        AnnouncementPreference()
+        if (ghost) {
+            GhostSettingsHeader(onNavigate, currentRoute)
+        } else {
+            AnnouncementPreference()
+        }
 
         if (BuildConfig.APPLICATION_ID.contains("nightly") || BuildConfig.DEBUG) {
             PreferencesDebugWarning()
@@ -157,13 +166,15 @@ fun PreferencesDashboard(
                 isSelected = currentRoute is Smartspace,
             )
 
-            PreferenceCategory(
-                label = stringResource(R.string.openclaw_label),
-                description = stringResource(R.string.openclaw_description),
-                iconResource = R.drawable.ic_smartspace,
-                onNavigate = { onNavigate(OpenClaw) },
-                isSelected = currentRoute is OpenClaw,
-            )
+            if (!ghost) {
+                PreferenceCategory(
+                    label = stringResource(R.string.openclaw_label),
+                    description = stringResource(R.string.openclaw_description),
+                    iconResource = R.drawable.ic_smartspace,
+                    onNavigate = { onNavigate(OpenClaw) },
+                    isSelected = currentRoute is OpenClaw,
+                )
+            }
 
             PreferenceCategory(
                 label = stringResource(R.string.dock_label),

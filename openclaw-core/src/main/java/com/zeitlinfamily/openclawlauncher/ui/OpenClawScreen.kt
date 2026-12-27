@@ -80,6 +80,7 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageReaction
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
+import com.zeitlinfamily.openclawlauncher.data.openclaw.PaperSnapshot
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isToolPreview
@@ -103,6 +104,9 @@ fun OpenClawScreen(
     sessions: List<OpenClawSession>,
     activeSessionKey: String?,
     messages: List<OpenClawMessage>,
+    profileOpen: Boolean,
+    paperReport: PaperSnapshot?,
+    closeProfile: () -> Unit,
     partialReply: String?,
     historyLoaded: Boolean,
     retryHistory: (String) -> Unit,
@@ -198,6 +202,10 @@ fun OpenClawScreen(
 
     DeckBackHandler(backDispatcher) {
         if (!isActive) return@DeckBackHandler false
+        if (profileOpen) {
+            closeProfile()
+            return@DeckBackHandler true
+        }
         if (panel != null) {
             panel = null
             return@DeckBackHandler true
@@ -227,6 +235,24 @@ fun OpenClawScreen(
         directory.activity.any { it.streaming } -> LauncherColors.HomeEmerald
         unread > 0 -> LauncherColors.OpenClawCyan
         else -> LauncherColors.TextSecondary
+    }
+    if (profileOpen && isActive && currentAgent != null) {
+        val personal = activeSessionKey == null || agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
+        AgentContact(
+            currentAgent, directory.activity.filter { it.agent.id == currentAgent.id },
+            paperReport?.takeIf { personal },
+            onDismiss = closeProfile,
+            canRequest = canDraft && personal && !sending && transfer == null && draft.text.isEmpty(),
+            onRequest = {
+                closeProfile()
+                drafts[draftKey] = chatDraft(it)
+                focusDraft = conversation
+            },
+            onOpen = {
+                closeProfile()
+                if (it.key != activeSessionKey) openSession(it)
+            }
+        )
     }
     panel?.let { sheet ->
         AgentSheetContent(
@@ -265,7 +291,7 @@ fun OpenClawScreen(
         )
     }
 
-    GlanceReadEffect(glance, fullyOpen && isActive && panel == null, activeSessionKey, sessions, messages, listState, showProgress || showPartial)
+    GlanceReadEffect(glance, fullyOpen && isActive && panel == null && !profileOpen, activeSessionKey, sessions, messages, listState, showProgress || showPartial)
     val showReactionAction = connection.isDemoMode ||
         agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
 

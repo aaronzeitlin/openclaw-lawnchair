@@ -93,6 +93,8 @@ class AboutViewModel(
     }
 
     companion object {
+        internal val credits get() = team + supportAndPr
+
         private val team = listOf(
             TeamMember(
                 name = "Amogh Lele",

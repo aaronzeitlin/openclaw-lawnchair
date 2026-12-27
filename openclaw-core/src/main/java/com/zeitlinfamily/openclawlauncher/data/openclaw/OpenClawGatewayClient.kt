@@ -318,7 +318,8 @@ class OpenClawGatewayClient(
         val avatar = profile.inlinePortrait()
         _agents.update { agents ->
             agents.map {
-                if (it.id == agentId) it.copy(portrait = avatar ?: it.portrait, emoji = profile.string("emoji") ?: it.emoji)
+                if (it.id == agentId) it.copy(portrait = avatar ?: it.portrait, emoji = profile.string("emoji") ?: it.emoji,
+                    email = profile.contactEmail() ?: it.email)
                 else it
             }
         }
@@ -1000,7 +1001,8 @@ class OpenClawGatewayClient(
                 val old = _agents.value.firstOrNull { it.id == id }
                 HouseholdRoster.enrich(id, name, desc, prompts).copy(
                     portrait = identity?.inlinePortrait() ?: old?.portrait,
-                    emoji = identity?.string("emoji") ?: old?.emoji
+                    emoji = identity?.string("emoji") ?: old?.emoji,
+                    email = identity?.contactEmail() ?: obj.contactEmail() ?: old?.email
                 )
             }
             if (parsed.isNotEmpty()) {
