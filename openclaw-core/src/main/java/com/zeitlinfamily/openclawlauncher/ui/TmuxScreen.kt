@@ -552,6 +552,23 @@ internal fun TmuxScreen(
                 }
             }
         } else if (directInput && imeVisible) {
+            TerminalCommands(
+                session = terminalSession,
+                remote = remote,
+                output = screenRevision,
+                canType = {
+                    val view = terminalViewHolder.view
+                    activeInput && keyboardOpen && view != null && !view.isSelectingText &&
+                        view.currentSession === terminalSession &&
+                        (sshOutputRevision == null || sshOutputRevision.value == screenRevision.value)
+                },
+                onInsert = {
+                    modifiers.takeCtrl()
+                    modifiers.takeAlt()
+                    followPrompt()
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            )
             TerminalExtraKeysBar(
                 onCompose = {
                     composing = true

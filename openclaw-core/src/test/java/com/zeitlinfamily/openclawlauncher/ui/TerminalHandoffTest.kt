@@ -6,6 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalHandoffTest {
+    @Test fun shortcutsAreLiteralInputAndPrioritizeSudoOnlyOnRemoteShells() {
+        val commands = listOf("ssh nacho-idea", "ssh nacho-server", "ssh nacho-think", "ssh nacho-pi", "sudo -v")
+        assertEquals(commands, terminalCommands(remote = false))
+        assertEquals(listOf("sudo -v") + commands.dropLast(1), terminalCommands(remote = true))
+        assertTrue(commands.all(::canInsertTerminalLine))
+        assertTrue(emptyShellPrompt("az@nacho-idea:~$ "))
+        assertFalse(emptyShellPrompt("az@nacho-idea:~$ sudo -v"))
+        assertFalse(emptyShellPrompt("[sudo] password for az: "))
+    }
+
     @Test fun renderedTextDiscardsTerminalEscapesAndInvisibleFormatting() {
         val raw = "\u001b]0;title\u0007\u001b[1;32mhello\u001b[0m\u0000\u202e\r\nworld"
         assertEquals("hello\nworld", sanitizeTerminalExcerpt(raw))
