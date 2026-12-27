@@ -100,7 +100,6 @@ private fun addressAt(line: String, start: Int): WebLink? {
 }
 
 internal fun chatMarkdown(source: String, autoLink: Boolean = true): AnnotatedString = buildAnnotatedString {
-    var fenced = false
     var first = true
     var blankLine = false
     var listStart = -1
@@ -110,29 +109,34 @@ internal fun chatMarkdown(source: String, autoLink: Boolean = true): AnnotatedSt
             listStart = -1
         }
     }
-    for (line in source.lineSequence()) {
-        if (line.trimStart().startsWith("```")) {
-            fenced = !fenced
+    for (block in chatBlocks(source)) {
+        if (block is ChatBlock.Code) {
+            finishList()
+            if (!first) append('\n')
+            withStyle(code) { append(block.text) }
+            first = false
+            blankLine = false
             continue
         }
-        val bullet = if (fenced) null else listMarker.find(line)
-        // Compose adds a break at both edges of a paragraph style. Keep the
-        // text newline for copying, but let the style supply the blank line
-        // around a list. Loose and tight bullets share one compact block.
-        if (listStart >= 0 && !fenced && line.isBlank()) continue
-        if (!first && !(blankLine && bullet != null)) append('\n')
-        if (bullet == null) finishList()
-        blankLine = !fenced && line.isEmpty()
-        first = false
-        when {
-            fenced -> withStyle(code) { append(line) }
-            heading.containsMatchIn(line) -> withStyle(strong) { inlineText(line.replaceFirst(heading, ""), autoLink = autoLink) }
-            else -> {
-                if (bullet != null) {
-                    if (listStart < 0) listStart = length
-                    append(bullet.groupValues[1] + "•  ")
+        for (line in (block as ChatBlock.Prose).text.lineSequence()) {
+            val bullet = listMarker.find(line)
+            // Compose adds a break at both edges of a paragraph style. Keep the
+            // text newline for copying, but let the style supply the blank line
+            // around a list. Loose and tight bullets share one compact block.
+            if (listStart >= 0 && line.isBlank()) continue
+            if (!first && !(blankLine && bullet != null)) append('\n')
+            if (bullet == null) finishList()
+            blankLine = line.isEmpty()
+            first = false
+            when {
+                heading.containsMatchIn(line) -> withStyle(strong) { inlineText(line.replaceFirst(heading, ""), autoLink = autoLink) }
+                else -> {
+                    if (bullet != null) {
+                        if (listStart < 0) listStart = length
+                        append(bullet.groupValues[1] + "•  ")
+                    }
+                    inlineText(if (bullet == null) line else line.substring(bullet.range.last + 1), autoLink = autoLink)
                 }
-                inlineText(if (bullet == null) line else line.substring(bullet.range.last + 1), autoLink = autoLink)
             }
         }
     }
@@ -191,4 +195,37 @@ private fun AnnotatedString.Builder.inlineText(
         plain = i
     }
     if (plain < line.length) append(line.substring(plain))
+}
+
+/** Preserve the exact message the user typed, even if it contains Markdown syntax. */
+internal fun sentMessage(text: String): AnnotatedString = buildAnnotatedString {
+    append(text)
+    val fence = CodeFence()
+    var ticks = 0
+    for (match in Regex("""[^\r\n]+""").findAll(text)) {
+        val line = match.value
+        if (fence.consume(line) || fence.inside) {
+            ticks = 0
+            continue
+        }
+        var i = 0
+        while (i < line.length) {
+            if (line[i] == '`') {
+                val start = i
+                while (line.getOrNull(i) == '`') i++
+                if (ticks == 0) ticks = i - start else if (ticks == i - start) ticks = 0
+                continue
+            }
+            if (ticks == 0 && line[i] in "<hH") {
+                val link = addressAt(line, i)
+                if (link != null) {
+                    val start = match.range.first + i + if (line[i] == '<') 1 else 0
+                    addLink(LinkAnnotation.Url(link.url, linkStyle), start, start + link.url.length)
+                    i = link.end
+                    continue
+                }
+            }
+            i++
+        }
+    }
 }

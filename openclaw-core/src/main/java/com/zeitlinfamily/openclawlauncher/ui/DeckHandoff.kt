@@ -140,7 +140,9 @@ internal fun HomeSummary.alertDraft(online: Boolean, time: String): String {
         if (lowBatteries.isNotEmpty()) add("Low batteries: ${names(lowBatteries)}")
     }
     val source = if (online) "Home Assistant at $time" else "Last known Home Assistant state · $time"
-    return "What should I check first? Verify the current state before advising.\n$source\n" + details.joinToString("\n")
+    // The first line doubles as a useful topic on clients without a shared chat title.
+    val prefix = if (online) "" else "Last known · "
+    return prefix + details.joinToString("\n") + "\n$source\nWhat should I check first? Verify the current state before advising."
 }
 
 internal fun shortTime(time: Long?): String = time?.let {
@@ -157,28 +159,4 @@ internal fun prolongedOutage(online: Boolean): Boolean {
         }
     }
     return visible
-}
-
-// Offer a review only for complete fenced shell snippets. Arbitrary prose and
-// other code languages should never become shell input through a rendering error.
-internal fun shellSnippets(text: String): List<String> = buildList {
-    var inside = false
-    var shell = false
-    val lines = mutableListOf<String>()
-    for (line in text.lineSequence()) {
-        val marker = line.trim()
-        if (!inside && marker.startsWith("```")) {
-            inside = true
-            shell = marker.drop(3).trim().lowercase() in setOf("", "shell", "sh", "bash", "zsh", "console")
-        } else if (inside && marker == "```") {
-            if (shell && lines.isNotEmpty()) {
-                val block = lines.joinToString("\n")
-                if (block.isNotBlank() && block.length <= 4096) add(block)
-            }
-            lines.clear()
-            inside = false
-        } else if (inside && shell) {
-            lines.add(line)
-        }
-    }
 }
