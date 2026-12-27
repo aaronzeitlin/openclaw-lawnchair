@@ -94,6 +94,9 @@ class OpenClawGatewayClient(
     private val _sessions = MutableStateFlow<List<OpenClawSession>>(emptyList())
     val sessions: StateFlow<List<OpenClawSession>> = _sessions.asStateFlow()
 
+    private val _archived = MutableStateFlow<List<OpenClawSession>>(emptyList())
+    internal val archived = _archived.asStateFlow()
+
     val glance = HomeGlance()
     private val _messagesBySession = MutableStateFlow<Map<String, List<OpenClawMessage>>>(emptyMap())
     val messagesBySession: StateFlow<Map<String, List<OpenClawMessage>>> = _messagesBySession.asStateFlow()
@@ -367,6 +370,7 @@ class OpenClawGatewayClient(
                 updatedAtMs = System.currentTimeMillis() - 7_200_000L
             )
         )
+        _archived.value = emptyList()
         _sessions.value = demoSessions
         _messagesBySession.value = mapOf(
             "demo:owner:main" to listOf(
@@ -445,6 +449,7 @@ class OpenClawGatewayClient(
             currentCredential = ""
             _agents.value = HouseholdRoster.defaultAgents.take(9)
             _sessions.value = emptyList()
+            _archived.value = emptyList()
             _messagesBySession.value = emptyMap()
             glance.clear()
             _streamingBySession.value = emptyMap()
@@ -796,8 +801,9 @@ class OpenClawGatewayClient(
                 }
                 _sessions.update { rows -> rows.map { if (it.key == key) it.withTitleEvent(payload) else it } }
                 // New web threads and sparse patch events need the authorized list projection.
-                if (key.contains(":dashboard:") && payload.string("reason") in setOf("patch", "create", "new", "chat.title") &&
-                    (!known || ("label" !in snapshot && "displayName" !in snapshot))
+                if (payload.string("reason") in setOf("patch", "message", "chat.final") ||
+                    (key.contains(":dashboard:") && payload.string("reason") in setOf("create", "new", "chat.title") &&
+                        (!known || ("label" !in snapshot && "displayName" !in snapshot)))
                 ) {
                     titleRefresh?.trySend(Unit)
                 }
@@ -1019,13 +1025,20 @@ class OpenClawGatewayClient(
         return readSessions(source, includePreviews)
     }
 
-    private suspend fun readSessions(source: WebSocket, includePreviews: Boolean): Result<List<OpenClawSession>> {
+    internal suspend fun refreshArchive(): Result<List<OpenClawSession>> {
+        if (connectionState.value.isDemoMode) return Result.success(_archived.value)
+        val source = socket ?: return Result.failure(IllegalStateException("Disconnected"))
+        return readSessions(source, includePreviews = true, archive = true)
+    }
+
+    private suspend fun readSessions(source: WebSocket, includePreviews: Boolean, archive: Boolean = false): Result<List<OpenClawSession>> {
         val revision = synchronized(this) { rosterRevision }
-        val before = _sessions.value.associateBy { it.key }
+        val before = (if (archive) _archived else _sessions).value.associateBy { it.key }
         // Include native titles on the first render. Only Activity needs message previews.
         val basic = buildJsonObject { put("limit", 40) }
         val params = buildJsonObject {
-            put("limit", 40)
+            put("limit", if (archive) 100 else 40)
+            if (archive) put("archived", true)
             put("includeDerivedTitles", true)
             if (includePreviews) put("includeLastMessage", true)
         }
@@ -1033,13 +1046,14 @@ class OpenClawGatewayClient(
         val error = response.exceptionOrNull()?.message.orEmpty()
         val unsupported = error.contains("invalid params", true) || error.contains("unexpected property", true) ||
             error.contains("invalid sessions.list params", true)
-        val sessions = if (unsupported) request(source, "sessions.list", basic) else response
+        val sessions = if (unsupported && !archive) request(source, "sessions.list", basic) else response
         coroutineContext.ensureActive()
         return sessions.mapCatching { payload ->
             val arr = requireNotNull(payload["sessions"] as? JsonArray) { "Missing session list" }
             val parsed = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val key = obj["key"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                if ((obj.string("archived") == "true") != archive) return@mapNotNull null
                 val dashboard = key.contains(":dashboard:")
                 OpenClawSession(
                     key = key,
@@ -1050,6 +1064,7 @@ class OpenClawGatewayClient(
                     updatedAtMs = obj["updatedAtMs"]?.jsonPrimitive?.longOrNull
                         ?: obj["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
                     unread = obj["unread"]?.jsonPrimitive?.booleanOrNull == true,
+                    hasWorktree = obj["worktree"] is JsonObject || !obj.string("worktreePath").isNullOrBlank(),
                     pinned = obj["pinned"]?.jsonPrimitive?.booleanOrNull == true,
                     topic = obj.sessionTopic(dashboard).orEmpty(),
                     preview = obj.string("lastMessagePreview")?.take(480)
@@ -1058,6 +1073,10 @@ class OpenClawGatewayClient(
             }
             synchronized(this) {
                 check(source === socket && revision == rosterRevision) { "Session list changed during refresh" }
+                if (archive) {
+                    _archived.value = parsed
+                    return@mapCatching parsed
+                }
                 val identities = parsed.associateBy { it.key }
                 val retired = _sessions.value.filter { old ->
                     val next = identities[old.key]
@@ -1091,6 +1110,61 @@ class OpenClawGatewayClient(
                 _sessions.value
             }
         }
+    }
+
+    // A write is scoped to the exact session shown at the time of the tap. Never
+    // retry a write on a new connection, even when the gateway key is reused.
+    internal suspend fun changeInbox(snapshot: OpenClawSession, action: InboxAction): Boolean {
+        val restoring = action == InboxAction.RESTORE
+        val rows = if (restoring) _archived else _sessions
+        val source = socket
+        val link = connectionState.value
+        if (link.status != GatewayConnectionStatus.CONNECTED || link.syncingSessions) return false
+        val row = rows.value.firstOrNull { it.matchesInboxTarget(snapshot) } ?: return false
+        if (action == InboxAction.ARCHIVE && (row.hasWorktree || row.key in _streamingBySession.value)) return false
+        if (action == InboxAction.READ && !row.unread || action == InboxAction.UNREAD && row.unread) return false
+        if (restoring && (row.hasWorktree || _sessions.value.any { it.key == row.key })) return false
+        val glanceResult = glance.results.value.firstOrNull { it.sessionIn(listOf(row)) != null }
+        if (!link.isDemoMode) {
+            if (source == null || request(source, "sessions.patch", action.params(row)).isFailure) return false
+        }
+        synchronized(this) {
+            if (socket !== source || link.isDemoMode != connectionState.value.isDemoMode) return false
+            val current = rows.value.firstOrNull { it.key == row.key && it.sessionId == row.sessionId }
+            if (current == null) {
+                // The gateway can push an archive change before acknowledging the request.
+                if (action != InboxAction.ARCHIVE || rows.value.any { it.key == row.key }) return false
+            }
+            if (current != null && current.updatedAtMs > row.updatedAtMs &&
+                (action == InboxAction.READ || action == InboxAction.UNREAD)
+            ) {
+                titleRefresh?.trySend(Unit)
+                return current.unread == (action == InboxAction.UNREAD)
+            }
+            rosterRevision++
+            when (action) {
+                InboxAction.READ, InboxAction.UNREAD -> _sessions.update { list ->
+                    list.map { if (it == current) it.copy(unread = action == InboxAction.UNREAD) else it }
+                }
+                InboxAction.ARCHIVE -> {
+                    _sessions.update { list -> list.filterNot { it.key == row.key } }
+                    _archived.update { it.withInboxRow((current ?: row).copy(pinned = false)) }
+                    if (!link.isDemoMode) {
+                        watch?.takeIf { it.key == row.key }?.changes?.close()
+                        _messagesBySession.update { it - row.key }
+                    }
+                }
+                InboxAction.RESTORE -> {
+                    if (_sessions.value.any { it.key == row.key && it.sessionId != row.sessionId }) return false
+                    _archived.update { list -> list.filterNot { it.key == row.key } }
+                    _sessions.update { it.withInboxRow(current ?: row) }
+                }
+            }
+            if (glanceResult != null && (action == InboxAction.READ || action == InboxAction.ARCHIVE)) {
+                glance.markRead(glanceResult)
+            }
+        }
+        return true
     }
 
     suspend fun renameSession(session: OpenClawSession, title: String): Result<Unit> {

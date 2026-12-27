@@ -2,6 +2,7 @@ package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAlert
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.AlertAction
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.alerts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -102,7 +103,7 @@ private val SceneDomains = setOf("scene", "script", "automation")
 @Composable
 fun HomeAssistantScreen(
     accountGeneration: Int,
-    onSnooze: (HomeAlert, Boolean) -> Unit,
+    onAlert: (HomeAlert, AlertAction) -> Unit,
     connection: HaConnectionState,
     homeAssistantUrl: String,
     onLivingRoomTvPower: () -> Unit,
@@ -204,6 +205,8 @@ fun HomeAssistantScreen(
                 Text(
                     text = when {
                         connection.isDemoMode -> "Preview"
+                        dashboard.online && summary.lightsTotalCount > 0 ->
+                            if (summary.lightsOnCount == 1) "Connected · 1 light on" else "Connected · ${summary.lightsOnCount} lights on"
                         dashboard.online -> "Connected"
                         offline -> "Offline · last update ${shortTime(lastUpdateMs)}"
                         entities.isEmpty() -> "Connecting…"
@@ -253,13 +256,13 @@ fun HomeAssistantScreen(
                     Text("Attention · ${alerts.size}", style = MaterialTheme.typography.titleMedium, color = LauncherColors.AlertCoral)
                 }
                 items(alerts, key = { "alert:" + it.key }) { alert ->
-                    AttentionRow(alert, { onSnooze(alert, true) }) {
+                    AttentionRow(alert, { onAlert(alert, it) }) {
                         val time = if (dashboard.online) System.currentTimeMillis() else lastUpdateMs
                         onAskOpenClaw(alert.summary().alertDraft(dashboard.online, shortTime(time)))
                     }
                 }
-                if (summary.snoozed.isNotEmpty()) item(key = "quiet_alerts") {
-                    SnoozedAlerts(summary.snoozed) { onSnooze(it, false) }
+                if (summary.snoozed.isNotEmpty() || summary.dismissed.isNotEmpty()) item(key = "quiet_alerts") {
+                    HiddenAlerts(summary.snoozed, summary.dismissed) { onAlert(it, AlertAction.RESTORE) }
                 }
             }
 

@@ -105,7 +105,8 @@ data class HomeSummary(
     val primaryClimate: HaEntity? = null,
     val vacuum: HaEntity? = null,
     val dinnerSummary: String? = null,
-    val snoozed: List<HomeAlert> = emptyList()
+    val snoozed: List<HomeAlert> = emptyList(),
+    val dismissed: List<HomeAlert> = emptyList()
 ) {
     val hasAttentionAlerts: Boolean
         get() = openDoors.isNotEmpty() || unlockedLocks.isNotEmpty() || lowBatteries.isNotEmpty()

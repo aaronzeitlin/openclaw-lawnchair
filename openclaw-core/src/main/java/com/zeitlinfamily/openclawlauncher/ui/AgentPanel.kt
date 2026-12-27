@@ -13,7 +13,9 @@ internal data class AgentPanel(
     val specialists: List<OpenClawAgent>,
     val workers: List<OpenClawAgent>,
     val activity: List<SessionUpdate>
-)
+) {
+    val unreadCount get() = activity.count { it.session.unread }
+}
 
 internal data class SessionUpdate(
     val agent: OpenClawAgent,

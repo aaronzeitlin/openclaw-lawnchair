@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaConnectionStatus
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.alerts
+import androidx.compose.runtime.remember
 import com.zeitlinfamily.openclawlauncher.data.openclaw.GatewayConnectionStatus
 import com.zeitlinfamily.openclawlauncher.data.tmux.TerminalConnectionStatus
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
@@ -76,7 +78,11 @@ private fun HomeShortcutRow(
     val chatLive = gateway.status == GatewayConnectionStatus.CONNECTED
     val homeLive = ha.status == HaConnectionStatus.CONNECTED
     val review = if (chatLive) approvals.size else 0
-    val unread = if (chatLive) sessions.count { it.unread } else 0
+    val agents by runtime.agents.collectAsState()
+    val unread = if (chatLive) remember(agents, sessions) {
+        buildAgentPanel(agents, sessions, emptySet()).unreadCount
+    } else 0
+    val alerts = if (homeLive) home.alerts.size else 0
     Row(Modifier.background(LauncherColors.Obsidian, CircleShape)) {
         if (showBriefing != null) {
             Shortcut(Icons.Rounded.Newspaper, "Morning briefing", LauncherColors.TextPrimary, onClick = showBriefing)
@@ -87,22 +93,18 @@ private fun HomeShortcutRow(
             when {
                 review == 1 -> "1 pending approval"
                 review > 1 -> "$review pending approvals"
-                unread == 1 -> "1 unread chat"
-                unread > 1 -> "$unread unread chats"
+                unread == 1 -> "1 unread update"
+                unread > 1 -> "$unread unread updates"
                 else -> null
             }
         ) { open(OpenClawDeckTab.OPENCLAW) }
         Shortcut(
             Icons.Rounded.Home, "Home Assistant", LauncherColors.HomeEmerald,
-            if (homeLive) home.lightsOnCount else 0, homeLive && home.hasAttentionAlerts,
-            when {
-                !homeLive -> null
-                home.lightsTotalCount > 0 -> {
-                    val lights = if (home.lightsOnCount == 1) "1 light on" else "${home.lightsOnCount} lights on"
-                    if (home.hasAttentionAlerts) "$lights, needs attention" else lights
-                }
-                home.hasAttentionAlerts -> "Needs attention"
-                else -> null
+            alerts, alerts > 0,
+            when (alerts) {
+                0 -> null
+                1 -> "1 home alert"
+                else -> "$alerts home alerts"
             }
         ) { open(OpenClawDeckTab.HOME_ASSISTANT) }
         Shortcut(

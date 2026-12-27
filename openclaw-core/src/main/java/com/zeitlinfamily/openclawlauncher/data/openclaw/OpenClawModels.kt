@@ -52,7 +52,8 @@ data class OpenClawSession(
     val unread: Boolean = false,
     val pinned: Boolean = false,
     val topic: String = "",
-    val preview: String = ""
+    val preview: String = "",
+    val hasWorktree: Boolean = false
 )
 
 enum class MessageRole {

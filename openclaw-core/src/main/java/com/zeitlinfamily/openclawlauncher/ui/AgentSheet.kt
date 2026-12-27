@@ -32,6 +32,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.zeitlinfamily.openclawlauncher.data.openclaw.InboxAction
+import com.zeitlinfamily.openclawlauncher.runtime.ActivityInbox
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +123,8 @@ internal fun AgentPanelButton(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentSheetContent(
+    inbox: ActivityInbox,
+    agents: List<OpenClawAgent>,
     sheet: AgentSheet,
     directory: AgentPanel,
     selectedAgentId: String,
@@ -143,7 +149,32 @@ internal fun AgentSheetContent(
     ) {
         var filter by remember { mutableStateOf(ActivityFilter.ALL) }
         var query by remember { mutableStateOf("") }
-        val listState = key(filter) { rememberLazyListState() }
+        var archive by remember { mutableStateOf(false) }
+        var loading by remember { mutableStateOf(false) }
+        var archiveFailed by remember { mutableStateOf(false) }
+        val stored by inbox.archived.collectAsState()
+        val busy by inbox.busy.collectAsState()
+        var notice by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(notice) {
+            if (notice != null) {
+                kotlinx.coroutines.delay(4000)
+                notice = null
+            }
+        }
+        var reload by remember { mutableStateOf(0) }
+        LaunchedEffect(archive, connected, reload) {
+            archiveFailed = false
+            loading = archive && connected
+            if (loading) archiveFailed = !inbox.loadArchive()
+            loading = false
+        }
+        val feed = if (!archive) directory.activity else remember(agents, stored) {
+            buildAgentPanel(agents, stored.map { it.forDisplay(emptyList()) }, emptySet()).activity
+        }
+        val groups = feed.activityGroups(filter, query)
+        val unread = groups.flatMap { it.second }.map { it.session }.filter { it.unread }
+        val enabled = connected && !busy && !loading && !archiveFailed
+        val listState = key(filter, archive) { rememberLazyListState() }
         LazyColumn(
             state = listState,
             modifier = if (sheet == AgentSheet.ACTIVITY) Modifier.fillMaxWidth().fillMaxHeight() else Modifier.fillMaxWidth(),
@@ -185,6 +216,23 @@ internal fun AgentSheetContent(
                         ExecApprovalCard(approval, connected) { onResolveApproval(approval, it) }
                     }
                 }
+                stickyHeader(key = "inboxActions") {
+                    InboxActions(
+                        archive, enabled, busy || loading, unread.size,
+                        filtered = filter != ActivityFilter.ALL || query.isNotBlank(),
+                        notice = notice,
+                        switch = {
+                            archive = !archive
+                            query = ""
+                            filter = ActivityFilter.ALL
+                            notice = null
+                        },
+                        read = { inbox.change(unread, InboxAction.READ) { notice = it } }
+                    )
+                }
+                if (archiveFailed) item {
+                    androidx.compose.material3.TextButton(onClick = { reload++ }) { Text("Couldn’t load archive · Retry") }
+                }
                 item(key = "activitySearch") {
                     val focus = LocalFocusManager.current
                     OutlinedTextField(
@@ -212,14 +260,19 @@ internal fun AgentSheetContent(
                         filter = it
                     }
                 }
-                val groups = directory.activity.activityGroups(filter, query)
-                if (groups.isEmpty()) item {
-                    PanelHeading(if (query.isBlank()) "No recent activity here" else "No matching activity")
+                if (groups.isEmpty() && !loading && !archiveFailed) item {
+                    PanelHeading(when {
+                        query.isNotBlank() -> "No matching activity"
+                        archive -> "No archived activity here"
+                        else -> "No recent activity here"
+                    })
                 }
                 groups.forEach { (title, group) ->
                     item { PanelHeading(if (title == "Recent") title else "$title · ${group.size}") }
                     items(group, key = { "session:${it.session.key}" }) { update ->
-                        ActivityRow(update) { onSelectSession(update.session) }
+                        InboxRow(update, archive, enabled, onSelect = { onSelectSession(update.session) }) { action ->
+                            inbox.change(listOf(update.session), action) { notice = it }
+                        }
                     }
                 }
             }

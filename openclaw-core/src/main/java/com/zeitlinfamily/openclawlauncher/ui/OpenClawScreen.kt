@@ -91,7 +91,8 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import kotlinx.coroutines.launch
 
 @Composable
-fun OpenClawScreen(
+internal fun OpenClawScreen(
+    inbox: com.zeitlinfamily.openclawlauncher.runtime.ActivityInbox,
     backDispatcher: DeckBackDispatcher,
     handoff: DeckHandoff,
     glance: HomeGlance,
@@ -228,7 +229,7 @@ fun OpenClawScreen(
         buildAgentPanel(agents, sessions, if (connected) streamingSessionKeys else emptySet())
     }
     val approvals = pendingApprovals
-    val unread = directory.activity.count { it.session.unread }
+    val unread = directory.unreadCount
     val activityLabel = if (approvals.isNotEmpty()) "Review" else "Activity"
     val activityColor = when {
         approvals.isNotEmpty() -> LauncherColors.AlertCoral
@@ -256,6 +257,8 @@ fun OpenClawScreen(
     }
     panel?.let { sheet ->
         AgentSheetContent(
+            inbox = inbox,
+            agents = agents,
             sheet = sheet,
             directory = directory,
             selectedAgentId = selectedAgentId,
