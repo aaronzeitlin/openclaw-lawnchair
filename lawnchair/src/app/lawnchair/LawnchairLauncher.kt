@@ -110,11 +110,14 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     private val player = com.zeitlinfamily.openclawlauncher.ui.SpotifyPanel()
 
-    internal fun showSpotify(controller: android.media.session.MediaController) {
+    internal fun showSpotify(notificationKey: String) {
         if (com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw" || isFinishing || isDestroyed) return
         defaultOverlay.hideOverlay(false)
         rightOverlay.hideOverlay(false)
-        player.show(this, controller, deckHandoff) { showSpotify(controller) }
+        // A card can outlive its listener. Resolve only the original notification
+        // (its key includes the Android user) on tap and when returning from a draft.
+        val notification = NotificationManager.INSTANCE.get(this).notifications.value.firstOrNull { it.key == notificationKey }
+        player.show(this, notification, deckHandoff) { showSpotify(notificationKey) }
     }
 
     internal fun showMorningBriefing() {

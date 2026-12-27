@@ -8,6 +8,7 @@ import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import androidx.core.content.getSystemService
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceScores
@@ -84,8 +85,8 @@ class TorchProvider(context: Context) :
                 icon = Icon.createWithResource(context, R.drawable.ic_flashlight_off),
                 title = context.getString(R.string.torch_status_on),
                 subtitle = context.getString(R.string.torch_action_off),
-                onClick = Runnable {
-                    val cameraManager = cameraManager ?: return@Runnable
+                onClick = View.OnClickListener {
+                    val cameraManager = cameraManager ?: return@OnClickListener
                     try {
                         cameraManager.cameraIdList.forEach { cameraId ->
                             try {

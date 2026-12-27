@@ -4,9 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.drawable.Icon
 import android.media.session.PlaybackState
+import android.view.View
 import app.lawnchair.BlankActivity
-import app.lawnchair.LawnchairLauncher
 import app.lawnchair.getAppName
+import app.lawnchair.launcherNullable
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceScores
 import app.lawnchair.smartspace.model.SmartspaceTarget
@@ -57,23 +58,19 @@ class NowPlayingProvider(context: Context) :
             ?: context.getAppName(tracking.packageName)
         val spotify = tracking.controller.takeIf { ghost && SpotifyPanel.matches(sbn.packageName, it.packageName) }
         val intent = sbn.notification.contentIntent.takeIf { spotify == null }
+        // Keep the touch target attached across track and playback updates.
+        val cardKey = if (spotify != null) sbn.key else mediaInfo.hashCode().toString()
         return SmartspaceTarget(
-            id = "nowPlaying-${mediaInfo.hashCode()}",
+            id = "nowPlaying-$cardKey",
             headerAction = SmartspaceAction(
-                id = "nowPlayingAction-${mediaInfo.hashCode()}",
+                id = "nowPlayingAction-$cardKey",
                 icon = icon,
                 title = title,
                 subtitle = if (playing == null) "Paused · $subtitle" else subtitle,
                 pendingIntent = intent,
                 onClick = when {
-                    spotify != null -> Runnable {
-                        if (media.sessions.any { it.controller.sessionToken == spotify.sessionToken }) {
-                            LawnchairLauncher.instance?.showSpotify(spotify)
-                        }
-                    }
-
-                    intent == null -> Runnable { media.toggle(true) }
-
+                    spotify != null -> View.OnClickListener { it.context.launcherNullable?.showSpotify(cardKey) }
+                    intent == null -> View.OnClickListener { media.toggle(true) }
                     else -> null
                 },
             ),

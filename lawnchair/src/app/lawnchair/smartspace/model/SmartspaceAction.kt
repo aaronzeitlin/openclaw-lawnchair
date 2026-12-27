@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Bundle
+import android.view.View
 
 data class SmartspaceAction(
     val id: String,
@@ -13,7 +14,7 @@ data class SmartspaceAction(
     val contentDescription: CharSequence? = null,
     val pendingIntent: PendingIntent? = null,
     val intent: Intent? = null,
-    val onClick: Runnable? = null,
+    val onClick: View.OnClickListener? = null,
     val extras: Bundle? = null,
 )
 

@@ -5,6 +5,7 @@ import android.graphics.drawable.Icon
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.view.View
 import app.lawnchair.LawnchairLauncher
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceTarget
@@ -457,13 +458,13 @@ class OpenClawSmartspaceProvider(context: Context) :
 
             else -> SmartspaceTarget.FeatureType.FEATURE_TIPS
         }
-        val clickHandler = Runnable {
+        val clickHandler = View.OnClickListener {
             when (card.kind) {
                 OpenClawSmartspaceCardKind.OTA_UPDATE -> handleUpdateTap(runtime)
 
                 OpenClawSmartspaceCardKind.TASK_COMPLETE -> {
-                    val result = card.result ?: return@Runnable
-                    val session = runtime.glance.request(result, runtime.sessions.value) ?: return@Runnable
+                    val result = card.result ?: return@OnClickListener
+                    val session = runtime.glance.request(result, runtime.sessions.value) ?: return@OnClickListener
                     runtime.selectSession(session)
                     openDeck(runtime, card.targetTab)
                 }

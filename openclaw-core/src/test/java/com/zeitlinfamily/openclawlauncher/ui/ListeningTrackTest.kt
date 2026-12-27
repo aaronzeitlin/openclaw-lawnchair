@@ -9,9 +9,18 @@ class ListeningTrackTest {
     @Test fun spotifyOnlyWhenNotificationAndControllerAgree() {
         val spotify = "com.spotify.music"
         assertTrue(SpotifyPanel.matches(spotify, spotify))
+        assertFalse(SpotifyPanel.matches(spotify, null))
         assertFalse(SpotifyPanel.matches("another.app", spotify))
         assertFalse(SpotifyPanel.matches(spotify, "another.app"))
         assertFalse(SpotifyPanel.matches("com.spotify.music.debug", "com.spotify.music.debug"))
+    }
+
+    @Test fun cardTitleBridgesMissingMetadataAndYieldsToTheLiveTrack() {
+        assertEquals("Card", trackTitle(null, StringBuilder("Card")))
+        assertEquals("Card", trackTitle(" ", "Card"))
+        assertEquals("New song", trackTitle(StringBuilder("New song"), "Card"))
+        assertNull(trackTitle(null, " "))
+        assertNull(trackTitle(null, null))
     }
 
     @Test fun progressionUsesMonotonicPlaybackSpeedAndStopsAtEndOrPause() {

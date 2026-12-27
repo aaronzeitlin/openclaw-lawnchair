@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.graphics.drawable.Icon
 import android.service.notification.StatusBarNotification
+import android.view.View
 import app.lawnchair.NotificationManager
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceTarget
@@ -65,7 +66,7 @@ class NativeUtilitySmartspaceProvider(context: Context) :
                     icon = icon,
                     title = utility.notificationCardTitle.ifBlank { utility.displayName },
                     subtitle = utility.notificationCardSubtitle.ifBlank { "Tap to open ${utility.displayName}" },
-                    onClick = Runnable {
+                    onClick = View.OnClickListener {
                         NativeUtilityPlatformBridge.openOriginatingNotificationApp(context, sbn)
                     },
                 ),
