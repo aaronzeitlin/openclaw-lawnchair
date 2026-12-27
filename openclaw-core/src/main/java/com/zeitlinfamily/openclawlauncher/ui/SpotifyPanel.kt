@@ -1,10 +1,13 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import android.app.Activity
+import android.app.Notification
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.SystemClock
+import android.service.notification.StatusBarNotification
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -19,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
+import androidx.core.os.BundleCompat
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
 import kotlinx.coroutines.delay
@@ -28,18 +32,24 @@ import kotlinx.serialization.json.JsonPrimitive
 class SpotifyPanel {
     companion object {
         private const val APP = "com.spotify.music"
-        fun matches(notificationPackage: String, controllerPackage: String) =
+        fun matches(notificationPackage: String, controllerPackage: String?) =
             notificationPackage == APP && controllerPackage == APP
     }
 
     private var attached = false
     private var current by mutableStateOf<Selection?>(null)
-    private class Selection(val controller: MediaController, val returnToPlayer: () -> Unit)
+    private class Selection(val controller: MediaController, val notificationTitle: CharSequence?, val returnToPlayer: () -> Unit)
 
     fun close() { current = null }
 
-    fun show(activity: Activity, controller: MediaController, handoff: DeckHandoff, returnToPlayer: () -> Unit) {
-        if (controller.track() == null) {
+    fun show(activity: Activity, notification: StatusBarNotification?, handoff: DeckHandoff, returnToPlayer: () -> Unit) {
+        val extras = notification?.notification?.extras
+        val controller = if (notification?.packageName == APP && extras != null) runCatching {
+            val token = BundleCompat.getParcelable(extras, Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+            token?.let { MediaController(activity, it) }?.takeIf { matches(notification.packageName, it.packageName) }
+        }.getOrNull() else null
+        val notificationTitle = extras?.getCharSequence(Notification.EXTRA_TITLE)
+        if (controller == null || controller.track(notificationTitle) == null) {
             Toast.makeText(activity, "Spotify session ended", Toast.LENGTH_SHORT).show()
             return
         }
@@ -50,7 +60,7 @@ class SpotifyPanel {
                     key(selected) {
                         OpenClawLauncherTheme {
                             PlayerSheet(
-                                selected.controller, { if (current === selected) close() },
+                                selected.controller, selected.notificationTitle, { if (current === selected) close() },
                                 open = {
                                     val intent = activity.packageManager.getLaunchIntentForPackage(APP)
                                     if (intent != null && runCatching { activity.startActivity(intent) }.isSuccess) close()
@@ -69,7 +79,7 @@ class SpotifyPanel {
             activity.addContentView(host, ViewGroup.LayoutParams(0, 0))
             attached = true
         }
-        current = Selection(controller, returnToPlayer)
+        current = Selection(controller, notificationTitle, returnToPlayer)
     }
 }
 
@@ -99,15 +109,18 @@ internal data class ListeningTrack(
     }
 }
 
-private fun MediaController.track(): ListeningTrack? {
-    val info = metadata ?: return null
-    val title = info.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() } ?: return null
+internal fun trackTitle(metadata: CharSequence?, notification: CharSequence?): String? =
+    (metadata?.takeIf { it.isNotBlank() } ?: notification?.takeIf { it.isNotBlank() })?.toString()
+
+private fun MediaController.track(notificationTitle: CharSequence?): ListeningTrack? {
+    val info = metadata
+    val title = trackTitle(info?.getText(MediaMetadata.METADATA_KEY_TITLE), notificationTitle) ?: return null
     val playback = playbackState ?: return null
     if (playback.state !in listOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_PAUSED, PlaybackState.STATE_BUFFERING,
             PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS, PlaybackState.STATE_CONNECTING)) return null
     return ListeningTrack(
-        title, info.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty(),
-        info.getLong(MediaMetadata.METADATA_KEY_DURATION), playback.state == PlaybackState.STATE_PLAYING,
+        title, info?.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString().orEmpty(),
+        info?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L, playback.state == PlaybackState.STATE_PLAYING,
         playback.actions, playback.position, playback.lastPositionUpdateTime, playback.playbackSpeed,
         playback.state != PlaybackState.STATE_PLAYING && playback.state != PlaybackState.STATE_PAUSED
     )
@@ -115,17 +128,24 @@ private fun MediaController.track(): ListeningTrack? {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlayerSheet(controller: MediaController, close: () -> Unit, open: () -> Unit, ask: (ListeningTrack) -> Unit) {
-    var track by remember(controller) { mutableStateOf(controller.track()) }
+private fun PlayerSheet(controller: MediaController, notificationTitle: CharSequence?, close: () -> Unit, open: () -> Unit, ask: (ListeningTrack) -> Unit) {
+    var track by remember(controller) { mutableStateOf(controller.track(notificationTitle)) }
     val dismiss by rememberUpdatedState(close)
     DisposableEffect(controller) {
+        // The notification can arrive first. Retire its title once real metadata
+        // arrives so a subsequent skip cannot bring back the previous song.
+        var fallback = notificationTitle
+        fun refresh() {
+            if (!controller.metadata?.getText(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()) fallback = null
+            track = controller.track(fallback)
+        }
         val callback = object : MediaController.Callback() {
-            override fun onMetadataChanged(metadata: MediaMetadata?) { track = controller.track() }
-            override fun onPlaybackStateChanged(state: PlaybackState?) { track = controller.track() }
+            override fun onMetadataChanged(metadata: MediaMetadata?) = refresh()
+            override fun onPlaybackStateChanged(state: PlaybackState?) = refresh()
             override fun onSessionDestroyed() = dismiss()
         }
         controller.registerCallback(callback)
-        track = controller.track()
+        refresh()
         onDispose { controller.unregisterCallback(callback) }
     }
     val item = track

@@ -50,7 +50,7 @@ object BcSmartSpaceUtil {
                         action.pendingIntent.send()
                     }
                 } else if (action.onClick != null) {
-                    action.onClick.run()
+                    action.onClick.onClick(view)
                 }
                 onClickListener?.onClick(view)
             }
