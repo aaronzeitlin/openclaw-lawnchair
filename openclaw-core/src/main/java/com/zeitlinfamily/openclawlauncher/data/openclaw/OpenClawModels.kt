@@ -22,7 +22,10 @@ data class GatewayConnectionState(
     val detail: String = "Not configured",
     val protocolVersion: Int? = null,
     val isDemoMode: Boolean = false,
-    val requiresSignIn: Boolean = false
+    val requiresSignIn: Boolean = false,
+    // Remains stable through a route probe. A replacement socket must start a new subscription.
+    val feedId: Long? = null,
+    val syncingSessions: Boolean = false
 )
 
 @Serializable

@@ -25,6 +25,16 @@ class LiveChatTest {
     private val key = "agent:owner:dashboard:abc"
     private fun obj(value: String) = Json.parseToJsonElement(value).jsonObject
 
+    @Test fun onlyNewAssistantHistorySupersedesAPartialEvenWithFollowingUserMessages() {
+        val prior = OpenClawMessage("one", MessageRole.ASSISTANT, "First", messageId = "one")
+        val question = OpenClawMessage("two", MessageRole.USER, "Second?")
+        val result = prior.copy(id = "three", messageId = "three", text = "Second")
+        val partial = InterruptedReply(key, "id", "Sec", prior.messageId, prior.text)
+        assertFalse(partial.supersededBy(emptyList()))
+        assertFalse(partial.supersededBy(listOf(prior, question)))
+        assertTrue(partial.supersededBy(listOf(prior, question, result, question.copy(id = "four"))))
+    }
+
     @Test fun liveSnapshotsWinOverShortDeltasAndDoNotDoubleText() {
         val one = LiveReply().advance(obj("""{"text":"I","delta":"I"}"""), true)
         val two = one.advance(obj("""{"message":{"content":[{"type":"text","text":"I can"}]},"delta":" can"}"""), false)

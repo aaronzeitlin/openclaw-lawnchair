@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -73,6 +74,8 @@ class OpenClawGatewayClient(
     @Volatile
     private var shouldReconnect: Boolean = false
     private var reconnectAttempt: Int = 0
+    private var nextFeedId = 0L
+    private var rosterRevision = 0L
 
     @Volatile
     internal var lastUpdateMs: Long? = null
@@ -96,6 +99,8 @@ class OpenClawGatewayClient(
 
     private val _streamingBySession = MutableStateFlow<Map<String, LiveReply>>(emptyMap())
     val streamingBySession: StateFlow<Map<String, LiveReply>> = _streamingBySession.asStateFlow()
+    private val _interrupted = MutableStateFlow<InterruptedReply?>(null)
+    internal val interrupted = _interrupted.asStateFlow()
 
     private val _pendingApprovals = MutableStateFlow<List<ExecApprovalRequest>>(emptyList())
     val pendingApprovals: StateFlow<List<ExecApprovalRequest>> = _pendingApprovals.asStateFlow()
@@ -116,19 +121,33 @@ class OpenClawGatewayClient(
 
     // The roster subscription is metadata only. Hold exactly one message subscription
     // for the visible thread and give each instance a unique name for rapid A/B/A switches.
-    suspend fun observeConversation(key: String, sessionId: String) = coroutineScope {
-        val source = socket ?: return@coroutineScope
+    suspend fun observeConversation(
+        key: String,
+        sessionId: String,
+        feedId: Long? = connectionState.value.feedId
+    ) = coroutineScope {
+        if (feedId == null) return@coroutineScope
+        // If the user switches threads during a route check, wait for the same feed to recover.
+        connectionState.first { it.feedId != feedId || it.status == GatewayConnectionStatus.CONNECTED }
         val active = Watch(key, sessionId)
-        watch = active
-        _reactionNotice.value = null
-        _typingActor.value = null
-        _reactions.value = emptyMap()
+        val source = synchronized(this@OpenClawGatewayClient) {
+            ensureActive()
+            if (connectionState.value.feedId != feedId || connectionState.value.syncingSessions ||
+                _sessions.value.any { it.key == key && it.sessionId != sessionId }
+            ) return@coroutineScope
+            val current = socket ?: return@coroutineScope
+            watch = active
+            _reactionNotice.value = null
+            _typingActor.value = null
+            _reactions.value = emptyMap()
+            current
+        }
         val params = buildJsonObject {
             put("key", key)
             put("subscriptionId", UUID.randomUUID().toString())
         }
         try {
-            rpc("sessions.messages.subscribe", params)
+            request(source, "sessions.messages.subscribe", params)
             ensureActive()
             if (socket !== source || watch !== active) return@coroutineScope
             launch {
@@ -151,15 +170,21 @@ class OpenClawGatewayClient(
                 loadHistory(key)
             }
         } finally {
-            if (watch === active) {
-                watch = null
-                _typingActor.value = null
-                _reactions.value = emptyMap()
+            synchronized(this@OpenClawGatewayClient) {
+                if (watch === active) {
+                    watch = null
+                    _typingActor.value = null
+                    _reactions.value = emptyMap()
+                }
             }
             if (source === socket) scope.launch {
                 if (source === socket) request(source, "sessions.messages.unsubscribe", params)
             }
         }
+    }
+
+    internal fun retryHistory(key: String) {
+        if (connectionState.value.status == GatewayConnectionStatus.CONNECTED) transcriptChanged(key)
     }
 
     private fun transcriptChanged(key: String) {
@@ -390,6 +415,7 @@ class OpenClawGatewayClient(
         socket = null
         oldSocket?.close(1000, "Client disconnect")
         failPending("Disconnected")
+        _interrupted.value = null
         if (clearState) {
             lastUpdateMs = null
             currentCredential = ""
@@ -530,7 +556,8 @@ class OpenClawGatewayClient(
             active
         }
         val ready = withTimeoutOrNull(3_000L) {
-            request(source, "sessions.list", buildJsonObject { put("limit", 1) }).isSuccess
+            // Verify session identities before allowing a cached draft to leave the phone.
+            readSessions(source, includePreviews = false).isSuccess
         }
         synchronized(this) {
             if (!context.isActive || !shouldReconnect || source !== socket) return
@@ -544,7 +571,6 @@ class OpenClawGatewayClient(
             )
             // A very quick check can complete between Compose frames, keeping the same watch.
             watch?.changes?.trySend(Unit)
-            titleRefresh?.trySend(Unit)
         }
     }
 
@@ -585,7 +611,9 @@ class OpenClawGatewayClient(
                         status = GatewayConnectionStatus.CONNECTED,
                         detail = "Connected",
                         protocolVersion = proto,
-                        isDemoMode = false
+                        isDemoMode = false,
+                        feedId = ++nextFeedId,
+                        syncingSessions = _sessions.value.isNotEmpty()
                     )
                     titleRefreshJob?.cancel()
                     val updates = Channel<Unit>(Channel.CONFLATED)
@@ -594,7 +622,10 @@ class OpenClawGatewayClient(
                         // Subscribe before reading the snapshot. Older gateways may reject this request.
                         rpc("sessions.subscribe", buildJsonObject { put("includeMessageBodies", false) })
                         if (socket !== webSocket) return@launch
-                        refreshSessions()
+                        if (refreshSessions().isFailure && connectionState.value.syncingSessions) {
+                            delay(1500)
+                            if (socket === webSocket) refreshSessions()
+                        }
                         // Coalesce bursts, but keep a trailing request if a change arrives during the read.
                         for (change in updates) {
                             delay(250)
@@ -702,6 +733,11 @@ class OpenClawGatewayClient(
                 val key = payload.string("sessionKey") ?: snapshot.string("key") ?: return
                 if (payload.string("reason") in setOf("message", "history", "reset", "compact", "chat.final")) transcriptChanged(key)
                 val known = _sessions.value.any { it.key == key }
+                if (known && payload.string("reason") == "reset") {
+                    rosterRevision++
+                    _connectionState.update { it.copy(syncingSessions = true) }
+                    titleRefresh?.trySend(Unit)
+                }
                 _sessions.update { rows -> rows.map { if (it.key == key) it.withTitleEvent(payload) else it } }
                 // New web threads and sparse patch events need the authorized list projection.
                 if (key.contains(":dashboard:") && payload.string("reason") in setOf("patch", "create", "new", "chat.title") &&
@@ -761,6 +797,7 @@ class OpenClawGatewayClient(
         }
         val reply = current ?: LiveReply(runId)
         fun live(value: LiveReply) {
+            _interrupted.update { it?.takeUnless { fragment -> fragment.key == sessionKey } }
             _streamingBySession.update { it + (sessionKey to value.copy(runId = value.runId ?: runId)) }
             monitorReply(sessionKey)
         }
@@ -789,6 +826,7 @@ class OpenClawGatewayClient(
         }
         val message = payload["message"] as? JsonObject
         if (ending) {
+            _interrupted.update { it?.takeUnless { fragment -> fragment.key == sessionKey } }
             endJobs.remove(sessionKey)?.cancel()
             _streamingBySession.update { it - sessionKey }
             transcriptChanged(sessionKey)
@@ -840,7 +878,12 @@ class OpenClawGatewayClient(
         return request(activeSocket, method, params)
     }
 
-    private suspend fun request(activeSocket: WebSocket, method: String, params: JsonObject): Result<JsonObject> {
+    private suspend fun request(
+        activeSocket: WebSocket,
+        method: String,
+        params: JsonObject,
+        expectedSessionId: String? = null
+    ): Result<JsonObject> {
         val id = "rpc-${reqCounter.incrementAndGet()}"
         val deferred = CompletableDeferred<JsonObject>()
 
@@ -852,9 +895,17 @@ class OpenClawGatewayClient(
         }
         synchronized(this) {
             if (activeSocket !== socket) return Result.failure(IllegalStateException("Connection changed"))
+            // The route can change after the feed check above. A read subscription on
+            // this same socket is safe. All mutations must wait for verification.
             if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED &&
-                method != "sessions.list" && method != "sessions.messages.unsubscribe"
+                method != "sessions.list" && method != "sessions.messages.unsubscribe" &&
+                method != "sessions.messages.subscribe"
             ) return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
+            if (method == "chat.send" && (_connectionState.value.syncingSessions ||
+                    (expectedSessionId != null && _sessions.value.none {
+                        it.key == params.string("sessionKey") && it.sessionId == expectedSessionId
+                    }))
+            ) return Result.failure(IllegalStateException("Conversation changed. Check the chat before sending."))
             if (!activeSocket.send(req.toString())) {
                 return Result.failure(IllegalStateException("WebSocket send failed"))
             }
@@ -906,7 +957,13 @@ class OpenClawGatewayClient(
 
     suspend fun refreshSessions(includePreviews: Boolean = false): Result<List<OpenClawSession>> {
         if (_connectionState.value.isDemoMode) return Result.success(_sessions.value)
-        val source = socket
+        val source = socket?.takeIf { connectionState.value.status == GatewayConnectionStatus.CONNECTED }
+            ?: return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
+        return readSessions(source, includePreviews)
+    }
+
+    private suspend fun readSessions(source: WebSocket, includePreviews: Boolean): Result<List<OpenClawSession>> {
+        val revision = synchronized(this) { rosterRevision }
         val before = _sessions.value.associateBy { it.key }
         // Include native titles on the first render. Only Activity needs message previews.
         val basic = buildJsonObject { put("limit", 40) }
@@ -915,13 +972,14 @@ class OpenClawGatewayClient(
             put("includeDerivedTitles", true)
             if (includePreviews) put("includeLastMessage", true)
         }
-        val response = rpc("sessions.list", params)
+        val response = request(source, "sessions.list", params)
         val error = response.exceptionOrNull()?.message.orEmpty()
         val unsupported = error.contains("invalid params", true) || error.contains("unexpected property", true) ||
             error.contains("invalid sessions.list params", true)
-        val sessions = if (unsupported) rpc("sessions.list", basic) else response
-        return sessions.map { payload ->
-            val arr = payload["sessions"]?.jsonArray ?: JsonArray(emptyList())
+        val sessions = if (unsupported) request(source, "sessions.list", basic) else response
+        coroutineContext.ensureActive()
+        return sessions.mapCatching { payload ->
+            val arr = requireNotNull(payload["sessions"] as? JsonArray) { "Missing session list" }
             val parsed = arr.mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 val key = obj["key"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -941,23 +999,40 @@ class OpenClawGatewayClient(
                         ?: before[key]?.takeIf { it.sessionId == obj.string("sessionId") }?.preview.orEmpty()
                 )
             }
-            _sessions.update { current ->
-                if (source !== socket) return@update current
-                val latest = current.associateBy { it.key }
-                val added = current.filter { it.key !in before && parsed.none { row -> row.key == it.key } }
-                added + parsed.map { row ->
-                    val old = before[row.key]
-                    val now = latest[row.key]
-                    // A newer push or accepted rename beats an in-flight list snapshot.
-                    if (now != null && now.sessionId == row.sessionId &&
-                        (now.updatedAtMs > row.updatedAtMs || old?.topic != now.topic || old.label != now.label)
-                    ) row.copy(
-                        label = now.label, topic = now.topic,
-                        updatedAtMs = maxOf(now.updatedAtMs, row.updatedAtMs)
-                    ) else row
+            synchronized(this) {
+                check(source === socket && revision == rosterRevision) { "Session list changed during refresh" }
+                val identities = parsed.associateBy { it.key }
+                val retired = _sessions.value.filter { old ->
+                    val next = identities[old.key]
+                    if (next == null) old.key in before
+                    else old.sessionId != next.sessionId || old.agentId != next.agentId
+                }.map { it.key }.toSet()
+                if (retired.isNotEmpty()) {
+                    rosterRevision++
+                    retired.forEach { endJobs.remove(it)?.cancel() }
+                    _streamingBySession.update { it - retired }
+                    _messagesBySession.update { it - retired }
+                    _interrupted.update { it?.takeUnless { fragment -> fragment.key in retired } }
+                    watch?.takeIf { it.key in retired }?.changes?.close()
                 }
+                _sessions.update { current ->
+                    val latest = current.associateBy { it.key }
+                    val added = current.filter { it.key !in before && parsed.none { row -> row.key == it.key } }
+                    added + parsed.map { row ->
+                        val old = before[row.key]
+                        val now = latest[row.key]
+                        // A newer push or accepted rename beats an in-flight list snapshot.
+                        if (now != null && now.sessionId == row.sessionId &&
+                            (now.updatedAtMs > row.updatedAtMs || old?.topic != now.topic || old.label != now.label)
+                        ) row.copy(
+                            label = now.label, topic = now.topic,
+                            updatedAtMs = maxOf(now.updatedAtMs, row.updatedAtMs)
+                        ) else row
+                    }
+                }
+                _connectionState.update { it.copy(syncingSessions = false) }
+                _sessions.value
             }
-            _sessions.value
         }
     }
 
@@ -1029,15 +1104,23 @@ class OpenClawGatewayClient(
         val source = socket
         val before = _messagesBySession.value[sessionKey]
         val active = watch
+        val fragment = _interrupted.value?.takeIf { it.key == sessionKey }
+        val sessionId = _sessions.value.firstOrNull { it.key == sessionKey }?.sessionId
         return rpc("chat.history", buildJsonObject { put("sessionKey", sessionKey) }).map { payload ->
             val arr = payload["messages"]?.jsonArray ?: JsonArray(emptyList())
             val msgs = arr.flatMapIndexed { idx, el ->
                 (el as? JsonObject)?.let { chatRows(it, "$sessionKey-$idx") }.orEmpty()
             }.distinctBy { it.id }.groupToolRows()
-            _messagesBySession.update {
-                if (source !== socket || watch !== active || it[sessionKey] !== before) it
-                else if (msgs.isEmpty() && _streamingBySession.value.containsKey(sessionKey)) it
-                else it + (sessionKey to msgs)
+            synchronized(this) {
+                if (source !== socket || watch !== active ||
+                    _sessions.value.firstOrNull { it.key == sessionKey }?.sessionId != sessionId
+                ) return@map msgs
+                if (msgs.isEmpty() && (fragment != null || sessionKey in _streamingBySession.value)) return@map msgs
+                _messagesBySession.update { rows ->
+                    if (rows[sessionKey] !== before) return@map msgs
+                    rows + (sessionKey to msgs)
+                }
+                if (fragment != null && fragment.supersededBy(msgs)) _interrupted.compareAndSet(fragment, null)
             }
             msgs
         }
@@ -1046,9 +1129,15 @@ class OpenClawGatewayClient(
     suspend fun sendMessage(
         agentId: String,
         sessionKey: String?,
-        text: String
+        text: String,
+        expectedSessionId: String? = null
     ): Result<String> {
-        if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED) {
+        if (expectedSessionId != null && _sessions.value.none {
+                it.key == sessionKey && it.agentId == agentId && it.sessionId == expectedSessionId
+            }
+        ) return Result.failure(IllegalStateException("Conversation changed. Check the chat before sending."))
+        val source = socket
+        if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED || _connectionState.value.syncingSessions) {
             return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
         }
         val trimmed = text.trim()
@@ -1061,6 +1150,7 @@ class OpenClawGatewayClient(
         val requestId = UUID.randomUUID().toString()
         val user = OpenClawMessage(requestId, MessageRole.USER, trimmed)
         val waiting = LiveReply()
+        _interrupted.update { it?.takeUnless { fragment -> fragment.key == targetKey } }
         _streamingBySession.update { it + (targetKey to waiting) }
         appendMessage(targetKey, user)
 
@@ -1087,7 +1177,9 @@ class OpenClawGatewayClient(
             put("idempotencyKey", requestId)
         }
         monitorReply(targetKey)
-        return rpc("chat.send", params).onFailure {
+        val sent = if (source == null) Result.failure(IllegalStateException("Connection changed"))
+            else request(source, "chat.send", params, expectedSessionId)
+        return sent.onFailure {
             _streamingBySession.update { if (it[targetKey] === waiting) it - targetKey else it }
             _messagesBySession.update { rows ->
                 if (targetKey in rows) rows + (targetKey to rows[targetKey].orEmpty().filterNot { it.id == requestId }) else rows
@@ -1193,7 +1285,15 @@ class OpenClawGatewayClient(
     }
 
     private fun failPending(reason: String) {
-        watch?.changes?.close()
+        val active = watch
+        val partial = active?.let { _streamingBySession.value[it.key]?.text }
+        if (shouldReconnect && active != null && active.sessionId.isNotBlank() &&
+            !partial.isNullOrBlank() && !isToolPreview(partial)
+        ) {
+            val last = _messagesBySession.value[active.key]?.lastOrNull { it.role == MessageRole.ASSISTANT }
+            _interrupted.value = InterruptedReply(active.key, active.sessionId, partial, last?.messageId, last?.text)
+        }
+        active?.changes?.close()
         watch = null
         viewerId = null
         typingExpiry?.cancel()

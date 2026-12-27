@@ -41,6 +41,20 @@ data class LiveReply(
     }
 }
 
+// A disconnected fragment is display-only. It cannot run commands or keep Stop active.
+internal data class InterruptedReply(
+    val key: String,
+    val sessionId: String,
+    val text: String,
+    private val priorId: String?,
+    private val priorText: String?
+) {
+    fun supersededBy(history: List<OpenClawMessage>): Boolean {
+        val last = history.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return false
+        return last.text != priorText || (last.messageId != null && priorId != null && last.messageId != priorId)
+    }
+}
+
 data class MessageReaction(val emoji: String, val count: Int, val mine: Boolean)
 
 internal fun JsonArray.reactionSummary(viewer: String?): List<MessageReaction> = mapNotNull { value ->

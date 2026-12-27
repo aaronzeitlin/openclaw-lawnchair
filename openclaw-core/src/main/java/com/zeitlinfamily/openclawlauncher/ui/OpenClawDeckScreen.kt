@@ -114,6 +114,7 @@ fun OpenClawMinusOneScreen(
     val reactions by runtime.openClaw.reactions.collectAsState()
     val typingActor by runtime.openClaw.typingActor.collectAsState()
     val streamingBySession by runtime.liveReplies.collectAsState()
+    val interrupted by runtime.openClaw.interrupted.collectAsState()
     val pendingApprovals by runtime.pendingApprovals.collectAsState()
     val statusBanner by runtime.statusBanner.collectAsState()
     val updateState by runtime.updateState.collectAsState()
@@ -158,14 +159,17 @@ fun OpenClawMinusOneScreen(
 
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val currentSession = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }
-    val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED
+    val isConnected = openClawConnection.status == GatewayConnectionStatus.CONNECTED && !openClawConnection.syncingSessions
     val offline = prolongedOutage(isConnected)
-    val observe = isOverlayVisible && isConnected && !openClawConnection.isDemoMode && !showOpenClawSignIn
-    LaunchedEffect(observe, activeSessionKey, currentSession?.sessionId) {
-        if (observe && activeSessionKey != null) runtime.observeConversation(activeSessionKey, currentSession?.sessionId.orEmpty())
+    val visible = isOverlayVisible && !openClawConnection.isDemoMode && !showOpenClawSignIn
+    val feed = openClawConnection.feedId.takeIf { visible && !openClawConnection.syncingSessions }
+    LaunchedEffect(feed, activeSessionKey, currentSession?.sessionId) {
+        if (feed != null && currentSession != null) {
+            runtime.observeConversation(currentSession.key, currentSession.sessionId, feed)
+        }
     }
-    LaunchedEffect(observe, currentAgent?.id) {
-        if (observe && currentAgent != null) runtime.openClaw.resolvePortrait(currentAgent.id)
+    LaunchedEffect(visible, isConnected, currentAgent?.id) {
+        if (visible && isConnected && currentAgent != null) runtime.openClaw.resolvePortrait(currentAgent.id)
     }
     val statusDotColor = when {
         pendingApprovals.isNotEmpty() -> LauncherColors.AlertCoral
@@ -241,12 +245,12 @@ fun OpenClawMinusOneScreen(
                             if (config.demoMode && keyboardVisible) {
                                 Text("Preview", style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
                             }
-                            if ((currentSession == null && isConnected) || openClawSignedOut) {
+                            if (currentSession == null || openClawSignedOut) {
                                 Text(
                                     text = when {
-                                        isConnected && activeSessionKey == null -> "New chat"
-                                        isConnected || openClawSignedOut -> openClawConnection.detail
-                                        else -> "Reconnecting…"
+                                        openClawSignedOut -> openClawConnection.detail
+                                        activeSessionKey == null -> "New chat"
+                                        else -> "Chat"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = LauncherColors.TextSecondary,
@@ -255,14 +259,7 @@ fun OpenClawMinusOneScreen(
                                 )
                             }
                         }
-                        if (offline && !openClawSignedOut) {
-                            Text(
-                                "Offline · last update ${shortTime(runtime.openClaw.lastUpdateMs)} · Retry",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = LauncherColors.OpenClawCyan,
-                                modifier = Modifier.clickable(onClick = runtime::reconnectOpenClaw).padding(vertical = 8.dp)
-                            )
-                        } else if (currentSession != null && !openClawSignedOut) {
+                        if (currentSession != null && !openClawSignedOut) {
                             key(currentSession.key, currentSession.sessionId, isOverlayVisible) {
                                 ChatTitle(
                                     session = currentSession,
@@ -275,6 +272,16 @@ fun OpenClawMinusOneScreen(
                     }
                 }
 
+                if (offline && !openClawSignedOut) {
+                    val updated = runtime.openClaw.lastUpdateMs?.let { " · Last update ${shortTime(it)}" }.orEmpty()
+                    Text(
+                        "Offline$updated · Retry",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LauncherColors.OpenClawCyan,
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = runtime::reconnectOpenClaw)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
                 if (!keyboardVisible) {
                     DeckUpdateBanner(
                         updateState = updateState,
@@ -318,6 +325,13 @@ fun OpenClawMinusOneScreen(
                                 },
                                 activeSessionKey = activeSessionKey,
                                 messages = messages,
+                                historyLoaded = activeSessionKey == null || openClawConnection.isDemoMode ||
+                                    messagesBySession.containsKey(activeSessionKey),
+                                retryHistory = runtime.openClaw::retryHistory,
+                                offline = offline,
+                                partialReply = interrupted?.takeIf {
+                                    it.key == activeSessionKey && it.sessionId == currentSession?.sessionId
+                                }?.text,
                                 streamingText = streaming?.text,
                                 working = streaming?.working == true,
                                 typingActor = typingActor?.takeIf { it.first == activeSessionKey }?.second,
@@ -336,7 +350,11 @@ fun OpenClawMinusOneScreen(
                                 onRestoreDraft = runtime::restoreDraft,
                                 onSendMessage = { prompt, complete ->
                                     if (runtime.selectedAgentId.value != selectedAgentId ||
-                                        runtime.activeSessionKey.value != activeSessionKey
+                                        runtime.activeSessionKey.value != activeSessionKey ||
+                                        (activeSessionKey != null && runtime.sessions.value.none {
+                                            it.key == activeSessionKey && it.agentId == selectedAgentId &&
+                                                it.sessionId == currentSession?.sessionId
+                                        })
                                     ) complete(false) else runtime.submitCommand(prompt, onComplete = complete)
                                 },
                                 onAbort = runtime::abortActiveChat,

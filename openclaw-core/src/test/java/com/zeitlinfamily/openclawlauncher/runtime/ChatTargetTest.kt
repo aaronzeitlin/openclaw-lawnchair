@@ -33,6 +33,13 @@ class ChatTargetTest {
         assertEquals(ChatTarget("owner", "owner-focus", "test"), resolve("test"))
     }
 
+    @Test fun resolvedDraftIsBoundToTheSelectedSessionId() {
+        val pinned = sessions.map { it.copy(sessionId = "id-" + it.key) }
+        fun target(text: String) = resolveChatTarget(text, "owner", "owner-focus", HouseholdRoster.defaultAgents, pinned)
+        assertEquals("id-owner-focus", target("draft")?.expectedSessionId)
+        assertEquals("id-family", target("@rosie dinner")?.expectedSessionId)
+    }
+
     @Test fun mismatchedSessionIsNotReused() {
         assertEquals(null, resolve("test", "family"))
         assertEquals(null, resolve("test", "not-in-the-latest-list"))

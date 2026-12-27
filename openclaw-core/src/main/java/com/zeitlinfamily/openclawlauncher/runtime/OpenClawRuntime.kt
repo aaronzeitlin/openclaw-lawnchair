@@ -96,8 +96,8 @@ class OpenClawRuntime private constructor(
     val streamingBySession = liveReplies.map { replies ->
         replies.mapValues { if (it.value.working) "Working…" else "Typing…" }
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000), emptyMap())
-    suspend fun observeConversation(key: String, sessionId: String) =
-        withContext(Dispatchers.Default) { openClaw.observeConversation(key, sessionId) }
+    suspend fun observeConversation(key: String, sessionId: String, feedId: Long) =
+        withContext(Dispatchers.Default) { openClaw.observeConversation(key, sessionId, feedId) }
 
     fun react(key: String, id: String, emoji: String, remove: Boolean) {
         if (_activeSessionKey.value != key) return
@@ -678,7 +678,7 @@ class OpenClawRuntime private constructor(
         val initialAgent = _selectedAgentId.value
         val initialKey = _activeSessionKey.value
         scope.launch {
-            openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt)
+            openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt, target.expectedSessionId)
                 .onSuccess { resolvedKey ->
                     if (_selectedAgentId.value == initialAgent && _activeSessionKey.value == initialKey) {
                         _selectedAgentId.value = target.agentId
