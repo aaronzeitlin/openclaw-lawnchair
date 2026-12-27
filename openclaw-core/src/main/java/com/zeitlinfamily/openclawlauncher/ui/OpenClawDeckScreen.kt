@@ -270,6 +270,7 @@ fun OpenClawMinusOneScreen(
                             }
                         }
                     }
+                    FullAppButton(FullApp.OPENCLAW, config.openClawUrl, runtime::showBanner)
                 }
 
                 if (offline && !openClawSignedOut) {
@@ -554,14 +555,22 @@ fun OpenClawRightDeckScreen(
                 when (pageIndex.toRightDeckTab()) {
                     OpenClawDeckTab.HOME_ASSISTANT -> {
                         if (haSignedOut) {
-                            CleanSignInGate(
-                                title = "Home Assistant",
-                                subtitle = haConnection.detail.takeIf { it.isNotBlank() && it != "Disconnected" }
-                                    ?: "Sign in to control lights, locks, climate, and lists",
-                                buttonLabel = "Sign in to Home Assistant",
-                                accent = LauncherColors.HomeEmerald,
-                                onSignIn = { showHaSignIn = true }
-                            )
+                            Column(Modifier.fillMaxSize()) {
+                                FullAppButton(
+                                    FullApp.HOME_ASSISTANT,
+                                    config.homeAssistantUrl,
+                                    runtime::showBanner,
+                                    Modifier.align(Alignment.End).padding(end = 16.dp, top = 8.dp)
+                                )
+                                CleanSignInGate(
+                                    title = "Home Assistant",
+                                    subtitle = haConnection.detail.takeIf { it.isNotBlank() && it != "Disconnected" }
+                                        ?: "Sign in to control lights, locks, climate, and lists",
+                                    buttonLabel = "Sign in to Home Assistant",
+                                    accent = LauncherColors.HomeEmerald,
+                                    onSignIn = { showHaSignIn = true }
+                                )
+                            }
                         } else {
                             val haAccount = runtime.homeAssistant.accountGeneration.collectAsState().value
                             HomeAssistantScreen(

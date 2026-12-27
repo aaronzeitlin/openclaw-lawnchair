@@ -68,7 +68,7 @@ fi
 echo "Using JDK: $(java -version 2>&1 | head -n1)"
 
 EXPECTED_PACKAGE="com.zeitlinfamily.openclawlauncher"
-echo "Building OpenClaw Lawnchair (${BUILD_TYPE})..."
+echo "Building Ghost Launcher (${BUILD_TYPE})..."
 if [[ "$BUILD_TYPE" == "release" ]]; then
   ./gradlew :openclaw-core:testDebugUnitTest assembleLawnWithQuickstepOpenclawRelease --no-daemon
   APK_DIR="build/outputs/apk/lawnWithQuickstepOpenclaw/release"
@@ -162,7 +162,7 @@ elif [[ "$MODE" == "github" ]]; then
   else
     gh release create "$TAG" "$APK_DST" "$DIST_DIR/update.json" \
       --repo "$REPO" \
-      --title "OpenClaw Launcher ${TAG}" \
+      --title "Ghost Launcher ${TAG}" \
       --notes "${NOTES:-Automated release ${TAG}}"
   fi
   echo "Published! GitHub update URL: https://github.com/${REPO}/releases/latest/download/update.json"
