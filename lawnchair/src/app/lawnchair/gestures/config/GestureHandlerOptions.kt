@@ -2,6 +2,7 @@ package app.lawnchair.gestures.config
 
 import android.app.Activity
 import android.content.Context
+import com.android.launcher3.BuildConfig
 
 val gestureHandlerOptions = listOf(
     GestureHandlerOption.NoOp,
@@ -14,7 +15,7 @@ val gestureHandlerOptions = listOf(
     GestureHandlerOption.OpenSearch,
     GestureHandlerOption.OpenApp,
     GestureHandlerOption.OpenAssistant,
-)
+) + if (BuildConfig.FLAVOR_channel == "openclaw") listOf(GestureHandlerOption.MorningBriefing) else emptyList()
 
 private val optionsDisabledInDeckLayout = setOf(
     GestureHandlerOption.OpenAppDrawer,

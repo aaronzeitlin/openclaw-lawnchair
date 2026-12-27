@@ -27,27 +27,35 @@ internal fun homeShortcutPlacement(widthDp: Float, heightDp: Float, fontScale: F
     else -> HomeShortcutPlacement.BESIDE
 }
 
+internal fun homeShortcutCount(widthDp: Float, placement: HomeShortcutPlacement): Int = if (placement == HomeShortcutPlacement.BELOW || widthDp >= 336f) 4 else 3
+
 internal fun FrameLayout.addHomeShortcuts(cards: View) {
     if (BuildConfig.FLAVOR_channel != "openclaw" || isInEditMode) return
     val density = resources.displayMetrics.density
     val buttonSize = (48 * density).roundToInt()
-    val stripWidth = 3 * buttonSize
+    val initialWidth = 3 * buttonSize
     val pager = cards.findViewById<View>(R.id.smartspace_card_pager)
     val cardHeight = resources.getDimensionPixelSize(R.dimen.enhanced_smartspace_height)
     val originalBottom = pager.paddingBottom
     val shortcuts = ComposeView(context).apply {
         isVisible = false
         setContent {
-            HomeShortcuts(OpenClawRuntime.getInstance(context)) { context.launcher.openOpenClawDeck(it) }
+            HomeShortcuts(OpenClawRuntime.getInstance(context), { context.launcher.showMorningBriefing() }) {
+                context.launcher.openOpenClawDeck(it)
+            }
         }
     }
-    addView(shortcuts, FrameLayout.LayoutParams(stripWidth, buttonSize, Gravity.END or Gravity.CENTER_VERTICAL))
+    addView(shortcuts, FrameLayout.LayoutParams(initialWidth, buttonSize, Gravity.END or Gravity.CENTER_VERTICAL))
     var enabled = false
     fun resize() {
         val placement = if (enabled) {
             homeShortcutPlacement(width / density, height / density, resources.configuration.fontScale)
         } else {
             HomeShortcutPlacement.HIDDEN
+        }
+        val stripWidth = homeShortcutCount(width / density, placement) * buttonSize
+        if (shortcuts.layoutParams.width != stripWidth) {
+            shortcuts.updateLayoutParams<FrameLayout.LayoutParams> { width = stripWidth }
         }
         val below = placement == HomeShortcutPlacement.BELOW
         shortcuts.isVisible = placement != HomeShortcutPlacement.HIDDEN

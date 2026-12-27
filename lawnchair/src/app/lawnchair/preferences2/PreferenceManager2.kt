@@ -881,7 +881,11 @@ class PreferenceManager2 @Inject constructor(
 
     val twoFingerSwipeUpGestureHandler = serializablePreference<GestureHandlerConfig>(
         key = stringPreferencesKey("two_finger_swipe_up_gesture_handler"),
-        defaultValue = GestureHandlerConfig.NoOp,
+        defaultValue = if (BuildConfig.FLAVOR_channel == "openclaw") {
+            GestureHandlerConfig.MorningBriefing
+        } else {
+            GestureHandlerConfig.NoOp
+        },
     )
 
     val twoFingerSwipeDownGestureHandler = serializablePreference<GestureHandlerConfig>(
