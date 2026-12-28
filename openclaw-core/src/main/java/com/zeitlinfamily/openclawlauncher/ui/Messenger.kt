@@ -114,6 +114,7 @@ internal fun ReactionBar(
     reactions: List<MessageReaction>,
     showAction: Boolean,
     connected: Boolean,
+    shareText: String?,
     onReact: (String, Boolean) -> Unit
 ) {
     var expanded by remember(connected, showAction) { mutableStateOf(false) }
@@ -143,7 +144,7 @@ internal fun ReactionBar(
                         modifier = Modifier.size(19.dp))
                 }
                 DropdownMenu(expanded = expanded && connected, onDismissRequest = { expanded = false },
-                    shape = CircleShape, containerColor = LauncherColors.SurfaceElevated.copy(alpha = 1f)) {
+                    shape = MaterialTheme.shapes.extraLarge, containerColor = LauncherColors.SurfaceElevated.copy(alpha = 1f)) {
                     Row(Modifier.padding(horizontal = 4.dp)) {
                         quickReactions.forEach { emoji ->
                             val selected = reactions.any { it.emoji == emoji && it.mine }
@@ -154,6 +155,9 @@ internal fun ReactionBar(
                                     .background(if (selected) LauncherColors.OpenClawCyan.copy(alpha = 0.2f) else Color.Transparent, CircleShape)
                             ) { Text(emoji, maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, 21.sp)) }
                         }
+                    }
+                    if (shareText != null) com.zeitlinfamily.openclawlauncher.person.favoritePerson()?.let {
+                        com.zeitlinfamily.openclawlauncher.person.FavoriteDraft(it, shareText)
                     }
                 }
             }

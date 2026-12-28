@@ -67,7 +67,8 @@ fun OpenClawSettingsContent(
     onCheckForUpdates: ((feedUrl: String) -> Unit)? = null,
     onInstallUpdate: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
-    showUpdates: Boolean = true
+    showUpdates: Boolean = true,
+    favorite: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
     val config by runtime.config.collectAsState()
@@ -394,6 +395,7 @@ fun OpenClawSettingsContent(
                     }
                 }
 
+                favorite()
                 if (showUpdates) GhostUpdateCard(runtime, onCheck = ::triggerCheckUpdates, onInstall = onInstallUpdate)
                 ConnectionGroup("Update source", "Launcher feed URL", edited = feedEdited) {
                     OutlinedTextField(
@@ -489,7 +491,7 @@ private fun SignOutButton(enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ConnectionGroup(
+internal fun ConnectionGroup(
     title: String,
     detail: String,
     edited: Boolean = false,

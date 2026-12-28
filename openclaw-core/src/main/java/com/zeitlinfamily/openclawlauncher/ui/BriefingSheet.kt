@@ -1,5 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
+import com.zeitlinfamily.openclawlauncher.person.FavoriteDraft
+import com.zeitlinfamily.openclawlauncher.person.favoritePerson
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -116,6 +118,7 @@ private fun BriefingSheet(
     // An open sheet should also refresh at the Pacific day boundary with auto-save off.
     LaunchedEffect(state.edition) { briefing.refresh(explicit = true) }
     val context = LocalContext.current
+    val person = favoritePerson()
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -181,6 +184,7 @@ private fun BriefingSheet(
                                 }
                             }
                         }
+                        if (person != null) FavoriteDraft(person, story.title + "\n" + story.url, compact = true)
                         IconButton(onClick = { ask(story) }) {
                             Icon(Icons.Rounded.Forum, "Ask OpenClaw about " + story.title,
                                 tint = LauncherColors.OpenClawCyan, modifier = Modifier.size(20.dp))

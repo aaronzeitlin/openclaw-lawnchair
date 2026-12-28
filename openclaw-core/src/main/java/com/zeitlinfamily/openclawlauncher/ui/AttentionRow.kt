@@ -60,6 +60,11 @@ internal fun AttentionRow(alert: HomeAlert, act: (AlertAction) -> Unit, ask: () 
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = ask) { Text("Ask OpenClaw", color = LauncherColors.HomeEmerald) }
                     if (state.dismissDirection == SwipeToDismissBoxValue.Settled) {
+                        com.zeitlinfamily.openclawlauncher.person.favoritePerson()?.let { person ->
+                            com.zeitlinfamily.openclawlauncher.person.FavoriteDraft(
+                                person, "Home Assistant · " + alert.entity.friendlyName + " · " + alert.kind.label, compact = true
+                            )
+                        }
                         TextButton(onClick = { act(AlertAction.SNOOZE) }) { Text("Snooze 1 day", color = LauncherColors.TextPrimary) }
                     }
                 }

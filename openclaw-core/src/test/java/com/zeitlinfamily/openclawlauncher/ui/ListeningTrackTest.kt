@@ -6,6 +6,13 @@ import org.junit.Test
 class ListeningTrackTest {
     private val song = ListeningTrack("Track", "Artist", 120000, true, 5, 5000, 1000, 1.5f)
 
+    @Test fun shareUsesOnlyVerifiedTrackPathsOrEncodedSearch() {
+        val id = "01AbCdefghijklmnopqrst"
+        assertTrue(song.copy(mediaId = "spotify:track:$id").shareText().endsWith("https://open.spotify.com/track/$id"))
+        assertTrue(song.copy(title = "A/B?", mediaId = "https://elsewhere").shareText()
+            .endsWith("https://open.spotify.com/search/A%2FB%3F%20%E2%80%94%20Artist"))
+    }
+
     @Test fun spotifyOnlyWhenNotificationAndControllerAgree() {
         val spotify = "com.spotify.music"
         assertTrue(SpotifyPanel.matches(spotify, spotify))

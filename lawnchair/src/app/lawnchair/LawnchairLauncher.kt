@@ -106,6 +106,18 @@ class LawnchairLauncher : QuickstepLauncher() {
     internal val deckHandoff by unsafeLazy {
         com.zeitlinfamily.openclawlauncher.ui.DeckHandoff(OpenClawRuntime.getInstance(this), ::openOpenClawDeck, ::showMorningBriefing)
     }
+    private val favorite by unsafeLazy { FavoriteShortcut(this) }
+
+    fun handleFavoriteHold(view: View) = view.isFavoriteShortcut() && favorite.hold(view)
+
+    fun drawFavoriteIndicator(view: BubbleTextView, canvas: android.graphics.Canvas) {
+        if (view.isFavoriteShortcut()) favorite.draw(view, canvas)
+    }
+
+    internal fun showFavorite() {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.show(true)
+    }
+
     private val briefing = com.zeitlinfamily.openclawlauncher.ui.BriefingPanel()
 
     private val player = com.zeitlinfamily.openclawlauncher.ui.SpotifyPanel()
@@ -201,6 +213,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         layoutInflater.factory2 = LawnchairLayoutFactory(this)
         super.onCreate(savedInstanceState)
 
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.observe()
         prefs.launcherTheme.subscribeChanges(this, ::updateTheme)
         handleOpenClawAuthIntent(intent)
         launcher.stateManager.addStateListener(clearSearchStateListener)
@@ -303,6 +316,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
         super.onNewIntent(intent)
         if (intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.close()
             player.close()
             briefing.close()
             rightOverlay.hideOverlay(false)
@@ -524,6 +538,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onPause() {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.close()
         player.close()
         OpenClawRuntime.onLauncherPaused()
         super.onPause()
@@ -580,6 +595,7 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun getDefaultOverlay(): LauncherOverlayManager = defaultOverlay
 
     fun openOpenClawDeck(tab: OpenClawDeckTab? = null) {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.close()
         player.close()
         briefing.close()
         when (tab) {
