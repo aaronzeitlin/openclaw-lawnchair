@@ -105,8 +105,11 @@ private fun HomeShortcutRow(
                 else -> null
             },
             modifier = shortcutModifier,
-            longClickLabel = "Open activity",
-            onLongClick = handoff::openActivity
+            longClickLabel = if (review == 0 && unread > 0) "Open unread updates" else "Open activity",
+            onLongClick = {
+                if (review == 0 && unread > 0) handoff.showActivity(ActivityFilter.UNREAD)
+                else handoff.openActivity()
+            }
         ) { open(OpenClawDeckTab.OPENCLAW) }
         Shortcut(
             Icons.Rounded.Home, "Home Assistant", LauncherColors.HomeEmerald,

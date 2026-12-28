@@ -127,6 +127,7 @@ internal fun AgentSheetContent(
     inbox: ActivityInbox,
     agents: List<OpenClawAgent>,
     sheet: AgentSheet,
+    initialFilter: ActivityFilter,
     directory: AgentPanel,
     selectedAgentId: String,
     connection: GatewayConnectionState,
@@ -160,7 +161,7 @@ internal fun AgentSheetContent(
             isAppearanceLightNavigationBars = false
         )
     ) {
-        var filter by remember { mutableStateOf(ActivityFilter.ALL) }
+        var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
         var query by remember { mutableStateOf("") }
         var archive by remember { mutableStateOf(false) }
         var loading by remember { mutableStateOf(false) }
@@ -218,11 +219,19 @@ internal fun AgentSheetContent(
                         item { PanelHeading(title) }
                         items(group, key = { it.id }) { agent ->
                             val active = agent.id == selectedAgentId
+                            val updates = directory.activity.filter { it.agent.id == agent.id }
+                            val count = updates.count { it.session.unread }
+                            val latest = updates.firstOrNull()
+                            val status = listOfNotNull(
+                                "Live now".takeIf { latest?.streaming == true },
+                                "$count unread".takeIf { count > 0 },
+                                updates.firstOrNull { it.session.unread }?.session?.topic?.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
                             val interactive = group !== directory.workers
                             AgentRow(
                                 agent = agent,
                                 heading = agent.displayName,
-                                detail = agent.roleSummary.ifBlank { agent.destination },
+                                detail = status.ifBlank { agent.roleSummary.ifBlank { agent.destination } },
                                 active = active,
                                 onClick = if (interactive) ({ onSelectAgent(agent.id) }) else null
                             )
@@ -285,7 +294,7 @@ internal fun AgentSheetContent(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
                     )
-                    ActivityFilters(filter) {
+                    ActivityFilters(filter, feed.count { it.session.unread }) {
                         focus.clearFocus()
                         if (filter != it) selected = emptySet()
                         filter = it
@@ -295,6 +304,8 @@ internal fun AgentSheetContent(
                     PanelHeading(when {
                         query.isNotBlank() -> "No matching activity"
                         archive -> "No archived activity here"
+                        filter == ActivityFilter.UNREAD -> "All caught up"
+                        filter == ActivityFilter.PROJECTS -> "No project activity yet"
                         else -> "No recent activity here"
                     })
                 }

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -32,8 +33,13 @@ sealed interface UpdateState {
     data class Available(val manifest: UpdateManifest) : UpdateState
     data class Downloading(val manifest: UpdateManifest, val progressPct: Int) : UpdateState
     data class ReadyToInstall(val manifest: UpdateManifest, val apkFile: File) : UpdateState
-    data class Error(val message: String) : UpdateState
+    data class Error(val message: String, val retryCheck: Boolean = false) : UpdateState
 }
+
+internal class FeedUnavailable(message: String, val retryNow: Boolean = true) : java.io.IOException(message)
+
+private fun Throwable.transientFeedFailure() = this is FeedUnavailable || this is java.net.UnknownHostException ||
+    this is java.net.SocketException || this is java.net.SocketTimeoutException
 
 class AppUpdateManager(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -54,18 +60,29 @@ class AppUpdateManager(
             return@withContext Result.failure(IllegalArgumentException("Update feed URL not configured"))
         }
         runCatching {
-            val req = Request.Builder()
-                .url(clean)
-                .header("Accept", "application/json")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("Update check failed (HTTP ${resp.code})")
+            val req = Request.Builder().url(clean).header("Accept", "application/json").build()
+            // Retry only a manifest GET. Never replay a download, chat or home action.
+            fun read(): UpdateManifest {
+                return httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code in setOf(502, 503, 504, 530)) {
+                        throw FeedUnavailable("Update server unavailable (HTTP ${resp.code}). Try again later.",
+                            resp.header("Retry-After") == null)
+                    }
+                    check(resp.isSuccessful) { "Update check failed (HTTP ${resp.code})" }
+                    json.decodeFromString<UpdateManifest>(resp.body?.string().orEmpty())
                 }
-                val body = resp.body?.string().orEmpty()
-                val manifest = json.decodeFromString<UpdateManifest>(body)
-                if (manifest.versionCode > currentVersionCode) manifest else null
             }
+            val manifest = try {
+                read()
+            } catch (e: Exception) {
+                if (!e.transientFeedFailure() || (e is FeedUnavailable && !e.retryNow)) throw e
+                delay(900)
+                read()
+            }
+            manifest.takeIf { it.versionCode > currentVersionCode }
+        }.recoverCatching { error ->
+            if (error is FeedUnavailable || !error.transientFeedFailure()) throw error
+            throw FeedUnavailable("Can’t reach the update server. Check your connection and try again.")
         }
     }
 
@@ -114,7 +131,7 @@ class AppUpdateManager(
             try {
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        throw IllegalStateException("APK download failed (HTTP ${resp.code})")
+                        throw IllegalStateException(if (resp.code == 530) "Update server unavailable. Try downloading again later." else "APK download failed (HTTP ${resp.code})")
                     }
                     val body = resp.body ?: throw IllegalStateException("Empty APK response")
                     val total = body.contentLength()

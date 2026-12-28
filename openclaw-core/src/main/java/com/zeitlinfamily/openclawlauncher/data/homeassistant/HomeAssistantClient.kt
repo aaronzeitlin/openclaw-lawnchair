@@ -122,6 +122,7 @@ class HomeAssistantClient(
             HaEntity("camera.front_porch_live", "idle", "Front porch"),
             HaEntity("camera.driveway_live", "idle", "Driveway"),
             HaEntity(HOUSE_GOODNIGHT, "off", "Goodnight", areaName = "Main Floor"),
+            HaEntity("weather.home", "partlycloudy", "Home", weatherReading = "46°F"),
             HaEntity("todo.groceries", "3", "Groceries", areaName = "Kitchen")
         ).associateBy { it.entityId }
 
@@ -798,6 +799,11 @@ class HomeAssistantClient(
                 mediaTitle = attrs["media_title"]?.jsonPrimitive?.contentOrNull,
                 batteryLevel = attrs["battery_level"]?.jsonPrimitive?.intOrNull,
                 groupMembers = members,
+                weatherReading = if (entityId.startsWith("weather.")) {
+                    val unit = (attrs["temperature_unit"] as? JsonPrimitive)?.contentOrNull
+                    val value = (attrs["temperature"] as? JsonPrimitive)?.doubleOrNull
+                    if (unit in setOf("°F", "°C") && value != null && value.isFinite()) "${value.roundToInt()}$unit" else null
+                } else null,
                 familyEvent = if (entityId == "calendar.family" || entityId == "calendar.household")
                     (attrs["message"] as? JsonPrimitive)?.contentOrNull?.trim()?.take(100) else null,
                 lastChanged = obj["last_changed"]?.jsonPrimitive?.contentOrNull

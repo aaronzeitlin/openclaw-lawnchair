@@ -28,6 +28,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RouteChangesTest {
+    @Test fun vpnAddressChangesAndValidationFlappingDoNotStarveRechecks() = runTest {
+        var verified = 0
+        val routes = RouteChanges<Int>(this, {}) { delay(100); verified++ }
+        val vpn = Route(false, false, true, true)
+        val first = LinkShape("tun0", emptySet(), emptyList())
+        routes.available(1)
+        routes.capabilities(1, vpn)
+        routes.link(1, first)
+        repeat(5) { delay(100); routes.capabilities(1, vpn.copy(validated = it % 2 == 1)) }
+        delay(100)
+        assertEquals(1, verified)
+        routes.link(1, first.copy(dns = listOf(java.net.InetAddress.getLoopbackAddress())))
+        delay(600)
+        assertEquals(2, verified)
+        routes.available(2)
+        routes.link(2, first)
+        delay(600)
+        routes.link(1, first.copy(device = "stale"))
+        routes.link(2, first)
+        delay(600)
+        assertEquals(3, verified)
+    }
+
     @Test fun wakingOnTheSameNetworkChecksOnceAndRespectsLossAndPendingHandovers() = runTest {
         var checks = 0
         var invalidations = 0

@@ -34,7 +34,8 @@ data class HaEntity(
     val groupMembers: List<String> = emptyList(),
     val lastChanged: String? = null,
     val familyEvent: String? = null,
-    val supportsClose: Boolean = false
+    val supportsClose: Boolean = false,
+    val weatherReading: String? = null
 ) {
     val isActive: Boolean
         get() = when (domain) {

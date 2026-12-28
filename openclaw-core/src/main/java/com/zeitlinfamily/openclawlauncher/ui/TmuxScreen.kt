@@ -189,9 +189,11 @@ internal fun TmuxScreen(
             var lastLayoutMs = 0L
         }
     }
+    var readingHistory by remember { mutableStateOf(false) }
     fun followPrompt() {
         terminalViewHolder.scroll?.stop()
         terminalViewHolder.view?.followPrompt()
+        readingHistory = (terminalViewHolder.view?.topRow ?: 0) < 0
     }
     val promptTop = remember { mutableIntStateOf(0) }
     val prompting by rememberUpdatedState(sshPrompt != null)
@@ -402,6 +404,7 @@ internal fun TmuxScreen(
                 keyboard?.hide()
                 onHome()
             },
+            onLatest = if (directInput && readingHistory) ::followPrompt else null,
             onPreview = if (!directInput) null else ({
                 val display = terminalSession.emulator
                 if (display != null && terminalSession.isRunning && !display.credentialPrompt()) {
@@ -427,7 +430,7 @@ internal fun TmuxScreen(
                             updatePromptPosition(this)
                             currentSession?.emulator?.let { latestResize?.invoke(it.mColumns, it.mRows) }
                         }
-                        val scroll = TerminalScroll(this)
+                        val scroll = TerminalScroll(this) { readingHistory = it }
                         terminalViewHolder.scroll = scroll
                         setOnTouchListener { v, event ->
                             if (editing) {
@@ -472,6 +475,7 @@ internal fun TmuxScreen(
                     // This also repaints in-place progress updates without a keyboard resize.
                     val revision = screenRevision.value
                     view.refreshOutput()
+                    readingHistory = view.topRow < 0
                     if (revision != terminalViewHolder.lastRevision && isActivePage) {
                         terminalViewHolder.lastRevision = revision
                         view.postInvalidateOnAnimation()

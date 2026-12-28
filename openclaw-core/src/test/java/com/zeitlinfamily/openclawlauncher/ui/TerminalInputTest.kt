@@ -8,6 +8,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalInputTest {
+    @Test fun wheelBurstsStayBoundedAndReverseWithoutReplayingOldSteps() {
+        val wheel = WheelQueue()
+        wheel.offer(-18)
+        assertEquals(listOf(-1, -1, -1, -1, 0), List(5) { wheel.next() })
+        wheel.offer(3)
+        assertEquals(1, wheel.next())
+        wheel.offer(-2)
+        assertEquals(-1, wheel.next())
+        wheel.clear()
+        assertEquals(false, wheel.pending)
+        assertEquals(0, wheel.next())
+    }
+
     @Test fun trustAndDisconnectRequireAnExplicitAnswer() {
         for (prompt in listOf(ShellPrompt.TRUST, ShellPrompt.DISCONNECT)) {
             for (input in listOf("", "y", "r", "e", "yes\n", " yes", "yes;exit")) {

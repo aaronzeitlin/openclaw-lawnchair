@@ -5,6 +5,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.*
@@ -49,7 +50,8 @@ internal fun rememberNetworkShortcut(): () -> Unit {
 }
 
 @Composable
-internal fun TerminalHeader(target: String, route: Route?, onHome: () -> Unit, onPreview: (() -> Unit)?) {
+internal fun TerminalHeader(target: String, route: Route?, onHome: () -> Unit,
+    onLatest: (() -> Unit)?, onPreview: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onHome) {
             Icon(Icons.Rounded.Home, "Return to Home", Modifier.size(19.dp), tint = LauncherColors.TextSecondary)
@@ -60,6 +62,12 @@ internal fun TerminalHeader(target: String, route: Route?, onHome: () -> Unit, o
             TextButton(onClick = rememberNetworkShortcut()) {
                 Text(route.label, color = if (route.vpn) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
                     style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (onLatest != null) {
+            IconButton(onClick = onLatest) {
+                Icon(Icons.Rounded.ArrowDownward, "Jump to live output", Modifier.size(20.dp),
+                    tint = LauncherColors.WarmAmber)
             }
         }
         if (onPreview != null) {

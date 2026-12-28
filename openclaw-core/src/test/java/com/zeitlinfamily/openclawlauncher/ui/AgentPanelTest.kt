@@ -13,6 +13,16 @@ class AgentPanelTest {
     private val cron = OpenClawSession("agent:owner:cron:run", agentId = "owner", updatedAtMs = 90)
     private val regular = OpenClawSession("agent:owner:main", agentId = "owner", updatedAtMs = 10)
 
+    @Test fun unreadAndProjectFiltersUseVisibleRowsOnly() {
+        val project = regular.copy(hasWorktree = true)
+        val civic = regular.copy(key = "agent:civic-sound:main", agentId = "civic-sound", unread = true)
+        val hidden = regular.copy(key = "agent:parent:main", agentId = "parent", unread = true, hasWorktree = true)
+        val activity = buildAgentPanel(agents, listOf(project, civic, hidden, cron), setOf(project.key)).activity
+        fun rows(filter: ActivityFilter) = activity.activityGroups(filter).flatMap { it.second }.map { it.session }
+        assertEquals(listOf(project, civic), rows(ActivityFilter.PROJECTS))
+        assertEquals(listOf(civic), rows(ActivityFilter.UNREAD))
+    }
+
     @Test fun activityShowsDelegatedWorkWithoutPromotingWorkersOrOtherProfiles() {
         val chats = listOf(
             cron, regular,

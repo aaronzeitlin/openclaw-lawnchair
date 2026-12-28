@@ -31,6 +31,23 @@ internal class ScrollSteps(val pixels: Int, private var roundFirstStep: Boolean 
     }
 }
 
+// Each remote wheel notch can move five rows. Keep only a few frames of intent
+// during fast drags, and discard the old direction immediately on reversal.
+internal class WheelQueue {
+    private var steps = 0
+    val pending get() = steps != 0
+
+    fun offer(count: Int) {
+        if (count == 0) return
+        if (steps.sign != count.sign) clear()
+        steps = (steps + count).coerceIn(-4, 4)
+    }
+
+    fun next(): Int = steps.sign.also { steps -= it }
+
+    fun clear() { steps = 0 }
+}
+
 private enum class ScrollTarget { HISTORY, WHEEL, ARROWS }
 
 private fun TerminalEmulator.scrollTarget() = when {
@@ -40,7 +57,7 @@ private fun TerminalEmulator.scrollTarget() = when {
 }
 
 /** Own vertical touch drags only. Termux retains taps, text selection, mouse and pinch. */
-internal class TerminalScroll(private val view: TerminalView) : Runnable {
+internal class TerminalScroll(private val view: TerminalView, private val onHistory: (Boolean) -> Unit) : Runnable {
     private val config = ViewConfiguration.get(view.context)
     private val fling = OverScroller(view.context)
     private var velocity: VelocityTracker? = null
@@ -54,10 +71,27 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
     private var claimed = false
     private var keyboard = false
 
-    val scrolling get() = claimed || !fling.isFinished
+    private val wheel = WheelQueue()
+    private val deliverWheel = object : Runnable {
+        override fun run() {
+            if (!canContinue()) {
+                stop()
+                return
+            }
+            val step = wheel.next()
+            if (step == 0) return
+            val button = if (step < 0) TerminalEmulator.MOUSE_WHEELUP_BUTTON else TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
+            emulator?.sendMouseEvent(button, cell[0] + 1, cell[1] + 1, true)
+            if (wheel.pending) view.postOnAnimation(this)
+        }
+    }
+
+    val scrolling get() = claimed || !fling.isFinished || wheel.pending
 
     fun stop() {
         view.removeCallbacks(this)
+        view.removeCallbacks(deliverWheel)
+        wheel.clear()
         fling.forceFinished(true)
         velocity?.recycle()
         velocity = null
@@ -110,6 +144,7 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
                 val dy = event.y - startY
                 val slop = config.scaledTouchSlop.toFloat()
                 if (abs(dy) <= slop || abs(dx) >= abs(dy)) return false
+                lastY = startY + slop * dy.sign
                 claimed = true
                 view.parent?.requestDisallowInterceptTouchEvent(true)
                 val cancel = MotionEvent.obtain(event)
@@ -151,8 +186,11 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
     private fun sameScreen(): Boolean =
         view.currentSession?.emulator === emulator && emulator?.scrollTarget() == target
 
+    private fun canContinue() =
+        view.isAttachedToWindow && view.isShown && sameScreen() && !view.isSelectingText && view.hasWindowFocus()
+
     override fun run() {
-        if (!view.isAttachedToWindow || !view.isShown || !sameScreen() || view.isSelectingText) {
+        if (!canContinue()) {
             stop()
             return
         }
@@ -170,11 +208,13 @@ internal class TerminalScroll(private val view: TerminalView) : Runnable {
         when (target) {
             ScrollTarget.HISTORY -> {
                 view.topRow = (view.topRow + count).coerceIn(-screen.screen.activeTranscriptRows, 0)
+                onHistory(view.topRow < 0)
                 view.postInvalidateOnAnimation()
             }
             ScrollTarget.WHEEL -> {
-                val button = if (count < 0) TerminalEmulator.MOUSE_WHEELUP_BUTTON else TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
-                repeat(abs(count)) { screen.sendMouseEvent(button, cell[0] + 1, cell[1] + 1, true) }
+                val scheduled = wheel.pending
+                wheel.offer(count)
+                if (!scheduled) view.postOnAnimation(deliverWheel)
             }
             ScrollTarget.ARROWS -> {
                 val key = if (count < 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN

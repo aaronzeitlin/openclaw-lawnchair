@@ -62,6 +62,21 @@ internal fun AgentContact(
                     }
                 }
             }
+            if (activity.isNotEmpty()) item {
+                val unread = activity.count { it.session.unread }
+                val live = activity.count { it.streaming }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, count) in listOf("Unread" to unread, "Live" to live, "Chats" to chats.size, "Runs" to work.size)) {
+                        Surface(Modifier.weight(1f), shape = RoundedCornerShape(14.dp), color = LauncherColors.Surface) {
+                            Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(count.toString(), color = if (count > 0) accent else LauncherColors.TextSecondary,
+                                    style = MaterialTheme.typography.titleLarge)
+                                Text(label, color = LauncherColors.TextSecondary, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
             if (market) item {
                 Surface(shape = RoundedCornerShape(20.dp), color = LauncherColors.Surface, contentColor = LauncherColors.TextPrimary) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
