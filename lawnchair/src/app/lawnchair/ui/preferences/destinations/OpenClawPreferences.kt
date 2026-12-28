@@ -25,7 +25,6 @@ import app.lawnchair.ui.preferences.LocalIsExpandedScreen
 import app.lawnchair.ui.preferences.components.layout.PreferenceScaffold
 import com.android.launcher3.R
 import com.zeitlinfamily.openclawlauncher.person.FavoriteSettings
-import com.zeitlinfamily.openclawlauncher.person.pickedPerson
 import com.zeitlinfamily.openclawlauncher.person.refreshFavoriteContacts
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawSettingsContent
@@ -53,27 +52,34 @@ fun OpenClawPreferences(
                     FavoriteSettings(
                         NotificationManager.INSTANCE.get(context).notifications,
                         app.lawnchair.ui.preferences.components.notificationServiceEnabled(),
-                        contactPicker = { id, selected ->
-                            val scope = rememberCoroutineScope()
+                        contactPicker = { byName, selected ->
                             val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                                val uri = result.data?.data
-                                if (result.resultCode == android.app.Activity.RESULT_OK && uri != null) {
-                                    scope.launch {
-                                        val person = pickedPerson(context, uri, id)
-                                        if (person != null) selected(person) else Toast.makeText(context, "Choose a contact with a valid mobile number", Toast.LENGTH_LONG).show()
-                                    }
+                                if (result.resultCode == android.app.Activity.RESULT_OK) {
+                                    val clip = result.data?.clipData
+                                    val single = if (clip?.itemCount == 1) clip.getItemAt(0).uri else null
+                                    val data = result.data?.data
+                                    selected(
+                                        when {
+                                            (clip?.itemCount ?: 0) > 1 -> null
+                                            data != null && single != null && data != single -> null
+                                            else -> data ?: single
+                                        },
+                                    )
                                 }
                             }
                             OutlinedButton(
                                 onClick = {
+                                    val type = if (byName) ContactsContract.Contacts.CONTENT_TYPE else ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
                                     try {
-                                        pick.launch(Intent(Intent.ACTION_PICK).setType(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE))
+                                        pick.launch(Intent(Intent.ACTION_PICK).setType(type))
                                     } catch (_: android.content.ActivityNotFoundException) {
-                                        Toast.makeText(context, "No Contacts app available", Toast.LENGTH_LONG).show()
+                                        selected(null)
+                                    } catch (_: SecurityException) {
+                                        selected(null)
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Choose from Contacts") }
+                            ) { Text(if (byName) "Choose by name" else "Choose from Contacts") }
                         },
                         syncAccess = {
                             val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

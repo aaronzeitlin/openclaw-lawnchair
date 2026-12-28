@@ -1,10 +1,14 @@
 package com.zeitlinfamily.openclawlauncher.person
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.service.notification.StatusBarNotification
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,7 +46,7 @@ internal fun Portrait(avatar: Bitmap?, modifier: Modifier, initial: String = "G"
 fun FavoriteSettings(
     notifications: StateFlow<List<StatusBarNotification>>,
     accessEnabled: Boolean,
-    contactPicker: @Composable (String, (FavoritePerson) -> Unit) -> Unit,
+    contactPicker: @Composable (Boolean, (Uri?) -> Unit) -> Unit,
     syncAccess: @Composable () -> Unit,
     photoPicker: @Composable ((Bitmap) -> Unit) -> Unit
 ) {
@@ -117,10 +121,15 @@ fun FavoriteSettings(
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            contactPicker(id) choose@{ result ->
+            var selectionError by remember(syncEnabled) { mutableStateOf<PhoneSelection.Failure?>(null) }
+            var choices by remember { mutableStateOf<List<PhoneChoice>>(emptyList()) }
+            var direct by remember(syncEnabled) { mutableStateOf(false) }
+            fun select(result: FavoritePerson) {
+                choices = emptyList()
+                selectionError = null
                 if (saved != null && !samePerson(saved, result)) {
                     feedback("To choose a different person, tap Add person.")
-                    return@choose
+                    return
                 }
                 if (enteredNumber(phone) != result.number) {
                     linked = null
@@ -131,13 +140,64 @@ fun FavoriteSettings(
                 picked = result
                 phone = result.number
             }
+            val byName = syncEnabled && !direct
+            if (!busy) contactPicker(byName) { uri ->
+                busy = true
+                scope.launch {
+                    try {
+                        when (val answer = pickedPhones(context, uri, id)) {
+                            is PhoneSelection.Failure -> selectionError = answer
+                            is PhoneSelection.Options -> {
+                                selectionError = null
+                                if (answer.lines.size == 1 && !answer.hasInvalid) select(answer.lines.single().person)
+                                else choices = answer.lines
+                            }
+                        }
+                    } finally { busy = false }
+                }
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            selectionError?.let { failure ->
+                Text(failure.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                if (syncEnabled) {
+                    TextButton(onClick = { direct = !direct; selectionError = null }) {
+                        Text(if (byName) "Pick a phone number instead" else "Pick a person instead")
+                    }
+                } else {
+                    Text("For another way to pick a number, allow Contacts access and choose the person by name.",
+                        style = MaterialTheme.typography.bodySmall)
+                    syncAccess()
+                }
+            }
+            if (choices.isNotEmpty()) {
+                AlertDialog(
+                    onDismissRequest = { choices = emptyList() },
+                    title = { Text("Choose a number for ${choices.first().person.name}", maxLines = 2) },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            choices.forEach { line ->
+                                OutlinedButton({ select(line.person) }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        line.type?.takeIf { it != Phone.TYPE_CUSTOM }?.let {
+                                            Text(Phone.getTypeLabel(context.resources, it, null).toString(),
+                                                style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        Text(line.person.number, style = MaterialTheme.typography.titleMedium)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = { TextButton({ choices = emptyList() }) { Text("Cancel") } }
+                )
+            }
             if (current?.contact != null) {
                 Text(current.number, style = MaterialTheme.typography.titleMedium)
                 if (current.unavailable) Text("Choose a current number from Contacts.", color = MaterialTheme.colorScheme.error)
-                if (!syncEnabled) syncAccess()
+                if (!syncEnabled && selectionError == null) syncAccess()
                 current.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             } else if (primary) {
-                OutlinedTextField(phone, { phone = it.take(30); linked = null }, singleLine = true,
+                OutlinedTextField(phone, { phone = it.take(30); linked = null; selectionError = null }, singleLine = true,
                     label = { Text("Gabby’s phone number") }, isError = phone.isNotBlank() && number == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
                 Text("Or enter a US number or a number with country code.", style = MaterialTheme.typography.bodySmall)

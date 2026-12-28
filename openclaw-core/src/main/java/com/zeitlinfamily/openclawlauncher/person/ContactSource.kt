@@ -71,25 +71,105 @@ internal fun samePerson(current: FavoritePerson, next: FavoritePerson): Boolean 
 
 private fun Cursor.value(column: String) = getColumnIndex(column).takeIf { it >= 0 }?.let(::getString)
 
-// ACTION_PICK grants temporary read access to a single phone row. Only retain
-// its confirmed number, display name and stable lookup reference.
-suspend fun pickedPerson(context: Context, uri: Uri, id: String): FavoritePerson? = withContext(Dispatchers.IO) {
-    if (uri.scheme != "content" || uri.authority != ContactsContract.AUTHORITY || !isFavoriteId(id)) return@withContext null
-    runCatching {
-        val fields = arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.DISPLAY_NAME, Phone.CONTACT_ID, Phone.LOOKUP_KEY, Data.MIMETYPE)
-        context.contentResolver.query(uri, fields, null, null, null)?.use { row ->
-            if (row.count != 1 || !row.moveToFirst()) return@use null
-            // Verify the actual selected row, even if the picker URI has a generic MIME type.
-            if (row.value(Data.MIMETYPE) != Phone.CONTENT_ITEM_TYPE) return@use null
-            val number = contactNumber(row.value(Phone.NUMBER), row.value(Phone.NORMALIZED_NUMBER)) ?: return@use null
-            val name = displayName(row.value(Phone.DISPLAY_NAME)).ifBlank { if (id == FAVORITE_ID) "Gabby" else "Favorite" }
-            val key = row.value(Phone.LOOKUP_KEY)?.takeIf { it.isNotBlank() } ?: return@use null
-            val contactId = row.value(Phone.CONTACT_ID)?.toLongOrNull()?.takeIf { it > 0 } ?: return@use null
-            val contact = ContactLink(contactId, key, context.canSyncFavorites())
-            refreshContact(context, FavoritePerson(number, id = id, name = name, contact = contact))
-        }
-    }.getOrNull()
+internal sealed interface PhoneSelection {
+    data class Options(val lines: List<PhoneChoice>, val hasInvalid: Boolean) : PhoneSelection
+    enum class Failure(val message: String) : PhoneSelection {
+        NO_RESULT("Contacts didn’t share a selection."),
+        ACCESS("Contacts didn’t allow Ghost to read this selection."),
+        LINK("Contacts didn’t share a link to this person."),
+        NO_NUMBER("This contact has no phone number."),
+        INVALID("Check the country code and remove any extension in Contacts."),
+        AMBIGUOUS("Choose one contact or phone number at a time."),
+        UNREADABLE("Ghost couldn’t read the selected contact.")
+    }
 }
+
+internal data class PhoneLine(val raw: String?, val normalized: String?, val lookup: String?, val type: Int? = null)
+internal data class PhoneChoice(val person: FavoritePerson, val type: Int?)
+
+internal enum class PickedItem { PERSON, PHONE }
+
+internal fun pickedItem(path: List<String>): PickedItem? {
+    fun positiveId(index: Int) = (path.getOrNull(index)?.toLongOrNull() ?: 0L) > 0
+    return when {
+        path.size == 2 && path[0] == "contacts" && positiveId(1) -> PickedItem.PERSON
+        path.size in 3..4 && path[0] == "contacts" && path[1] == "lookup" &&
+            path[2].isNotBlank() && (path.size == 3 || positiveId(3)) -> PickedItem.PERSON
+        path.size == 2 && path[0] == "data" && positiveId(1) -> PickedItem.PHONE
+        path.size == 3 && path[0] == "data" && path[1] == "phones" && positiveId(2) -> PickedItem.PHONE
+        else -> null
+    }
+}
+
+internal fun phoneOptions(
+    id: String,
+    link: ContactLink,
+    name: String?,
+    lines: List<PhoneLine>
+): PhoneSelection {
+    if (lines.isEmpty()) return PhoneSelection.Failure.NO_NUMBER
+    if (lines.any { it.lookup != link.lookup }) return PhoneSelection.Failure.LINK
+    val label = displayName(name).ifBlank { if (id == FAVORITE_ID) "Gabby" else "Favorite" }
+    val options = lines.mapNotNull { line ->
+        val number = contactNumber(line.raw, line.normalized) ?: return@mapNotNull null
+        PhoneChoice(FavoritePerson(number, id = id, name = label, contact = link), line.type)
+    }
+    if (options.isEmpty()) return PhoneSelection.Failure.INVALID
+    return PhoneSelection.Options(options.distinctBy { it.person.number }, options.size != lines.size)
+}
+
+// With Contacts access, request a person and read only their lines. Without
+// access, use the temporary grant for the specific phone row the user picked.
+internal suspend fun pickedPhones(context: Context, uri: Uri?, id: String): PhoneSelection = withContext(Dispatchers.IO) {
+    if (uri == null) return@withContext PhoneSelection.Failure.NO_RESULT
+    if (uri.scheme != "content" || uri.authority != ContactsContract.AUTHORITY || !isFavoriteId(id)) {
+        return@withContext PhoneSelection.Failure.UNREADABLE
+    }
+    val resolver = context.contentResolver
+    val synced = context.canSyncFavorites()
+    try {
+        val item = pickedItem(uri.pathSegments) ?: return@withContext PhoneSelection.Failure.UNREADABLE
+        val personUri = item == PickedItem.PERSON
+        if (personUri && !synced) return@withContext PhoneSelection.Failure.ACCESS
+        val fields = if (personUri) {
+            arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME)
+        } else {
+            arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.DISPLAY_NAME, Phone.CONTACT_ID, Phone.LOOKUP_KEY, Data.MIMETYPE)
+        }
+        resolver.query(uri, fields, null, null, null)?.use { row ->
+            if (!row.moveToFirst()) return@use PhoneSelection.Failure.NO_RESULT
+            if (row.count != 1) return@use PhoneSelection.Failure.AMBIGUOUS
+            val name = row.value(Contacts.DISPLAY_NAME)
+            val key = row.value(Contacts.LOOKUP_KEY)?.takeIf { it.isNotBlank() } ?: return@use PhoneSelection.Failure.LINK
+            val contactId = row.value(if (personUri) Contacts._ID else Phone.CONTACT_ID)
+                ?.toLongOrNull()?.takeIf { it > 0 } ?: return@use PhoneSelection.Failure.LINK
+            val link = ContactLink(contactId, key, synced)
+            if (!personUri) {
+                if ((row.value(Data.MIMETYPE) ?: resolver.getType(uri)) != Phone.CONTENT_ITEM_TYPE) return@use PhoneSelection.Failure.UNREADABLE
+                return@use phoneOptions(id, link, name, listOf(row.phoneLine()))
+            }
+            val lines = resolver.query(
+                Phone.CONTENT_URI, arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.LOOKUP_KEY, Phone.TYPE),
+                "${Phone.CONTACT_ID}=?", arrayOf(contactId.toString()), null
+            )?.use { phones ->
+                buildList<PhoneLine> {
+                    while (phones.moveToNext()) add(phones.phoneLine())
+                }
+            } ?: return@use PhoneSelection.Failure.UNREADABLE
+            phoneOptions(id, link, name, lines)
+        } ?: PhoneSelection.Failure.UNREADABLE
+    } catch (_: SecurityException) {
+        PhoneSelection.Failure.ACCESS
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: RuntimeException) {
+        PhoneSelection.Failure.UNREADABLE
+    }
+}
+
+private fun Cursor.phoneLine() = PhoneLine(
+    value(Phone.NUMBER), value(Phone.NORMALIZED_NUMBER), value(Phone.LOOKUP_KEY), value(Phone.TYPE)?.toIntOrNull()
+)
 
 // Never pick the first phone on an aggregate contact or silently redirect an
 // existing shortcut. If the approved line was removed, require a new selection.
