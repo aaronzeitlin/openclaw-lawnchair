@@ -90,7 +90,7 @@ fun FavoriteSettings(
                 }.collectAsState(selection).value
             }
             val label = if (primary) "Gabby" else current?.name ?: "New favorite"
-            val number = phoneNumber(phone)
+            val number = enteredNumber(phone)
             val next = number?.let {
                 FavoritePerson(it, alerts, alerts && preview, linked.takeIf { alerts }, override, id,
                     current?.name ?: label, current?.contact)
@@ -122,7 +122,7 @@ fun FavoriteSettings(
                     feedback("To choose a different person, tap Add person.")
                     return@choose
                 }
-                if (phoneNumber(phone) != result.number) {
+                if (enteredNumber(phone) != result.number) {
                     linked = null
                     preview = false
                     alerts = false

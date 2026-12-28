@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.ContactsContract
@@ -48,34 +49,43 @@ internal fun contactChanges(context: Context) = accessChanges.flatMapLatest {
 internal fun displayName(value: String?) = value?.replace(Regex("[\\p{Cc}\\p{Cf}]"), "")?.trim()?.take(80).orEmpty()
 
 internal fun contactNumber(raw: String?, normalized: String?): String? {
-    val compact = raw?.replace(Regex("[ ().-]"), "") ?: return null
+    val compact = compactPhone(raw ?: return null)
     if (!compact.matches(Regex("""\+?[0-9]{7,15}"""))) return null
-    if (normalized.isNullOrBlank()) return phoneNumber(compact)
-    if (!normalized.matches(Regex("""\+[1-9][0-9]{7,14}"""))) return null
+    if (normalized == null || normalized.all { it.category == CharCategory.SPACE_SEPARATOR }) return enteredNumber(compact)
+    val provider = compactPhone(normalized)
+    // A digits-only provider value must agree with the entire chosen line.
+    if (!provider.startsWith('+')) {
+        return enteredNumber(compact)?.takeIf { provider == compact || provider == it.drop(1) }
+    }
+    if (!provider.matches(Regex("""\+[1-9][0-9]{7,14}"""))) return null
     // Reject contradictory international formats. Local numbers can carry a
     // national trunk prefix which isn't present in the provider's E.164 form.
-    if (compact.startsWith('+')) return normalized.takeIf { it == compact }
+    if (compact.startsWith('+')) return provider.takeIf { it == compact }
     val national = compact.trimStart('0')
-    return normalized.takeIf { national.length >= 7 && it.endsWith(national) }
+    return provider.takeIf { national.length >= 7 && it.endsWith(national) }
 }
 
 internal fun samePerson(current: FavoritePerson, next: FavoritePerson): Boolean =
     current.id == next.id && (current.isGabby ||
         (current.contact != null && current.contact.lookup == next.contact?.lookup))
 
+private fun Cursor.value(column: String) = getColumnIndex(column).takeIf { it >= 0 }?.let(::getString)
+
 // ACTION_PICK grants temporary read access to a single phone row. Only retain
 // its confirmed number, display name and stable lookup reference.
 suspend fun pickedPerson(context: Context, uri: Uri, id: String): FavoritePerson? = withContext(Dispatchers.IO) {
     if (uri.scheme != "content" || uri.authority != ContactsContract.AUTHORITY || !isFavoriteId(id)) return@withContext null
     runCatching {
-        if (context.contentResolver.getType(uri) != Phone.CONTENT_ITEM_TYPE) return@withContext null
-        val fields = arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.DISPLAY_NAME, Phone.CONTACT_ID, Phone.LOOKUP_KEY)
+        val fields = arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.DISPLAY_NAME, Phone.CONTACT_ID, Phone.LOOKUP_KEY, Data.MIMETYPE)
         context.contentResolver.query(uri, fields, null, null, null)?.use { row ->
             if (row.count != 1 || !row.moveToFirst()) return@use null
-            val number = contactNumber(row.getString(0), row.getString(1)) ?: return@use null
-            val name = displayName(row.getString(2)).ifBlank { if (id == FAVORITE_ID) "Gabby" else "Favorite" }
-            val contact = row.getString(4)?.takeIf { it.isNotBlank() && row.getLong(3) > 0 }?.let { ContactLink(row.getLong(3), it, context.canSyncFavorites()) }
-                ?: return@use null
+            // Verify the actual selected row, even if the picker URI has a generic MIME type.
+            if (row.value(Data.MIMETYPE) != Phone.CONTENT_ITEM_TYPE) return@use null
+            val number = contactNumber(row.value(Phone.NUMBER), row.value(Phone.NORMALIZED_NUMBER)) ?: return@use null
+            val name = displayName(row.value(Phone.DISPLAY_NAME)).ifBlank { if (id == FAVORITE_ID) "Gabby" else "Favorite" }
+            val key = row.value(Phone.LOOKUP_KEY)?.takeIf { it.isNotBlank() } ?: return@use null
+            val contactId = row.value(Phone.CONTACT_ID)?.toLongOrNull()?.takeIf { it > 0 } ?: return@use null
+            val contact = ContactLink(contactId, key, context.canSyncFavorites())
             refreshContact(context, FavoritePerson(number, id = id, name = name, contact = contact))
         }
     }.getOrNull()
@@ -98,12 +108,12 @@ internal fun refreshContact(context: Context, person: FavoritePerson): FavoriteP
             "${Data.CONTACT_ID}=? AND ${Data.MIMETYPE} IN (?,?)",
             arrayOf(actualId.toString(), Phone.CONTENT_ITEM_TYPE, Email.CONTENT_ITEM_TYPE), null)?.use { rows ->
             while (rows.moveToNext()) {
-                val value = rows.getString(1) ?: continue
-                when (rows.getString(0)) {
-                    Phone.CONTENT_ITEM_TYPE -> if (contactNumber(value, rows.getString(2)) == person.number) {
-                        confirmedName = displayName(rows.getString(3)).ifBlank { person.name }
+                val value = rows.value(Data.DATA1) ?: continue
+                when (rows.value(Data.MIMETYPE)) {
+                    Phone.CONTENT_ITEM_TYPE -> if (contactNumber(value, rows.value(Data.DATA4)) == person.number) {
+                        confirmedName = displayName(rows.value(Data.DISPLAY_NAME)).ifBlank { person.name }
                     }
-                    Email.CONTENT_ITEM_TYPE -> if ((email == null || rows.getInt(4) == 1) &&
+                    Email.CONTENT_ITEM_TYPE -> if ((email == null || rows.value(Data.IS_SUPER_PRIMARY) == "1") &&
                         android.util.Patterns.EMAIL_ADDRESS.matcher(value).matches()) email = value
                 }
             }

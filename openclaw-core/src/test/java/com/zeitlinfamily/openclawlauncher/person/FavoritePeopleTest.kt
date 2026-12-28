@@ -65,6 +65,43 @@ class FavoritePeopleTest {
         assertTrue(displayName("A".repeat(120)).length <= 80)
     }
 
+    @Test fun formattedLinesMatchAcrossPickerManualEntryAndMessages() {
+        val number = "+12025550147"
+        val recipient = FavoritePerson(number, alerts = true)
+        for (raw in listOf(
+            "(202) 555-0147", "(202)\u00a0555\u20110147", "(202)\u202f555\u20100147",
+            "\u200e+1 (202) 555\u20130147\u200e", "1 (202) 555-0147"
+        )) {
+            assertEquals(raw, number, phoneNumber(raw))
+            assertEquals(raw, number, contactNumber(raw, null))
+            assertEquals(raw, number, contactNumber(raw, number))
+            assertTrue(Sender(raw, null).verifiedForReply(recipient))
+        }
+        assertEquals("+11231231234", enteredNumber("(123) 123-1234"))
+        assertEquals("+11231231234", contactNumber("(123) 123-1234", null))
+        val example = FavoritePerson("+11231231234", alerts = true)
+        assertFalse(Sender("1231231234", null).verifiedForReply(example))
+        assertFalse(Sender("1231231234", null).matches(example))
+    }
+
+    @Test fun providersMayReturnTheSameNumberWithoutAnInternationalPlus() {
+        val raw = "(202) 555-0147"
+        for (provider in listOf("", " ", "\u00a0", "2025550147", "12025550147", "+1 (202) 555-0147")) {
+            assertEquals("+12025550147", contactNumber(raw, provider))
+        }
+        assertNull(contactNumber(raw, "12025550148"))
+        assertNull(contactNumber(raw, "5550147"))
+        assertNull(contactNumber(raw, "+12025550147;123"))
+    }
+
+    @Test fun formattingNeverHidesExtensionsOrOtherRecipients() {
+        for (extra in listOf(";123", ",1", " x123", "\n", "\u202e", "/2025550148", "#", "?body=test")) {
+            val raw = "(202)\u00a0555\u20110147$extra"
+            assertNull(phoneNumber(raw))
+            assertNull(contactNumber(raw, "+12025550147"))
+        }
+    }
+
     @Test fun honorInternationalProviderFormatButRejectConflictsAndExtensions() {
         assertEquals("+442012345678", contactNumber("20 1234 5678", "+442012345678"))
         assertEquals("+442012345678", contactNumber("020 1234 5678", "+442012345678"))

@@ -43,16 +43,29 @@ fun isFavoriteId(id: String?): Boolean = id == FAVORITE_ID ||
 
 internal fun newFavoriteId() = "$FAVORITE_ID." + java.util.UUID.randomUUID().toString().replace("-", "")
 
+// Contact apps can supply nonbreaking spaces and hyphens, or wrap a number
+// in direction marks. Strip only display formatting, never dialing controls.
+private val phoneFormatting = Regex("""[\p{Zs}().\u2010-\u2015\u2212-]""")
+internal fun compactPhone(raw: String) =
+    raw.replace(phoneFormatting, "").trim('\u200e', '\u200f')
+
 // Accept a US number or an explicit international number. No extensions, pauses,
 // service codes, multiple recipients, or matching on trailing digits.
 internal fun phoneNumber(raw: String): String? {
-    val digits = raw.replace(Regex("""[ ().-]"""), "")
+    val digits = compactPhone(raw)
     return when {
         digits.matches(Regex("""\+[1-9][0-9]{7,14}""")) -> digits
         digits.matches(Regex("""1[2-9][0-9]{9}""")) -> "+$digits"
         digits.matches(Regex("""[2-9][0-9]{9}""")) -> "+1$digits"
         else -> null
     }
+}
+
+// An explicitly chosen ten-digit line can be reviewed in Settings. Never
+// extend this tolerance to implicit sender matching or direct replies.
+internal fun enteredNumber(raw: String): String? {
+    val compact = compactPhone(raw)
+    return if (compact.matches(Regex("""1[0-9]{9}"""))) "+1$compact" else phoneNumber(compact)
 }
 
 data class FavoritePerson(
