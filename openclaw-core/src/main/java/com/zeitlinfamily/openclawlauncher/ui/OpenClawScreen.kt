@@ -533,7 +533,10 @@ internal fun OpenClawScreen(
                             val showAction = reactionNotice?.readOnly != true && showReactionAction && msg.role == MessageRole.ASSISTANT
                             val summary = reactions[id].orEmpty()
                             if (showAction || summary.isNotEmpty()) {
-                                ReactionBar(summary, showAction, connected) { emoji, remove ->
+                                val share = msg.text.takeIf {
+                                    showAction && !msg.isStreaming && !msg.automation && it.isNotBlank() && it.length <= 4000
+                                }
+                                ReactionBar(summary, showAction, connected, share) { emoji, remove ->
                                     onReact(activeSessionKey, id, emoji, remove)
                                 }
                             }

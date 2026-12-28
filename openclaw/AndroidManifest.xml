@@ -22,6 +22,9 @@
     </queries>
 
     <application>
+        <activity android:name="com.zeitlinfamily.openclawlauncher.person.FavoriteMessageActivity"
+            android:exported="false" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service
             android:name="com.zeitlinfamily.openclawlauncher.data.tmux.SshSessionService"
             android:exported="false"

@@ -759,6 +759,8 @@ class HomeAssistantClient(
                 mediaTitle = attrs["media_title"]?.jsonPrimitive?.contentOrNull,
                 batteryLevel = attrs["battery_level"]?.jsonPrimitive?.intOrNull,
                 groupMembers = members,
+                familyEvent = if (entityId == "calendar.family" || entityId == "calendar.household")
+                    (attrs["message"] as? JsonPrimitive)?.contentOrNull?.trim()?.take(100) else null,
                 lastChanged = obj["last_changed"]?.jsonPrimitive?.contentOrNull
             )
         }

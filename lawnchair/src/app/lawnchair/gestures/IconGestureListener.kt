@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.lifecycleScope
 import app.lawnchair.gestures.config.GestureHandlerConfig
 import app.lawnchair.gestures.type.GestureType
+import app.lawnchair.isFavoriteShortcut
 import app.lawnchair.launcher
 import app.lawnchair.preferences2.PreferenceManager2
 import com.android.launcher3.BubbleTextView
@@ -36,7 +37,7 @@ class IconGestureListener(
 
     /** Check if there's any gesture configured for this entry */
     fun hasAnyGestureConfigured(): Boolean {
-        return getConfiguredGestures().isNotEmpty()
+        return bubbleTextView.isFavoriteShortcut() || getConfiguredGestures().isNotEmpty()
     }
 
     /** Check if there's a horizontal gesture configured for this entry. (Swipe left/right) */
@@ -54,7 +55,7 @@ class IconGestureListener(
     /** Check if there's a specific gesture configured for this entry
      * @param gestureType The type of gesture to check */
     private fun hasGestureConfigured(gestureType: GestureType): Boolean {
-        return gestureType in getConfiguredGestures()
+        return (gestureType == GestureType.SWIPE_UP && bubbleTextView.isFavoriteShortcut()) || gestureType in getConfiguredGestures()
     }
 
     /**
@@ -74,6 +75,11 @@ class IconGestureListener(
     /** Launch gesture configured operation for a specific gesture type
      * @param gestureType The type of gesture that triggered the event */
     private fun handleGesture(gestureType: GestureType, velocity: Float): Boolean {
+        if (gestureType == GestureType.SWIPE_UP && bubbleTextView.isFavoriteShortcut()) {
+            animateSwipe(gestureType, velocity)
+            context.launcher.showFavorite()
+            return true
+        }
         val gesture = resolveGesture(gestureType) ?: return false
 
         Log.d("GESTURE_HANDLER", "Handling gesture: ${gestureType.name}")

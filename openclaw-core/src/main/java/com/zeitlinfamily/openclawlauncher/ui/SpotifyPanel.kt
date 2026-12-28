@@ -1,5 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
+import com.zeitlinfamily.openclawlauncher.person.FavoriteDraft
+import com.zeitlinfamily.openclawlauncher.person.favoritePerson
 import android.app.Activity
 import android.app.Notification
 import android.media.MediaMetadata
@@ -92,8 +94,16 @@ internal data class ListeningTrack(
     val position: Long,
     val updated: Long,
     val speed: Float,
-    val loading: Boolean = false
+    val loading: Boolean = false,
+    val mediaId: String? = null
 ) {
+    fun shareText(): String {
+        val label = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" — ")
+        val id = mediaId?.let { Regex("spotify:track:([A-Za-z0-9]{22})").matchEntire(it)?.groupValues?.get(1) }
+        val path = if (id != null) "track/$id" else "search/" + java.net.URLEncoder.encode(label, "UTF-8").replace("+", "%20")
+        return "$label\nhttps://open.spotify.com/$path"
+    }
+
     fun supports(action: Long) = actions and action != 0L
 
     fun progress(now: Long): Long {
@@ -122,7 +132,8 @@ private fun MediaController.track(notificationTitle: CharSequence?): ListeningTr
         title, info?.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString().orEmpty(),
         info?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L, playback.state == PlaybackState.STATE_PLAYING,
         playback.actions, playback.position, playback.lastPositionUpdateTime, playback.playbackSpeed,
-        playback.state != PlaybackState.STATE_PLAYING && playback.state != PlaybackState.STATE_PAUSED
+        playback.state != PlaybackState.STATE_PLAYING && playback.state != PlaybackState.STATE_PAUSED,
+        info?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
     )
 }
 
@@ -214,6 +225,7 @@ private fun PlayerSheet(controller: MediaController, notificationTitle: CharSequ
                     }
                 }
             }
+            if (!item.loading) favoritePerson()?.let { FavoriteDraft(it, item.shareText()) }
         }
     }
 }

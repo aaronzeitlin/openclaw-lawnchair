@@ -345,6 +345,26 @@ class OpenClawSmartspaceProvider(context: Context) :
                     cards.map { card ->
                         toSmartspaceTarget(runtime, card)
                     }
+                }.combine(
+                    if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") {
+                        com.zeitlinfamily.openclawlauncher.person.favoriteAlerts(context, app.lawnchair.NotificationManager.INSTANCE.get(context).notifications)
+                    } else {
+                        kotlinx.coroutines.flow.flowOf(null)
+                    },
+                ) { targets, alert ->
+                    if (alert == null) return@combine targets
+                    targets + SmartspaceTarget(
+                        id = "ghost_favorite",
+                        headerAction = SmartspaceAction(
+                            id = "ghost_favorite_reply",
+                            icon = Icon.createWithResource(context, android.R.drawable.ic_dialog_email),
+                            title = "Gabby",
+                            subtitle = alert.preview ?: "New message · Tap to reply",
+                            onClick = View.OnClickListener { it.context.launcherNullable?.showFavorite() },
+                        ),
+                        score = 11f,
+                        featureType = SmartspaceTarget.FeatureType.FEATURE_TIPS,
+                    )
                 },
         )
     }.catch {

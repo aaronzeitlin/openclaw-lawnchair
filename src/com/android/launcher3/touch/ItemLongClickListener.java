@@ -75,6 +75,8 @@ public class ItemLongClickListener {
         }
         if (!(v.getTag() instanceof ItemInfo)) return false;
 
+        if (launcher instanceof app.lawnchair.LawnchairLauncher ghost
+                && launcher.isInState(NORMAL) && ghost.handleFavoriteHold(v)) return true;
         launcher.setWaitingForResult(null);
         beginDrag(v, launcher, (ItemInfo) v.getTag(), new DragOptions());
         return true;
