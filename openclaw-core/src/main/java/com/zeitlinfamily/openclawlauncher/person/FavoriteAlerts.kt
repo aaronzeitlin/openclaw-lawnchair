@@ -13,10 +13,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 internal data class Sender(val phone: String?, val conversation: String?) {
     fun verifiedForReply(person: FavoritePerson) =
-        person.alerts && phone != null && phoneNumber(phone) == person.number
+        !person.unavailable && person.alerts && phone != null && phoneNumber(phone) == person.number
 
     fun matches(person: FavoritePerson): Boolean {
-        if (!person.alerts) return false
+        if (!person.alerts || person.unavailable) return false
         // A supplied phone number always takes precedence over a previously linked shortcut.
         if (phone != null) return phoneNumber(phone) == person.number
         return !conversation.isNullOrBlank() && person.conversation == conversation
@@ -85,7 +85,11 @@ internal fun FavoritePerson.reply(
     return runCatching { action.actionIntent.send(context, 0, intent) }.isSuccess
 }
 
+data class PersonAlert(val id: String, val label: String, val alert: FavoriteAlert)
+
 fun favoriteAlerts(context: Context, notifications: kotlinx.coroutines.flow.StateFlow<List<StatusBarNotification>>) =
-    kotlinx.coroutines.flow.combine(FavoriteStore.observe(context), notifications) { person, active ->
-        person?.takeIf { it.alerts }?.alert(active)
+    kotlinx.coroutines.flow.combine(FavoriteStore.people(context), notifications) { people, active ->
+        people.filter { it.alerts && !it.unavailable }.mapNotNull { person ->
+            person.alert(active)?.let { PersonAlert(person.id, person.label, it) }
+        }
     }.distinctUntilChanged()

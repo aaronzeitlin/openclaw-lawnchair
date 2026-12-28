@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun favoritePerson(): FavoritePerson? {
     val context = LocalContext.current
-    return remember(context) { FavoriteStore.observe(context) }.collectAsState(null).value
+    return remember(context) { FavoriteStore.observe(context) }.collectAsState(null).value?.takeUnless { it.unavailable }
 }
 
 // Content chosen elsewhere never goes through the notification reply path.

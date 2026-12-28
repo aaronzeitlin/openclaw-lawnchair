@@ -114,8 +114,8 @@ class LawnchairLauncher : QuickstepLauncher() {
         if (view.isFavoriteShortcut()) favorite.draw(view, canvas)
     }
 
-    internal fun showFavorite() {
-        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.show(true)
+    internal fun showFavorite(id: String) {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.show(id, true)
     }
 
     private val briefing = com.zeitlinfamily.openclawlauncher.ui.BriefingPanel()

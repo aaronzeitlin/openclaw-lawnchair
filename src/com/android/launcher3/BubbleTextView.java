@@ -927,9 +927,6 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     public void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         drawDotIfNecessary(canvas);
-        if (mIsIconVisible && mActivity instanceof app.lawnchair.LawnchairLauncher ghost) {
-            ghost.drawFavoriteIndicator(this, canvas);
-        }
         drawRunningAppIndicatorIfNecessary(canvas);
     }
 
@@ -947,6 +944,10 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
             canvas.translate(scrollX, scrollY);
             mDotRenderer.draw(canvas, mDotParams, mDotInfo == null ? -1 : mDotInfo.getNotificationCount());
             canvas.translate(-scrollX, -scrollY);
+        }
+        // Both dock icons and double-shadow workspace labels draw their overlays here.
+        if (mIsIconVisible && mActivity instanceof app.lawnchair.LawnchairLauncher ghost) {
+            ghost.drawFavoriteIndicator(this, canvas);
         }
     }
 

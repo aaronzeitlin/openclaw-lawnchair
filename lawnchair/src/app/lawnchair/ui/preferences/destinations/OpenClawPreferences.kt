@@ -1,12 +1,17 @@
 package app.lawnchair.ui.preferences.destinations
 
+import android.Manifest
+import android.content.Intent
 import android.os.Build
+import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +25,8 @@ import app.lawnchair.ui.preferences.LocalIsExpandedScreen
 import app.lawnchair.ui.preferences.components.layout.PreferenceScaffold
 import com.android.launcher3.R
 import com.zeitlinfamily.openclawlauncher.person.FavoriteSettings
+import com.zeitlinfamily.openclawlauncher.person.pickedPerson
+import com.zeitlinfamily.openclawlauncher.person.refreshFavoriteContacts
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.OpenClawSettingsContent
 import kotlinx.coroutines.launch
@@ -46,6 +53,35 @@ fun OpenClawPreferences(
                     FavoriteSettings(
                         NotificationManager.INSTANCE.get(context).notifications,
                         app.lawnchair.ui.preferences.components.notificationServiceEnabled(),
+                        contactPicker = { id, selected ->
+                            val scope = rememberCoroutineScope()
+                            val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                                val uri = result.data?.data
+                                if (result.resultCode == android.app.Activity.RESULT_OK && uri != null) {
+                                    scope.launch {
+                                        val person = pickedPerson(context, uri, id)
+                                        if (person != null) selected(person) else Toast.makeText(context, "Choose a contact with a valid mobile number", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        pick.launch(Intent(Intent.ACTION_PICK).setType(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE))
+                                    } catch (_: android.content.ActivityNotFoundException) {
+                                        Toast.makeText(context, "No Contacts app available", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Choose from Contacts") }
+                        },
+                        syncAccess = {
+                            val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                                refreshFavoriteContacts()
+                                if (!granted) Toast.makeText(context, "You can still pick a number without sync", Toast.LENGTH_LONG).show()
+                            }
+                            TextButton({ allow.launch(Manifest.permission.READ_CONTACTS) }) { Text("Allow Contacts access for photo and email sync") }
+                        },
                     ) { selected ->
                         val scope = rememberCoroutineScope()
                         val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->

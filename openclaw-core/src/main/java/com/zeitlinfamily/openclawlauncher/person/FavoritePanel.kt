@@ -28,24 +28,26 @@ import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.DeckHandoff
 import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 class FavoritePanel {
     private var attached = false
+    private var selected by mutableStateOf(FAVORITE_ID)
     private var compose by mutableStateOf<Boolean?>(null)
     fun close() { compose = null }
 
     fun show(
-        activity: Activity, quick: Boolean, notifications: StateFlow<List<StatusBarNotification>>,
+        activity: Activity, id: String, quick: Boolean, notifications: StateFlow<List<StatusBarNotification>>,
         fresh: () -> List<StatusBarNotification>, handoff: DeckHandoff, openGroup: () -> Unit, move: () -> Unit
     ) {
         if (!attached) {
             val host = ComposeView(activity).apply {
                 setContent {
                     compose?.let { quickMode ->
-                        val person by remember { FavoriteStore.observe(activity) }.collectAsState(null)
+                        val person by remember(selected) { FavoriteStore.observe(activity, selected) }.collectAsState(null)
                         OpenClawLauncherTheme {
                             person?.let {
-                                key(it.number, it.conversation) {
+                                key(it.id, it.number, it.conversation) {
                                     FavoriteSheet(it, quickMode, notifications, fresh, handoff, openGroup, move, ::close)
                                 }
                             }
@@ -56,6 +58,7 @@ class FavoritePanel {
             activity.addContentView(host, ViewGroup.LayoutParams(0, 0))
             attached = true
         }
+        selected = id
         compose = quick
     }
 }
@@ -82,13 +85,19 @@ private fun FavoriteSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Portrait(person.avatar, Modifier.size(if (editing) 48.dp else 76.dp))
+                Portrait(person.avatar, Modifier.size(if (editing) 48.dp else 76.dp), person.initial)
                 Column {
-                    Text("Gabby", style = MaterialTheme.typography.headlineSmall)
+                    Text(person.label, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
+                    if (person.isGabby && person.name != person.label) Text(person.name, maxLines = 1)
                     Text("Google Messages · •••• " + person.number.takeLast(4), color = rose)
                 }
             }
-            if (editing) {
+            if (person.unavailable) {
+                Text("This number is no longer available. Choose it again in Connections → Favorite People.")
+                TextButton(onClick = { close(); move() }) { Text("Move or remove shortcut", color = rose) }
+            } else if (editing) {
+                val scope = rememberCoroutineScope()
+                var sending by remember { mutableStateOf(false) }
                 val reviewed = remember { alert?.takeIf { it.canReply } }
                 var stale by remember { mutableStateOf(false) }
                 LaunchedEffect(alert) { if (reviewed != alert) stale = true }
@@ -98,7 +107,7 @@ private fun FavoriteSheet(
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 alert?.preview?.let { Text(it, maxLines = 3) }
                 OutlinedTextField(
-                    draft, { draft = it }, label = { Text(if (direct) "Reply to Gabby" else "Message Gabby") },
+                    draft, { draft = it }, readOnly = sending, label = { Text(if (direct) "Reply to ${person.label}" else "Message ${person.label}") },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus), maxLines = 5,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                 )
@@ -106,16 +115,25 @@ private fun FavoriteSheet(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = close) { Text("Cancel", color = rose) }
                     Button(
-                        enabled = draft.isNotBlank(),
+                        enabled = draft.isNotBlank() && !sending,
                         colors = ButtonDefaults.buttonColors(containerColor = rose, contentColor = Color.Black),
                         onClick = {
                             if (direct) {
-                                if (person.reply(context, fresh(), reviewed, draft)) {
-                                    draft = ""
-                                    close()
-                                } else {
-                                    stale = true
-                                    Toast.makeText(context, "Reply unavailable. Open your draft in Messages.", Toast.LENGTH_LONG).show()
+                                sending = true
+                                val text = draft
+                                scope.launch {
+                                    val latest = runCatching { FavoriteStore.resolve(context, person.id) }.getOrNull()
+                                    if (latest != null && latest.number == person.number && !latest.unavailable &&
+                                        latest.alerts && latest.contact?.lookup == person.contact?.lookup &&
+                                        latest.reply(context, fresh(), reviewed, text)
+                                    ) {
+                                        draft = ""
+                                        close()
+                                    } else {
+                                        stale = true
+                                        Toast.makeText(context, "Reply unavailable. Check the contact in Messages.", Toast.LENGTH_LONG).show()
+                                    }
+                                    sending = false
                                 }
                             } else person.message(context, draft)
                         }
@@ -132,7 +150,19 @@ private fun FavoriteSheet(
                     OutlinedButton({ person.dial(context, false) }, Modifier.weight(1f)) { Text("Call", color = rose) }
                     OutlinedButton({ person.dial(context, true) }, Modifier.weight(1f)) { Text("Video", color = rose) }
                 }
-                Household(handoff, openGroup)
+                person.contact?.let { link ->
+                    Row {
+                        TextButton({ link.open(context) }) { Text("View contact", color = rose) }
+                        TextButton({ link.open(context, edit = true) }) { Text("Edit contact", color = rose) }
+                    }
+                }
+                person.email?.let { address ->
+                    HouseholdRow("Email", address) {
+                        context.openFavoriteIntent(Intent(Intent.ACTION_SENDTO, android.net.Uri.fromParts("mailto", address, null)),
+                            "No email app available")
+                    }
+                }
+                if (person.isGabby) Household(handoff, openGroup)
                 TextButton(onClick = { close(); move() }) { Text("Move or remove shortcut", color = rose) }
             }
         }
