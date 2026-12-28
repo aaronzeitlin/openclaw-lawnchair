@@ -68,7 +68,8 @@ fun OpenClawPreferences(
                             val launch: (Boolean, Boolean) -> Unit = { byName, chooseApp ->
                                 val type = if (byName) ContactsContract.Contacts.CONTENT_TYPE else ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
                                 try {
-                                    val request = Intent(Intent.ACTION_PICK).setType(type)
+                                    val collection = if (byName) ContactsContract.Contacts.CONTENT_URI else ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                                    val request = Intent(Intent.ACTION_PICK).setDataAndType(collection, type)
                                     pick.launch(if (chooseApp) Intent.createChooser(request, "Choose a Contacts app") else request)
                                 } catch (_: android.content.ActivityNotFoundException) {
                                     selected(null)

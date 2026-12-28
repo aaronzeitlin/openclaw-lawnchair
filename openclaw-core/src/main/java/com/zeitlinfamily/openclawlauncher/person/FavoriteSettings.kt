@@ -95,7 +95,7 @@ fun FavoriteSettings(
             }
             val label = if (primary) "Gabby" else current?.name ?: "New favorite"
             val number = enteredNumber(phone)
-            val next = number?.let {
+            val next = number?.takeIf { primary || current?.contact != null }?.let {
                 FavoritePerson(it, alerts, alerts && preview, linked.takeIf { alerts }, override, id,
                     current?.name ?: label, current?.contact)
             }
@@ -206,11 +206,17 @@ fun FavoriteSettings(
                 if (current.unavailable) Text("Choose a current number from Contacts.", color = MaterialTheme.colorScheme.error)
                 if (!syncEnabled && selectionError == null) syncAccess()
                 current.email?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            } else if (primary) {
+            } else if (primary || syncEnabled) {
                 OutlinedTextField(phone, { phone = it.take(30); linked = null; selectionError = null }, singleLine = true,
-                    label = { Text("Gabby’s phone number") }, isError = phone.isNotBlank() && number == null,
+                    label = { Text(if (primary) "Gabby’s phone number" else "Phone number") }, isError = phone.isNotBlank() && number == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-                Text("Or enter a US number or a number with country code.", style = MaterialTheme.typography.bodySmall)
+                if (syncEnabled && number != null) {
+                    key(phone) { LinkNumber(number, id, !busy, ::select) }
+                } else {
+                    Text(if (primary) "Or enter a US number or a number with country code."
+                        else "Enter the full number to find an exact match in Contacts.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
             if (duplicate) Text("That number or conversation is already a favorite.", color = MaterialTheme.colorScheme.error)
             if (primary || current != null) {
