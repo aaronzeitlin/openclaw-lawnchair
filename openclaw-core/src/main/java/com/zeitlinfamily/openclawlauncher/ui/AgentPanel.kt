@@ -23,6 +23,7 @@ internal data class SessionUpdate(
     val streaming: Boolean
 ) {
     val kind = session.backgroundActivity
+    val project = session.hasWorktree || agent.id == "civic-sound"
     val description = when (kind) {
         BackgroundActivity.AUTOMATION -> "Automation"
         BackgroundActivity.SUBAGENT -> "Subagent"
@@ -64,7 +65,9 @@ internal fun buildAgentPanel(
     return AgentPanel(frequent, specialists, workers, activity)
 }
 
-internal enum class ActivityFilter(val title: String) { ALL("All"), CHATS("Chats"), BACKGROUND("Background") }
+internal enum class ActivityFilter(val title: String) {
+    ALL("All"), UNREAD("Unread"), PROJECTS("Projects"), CHATS("Chats"), BACKGROUND("Runs")
+}
 
 private val searchWhitespace = Regex("""\s+""")
 
@@ -75,6 +78,8 @@ internal fun List<SessionUpdate>.activityGroups(
     val terms = query.trim().split(searchWhitespace).filter { it.isNotEmpty() }
     val visible = when (filter) {
         ActivityFilter.ALL -> this
+        ActivityFilter.UNREAD -> filter { it.session.unread }
+        ActivityFilter.PROJECTS -> filter { it.project }
         ActivityFilter.CHATS -> filter { it.kind == null }
         ActivityFilter.BACKGROUND -> filter { it.kind != null }
     }

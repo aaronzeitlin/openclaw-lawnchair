@@ -144,7 +144,13 @@ class DeckHandoff(
     internal var activityRequested by mutableStateOf(false)
         private set
 
-    fun openActivity() {
+    internal var activityFilter = ActivityFilter.ALL
+        private set
+
+    fun openActivity() = showActivity(ActivityFilter.ALL)
+
+    internal fun showActivity(filter: ActivityFilter) {
+        activityFilter = filter
         activityRequested = true
         open(OpenClawDeckTab.OPENCLAW)
     }

@@ -21,7 +21,7 @@ class TerminalHandoffTest {
     @Test fun shortcutsAreLiteralInputAndPrioritizeSudoOnlyOnRemoteShells() {
         val commands = listOf("ssh nacho-idea", "ssh nacho-server", "ssh nacho-think", "ssh nacho-pi", "sudo -v")
         assertEquals(commands, terminalCommands(remote = false))
-        assertEquals(listOf("sudo -v") + commands.dropLast(1), terminalCommands(remote = true))
+        assertEquals(listOf("sudo -v", "tmux attach -t desk") + commands.dropLast(1), terminalCommands(remote = true))
         assertTrue(commands.all(::canInsertTerminalLine))
         assertTrue(emptyShellPrompt("az@nacho-idea:~$ "))
         assertFalse(emptyShellPrompt("az@nacho-idea:~$ sudo -v"))

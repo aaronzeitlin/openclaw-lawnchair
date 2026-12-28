@@ -14,6 +14,26 @@ import java.nio.file.Files
 import java.security.MessageDigest
 
 class AppUpdateManagerTest {
+    @Test fun temporaryOutageRecoversButPermanentFailuresDoNotLoop() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val manager = AppUpdateManager()
+            val url = server.url("/update.json").toString()
+            server.enqueue(MockResponse().setResponseCode(530))
+            server.enqueue(MockResponse().setBody("""{"versionCode":7,"versionName":"7","apkUrl":"https://example.com/a"}"""))
+            assertEquals(7, manager.checkForUpdate(url, 6).getOrThrow()?.versionCode)
+            server.enqueue(MockResponse().setResponseCode(530))
+            server.enqueue(MockResponse().setResponseCode(530))
+            val failure = manager.checkForUpdate(url, 6).exceptionOrNull()
+            assertTrue(failure is FeedUnavailable && failure.message.orEmpty().contains("server unavailable"))
+            server.enqueue(MockResponse().setResponseCode(403))
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "90"))
+            assertTrue(manager.checkForUpdate(url, 6).exceptionOrNull() is IllegalStateException)
+            assertFalse((manager.checkForUpdate(url, 6).exceptionOrNull() as FeedUnavailable).retryNow)
+            assertEquals(6, server.requestCount)
+        }
+    }
+
 
     @Test
     fun detectsNewerVersionAndIgnoresSameOrOlder() = runBlocking {

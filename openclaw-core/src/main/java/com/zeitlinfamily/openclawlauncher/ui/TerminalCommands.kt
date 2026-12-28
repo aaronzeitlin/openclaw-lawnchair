@@ -25,7 +25,7 @@ import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 private val hosts = listOf("idea", "server", "think", "pi").map { "ssh nacho-$it" }
 private val localCommands = hosts + "sudo -v"
-private val remoteCommands = listOf("sudo -v") + hosts
+private val remoteCommands = listOf("sudo -v", "tmux attach -t desk") + hosts
 
 internal fun terminalCommands(remote: Boolean) = if (remote) remoteCommands else localCommands
 

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -54,7 +56,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.briefing.Discussion
-import com.zeitlinfamily.openclawlauncher.data.briefing.MorningBriefing
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 import com.zeitlinfamily.openclawlauncher.ui.theme.OpenClawLauncherTheme
@@ -68,12 +69,12 @@ class BriefingPanel {
     fun close() { visible = false }
 
     fun show(activity: Activity, handoff: DeckHandoff) {
-        val briefing = OpenClawRuntime.getInstance(activity).briefing
+        val runtime = OpenClawRuntime.getInstance(activity)
         if (!attached) {
             val host = ComposeView(activity).apply {
                 setContent {
                     OpenClawLauncherTheme {
-                        BriefingSheet(briefing, visible, ::close) { story ->
+                        BriefingSheet(runtime, handoff, visible, ::close) { story ->
                             if (handoff.ask(null, story.draft)) close()
                             else Toast.makeText(activity, "Open your personal OpenClaw chat first", Toast.LENGTH_SHORT).show()
                         }
@@ -106,11 +107,13 @@ private fun Context.openThread(story: Discussion) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BriefingSheet(
-    briefing: MorningBriefing,
+    runtime: OpenClawRuntime,
+    handoff: DeckHandoff,
     visible: Boolean,
     close: () -> Unit,
     ask: (Discussion) -> Unit
 ) {
+    val briefing = runtime.briefing
     val state by briefing.state.collectAsState()
     val issue = state.issue
     val list = key(issue?.savedAt) { rememberLazyListState() }
@@ -131,6 +134,9 @@ private fun BriefingSheet(
             item {
                 Text("Morning briefing", style = MaterialTheme.typography.headlineSmall,
                     color = LauncherColors.TextPrimary, modifier = Modifier.semantics { heading() })
+                Spacer(Modifier.height(12.dp))
+                BriefingToday(runtime, handoff, close)
+                Spacer(Modifier.height(14.dp))
                 val date = (issue?.edition ?: state.edition).format(DateTimeFormatter.ofPattern("EEE, MMM d"))
                 Text("Hacker News · $date", color = LauncherColors.WarmAmber,
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))

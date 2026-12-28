@@ -64,6 +64,7 @@ class HomeAssistantTodoTest {
             {"summary":"eggs"},
             {"uid":"third","summary":"Milk","status":"completed"}
         ]}}}"""
+        val replies = ConcurrentLinkedQueue<String>()
         val socket = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 webSocket.send("""{"type":"auth_required"}""")
@@ -80,7 +81,7 @@ class HomeAssistantTodoTest {
                     return
                 }
                 val result = when (frame["service"]?.jsonPrimitive?.content) {
-                    "get_items" -> response
+                    "get_items" -> replies.poll() ?: response
                     "update_item" -> {
                         updates.add(frame)
                         "null"
@@ -98,6 +99,15 @@ class HomeAssistantTodoTest {
                 client.connect(server.url("/").toString(), "test")
                 withTimeout(5_000) { client.connectionState.first { it.status == HaConnectionStatus.CONNECTED } }
                 val items = client.refreshTodoList(listId).getOrThrow()
+                for (malformed in listOf("[]", "{}", """{"response":{"todo.groceries":{"items":[{"summary":"Tea"},{}]}}}""")) {
+                    replies.add(malformed)
+                    assertTrue(client.refreshTodoList(listId).isFailure)
+                    assertEquals(items, client.todoItems.value[listId])
+                }
+                replies.add("""{"response":{"todo.groceries":{"items":[]}}}""")
+                assertEquals(emptyList<HaTodoItem>(), client.refreshTodoList(listId).getOrThrow())
+                assertTrue(client.todoItems.value.getValue(listId).isEmpty())
+                assertEquals(items, client.refreshTodoList(listId).getOrThrow())
                 assertTrue(client.completeTodoItem(listId, items[2]).isFailure)
                 assertTrue(client.completeTodoItem(listId, items[4]).isFailure)
                 assertTrue(client.completeTodoItem(listId, items[5]).isFailure)

@@ -1,6 +1,7 @@
 package com.zeitlinfamily.openclawlauncher.runtime
 
 import com.zeitlinfamily.openclawlauncher.data.briefing.morningBriefing
+import com.zeitlinfamily.openclawlauncher.data.update.FeedUnavailable
 import com.termux.terminal.TerminalSession
 import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
@@ -223,6 +224,8 @@ class OpenClawRuntime private constructor(
         verify = {
             launch(Dispatchers.IO) { openClaw.checkRoute() }
             launch(Dispatchers.IO) { homeAssistant.checkRoute() }
+            // Recover a failed read without disturbing an available or staged update.
+            if ((_updateState.value as? UpdateState.Error)?.retryCheck == true) refreshUpdateCard()
         }
     )
 
@@ -848,7 +851,10 @@ class OpenClawRuntime private constructor(
 
     fun refreshUpdateCard() {
         val age = lastUpdateCheckMs?.let { android.os.SystemClock.elapsedRealtime() - it } ?: return
-        if (age >= 60_000L && (_updateState.value is UpdateState.UpToDate || _updateState.value is UpdateState.Idle)) {
+        val state = _updateState.value
+        if ((age >= 60_000L && (state is UpdateState.UpToDate || state is UpdateState.Idle)) ||
+            (age >= 15_000L && state is UpdateState.Error && state.retryCheck)
+        ) {
             checkForUpdates(manual = false)
         }
     }
@@ -875,10 +881,10 @@ class OpenClawRuntime private constructor(
                     }
                 }
                 .onFailure { err ->
-                    if (manual) {
+                    if (manual || _updateState.value is UpdateState.Error || _updateState.value is UpdateState.UpToDate) {
                         val msg = err.message ?: "Update check failed"
-                        _updateState.value = UpdateState.Error(msg)
-                        showBanner(msg)
+                        _updateState.value = UpdateState.Error(msg, retryCheck = err is FeedUnavailable && err.retryNow)
+                        if (manual) showBanner(msg)
                     }
                 }
         }

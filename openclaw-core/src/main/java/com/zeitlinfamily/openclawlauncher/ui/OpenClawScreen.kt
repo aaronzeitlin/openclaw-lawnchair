@@ -199,14 +199,16 @@ internal fun OpenClawScreen(
     val canDraft = !connection.requiresSignIn && currentAgent != null && !currentAgent.isWorker
     val canSend = connected && canDraft && (activeSessionKey == null || agentSessions.any { it.key == activeSessionKey })
     var panel by remember(connection.isDemoMode, isActive) { mutableStateOf<AgentSheet?>(null) }
-    fun showActivity() {
+    var initialFilter by remember { mutableStateOf(ActivityFilter.ALL) }
+    fun showActivity(filter: ActivityFilter = ActivityFilter.ALL) {
+        initialFilter = filter
         panel = AgentSheet.ACTIVITY
         if (connected && !connection.isDemoMode) onRefreshActivity()
     }
     LaunchedEffect(isActive, fullyOpen, handoff.activityRequested) {
         if (isActive && fullyOpen && handoff.activityRequested) {
             handoff.consumeActivityRequest()
-            showActivity()
+            showActivity(handoff.activityFilter)
         }
     }
     val history = remember(connection.isDemoMode, isActive) { ConversationHistory() }
@@ -283,6 +285,7 @@ internal fun OpenClawScreen(
             inbox = inbox,
             agents = agents,
             sheet = sheet,
+            initialFilter = initialFilter,
             directory = directory,
             selectedAgentId = selectedAgentId,
             connection = connection,

@@ -122,6 +122,7 @@ class HomeAssistantClient(
             HaEntity("camera.front_porch_live", "idle", "Front porch"),
             HaEntity("camera.driveway_live", "idle", "Driveway"),
             HaEntity(HOUSE_GOODNIGHT, "off", "Goodnight", areaName = "Main Floor"),
+            HaEntity("weather.home", "partlycloudy", "Home", weatherReading = "46°F"),
             HaEntity("todo.groceries", "3", "Groceries", areaName = "Kitchen")
         ).associateBy { it.entityId }
 
@@ -647,14 +648,16 @@ class HomeAssistantClient(
                 "target" to buildJsonObject { put("entity_id", entityId) },
                 "return_response" to JsonPrimitive(true)
             )
-        ).map { res ->
-            val itemsArr = res["result"]?.jsonObject
+        ).mapCatching { res ->
+            // A malformed service response must not take down Home or replace a good
+            // snapshot with an empty (or misleadingly partial) grocery list.
+            val itemsArr = requireNotNull(res["result"]?.jsonObject
                 ?.get("response")?.jsonObject
                 ?.get(entityId)?.jsonObject
-                ?.get("items") as? JsonArray ?: JsonArray(emptyList())
-            val items = itemsArr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val summary = obj["summary"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                ?.get("items") as? JsonArray) { "Missing household list" }
+            val items = itemsArr.map { el ->
+                val obj = el.jsonObject
+                val summary = requireNotNull(obj["summary"]?.jsonPrimitive?.contentOrNull)
                 HaTodoItem(
                     uid = obj["uid"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     summary = summary,
@@ -798,6 +801,11 @@ class HomeAssistantClient(
                 mediaTitle = attrs["media_title"]?.jsonPrimitive?.contentOrNull,
                 batteryLevel = attrs["battery_level"]?.jsonPrimitive?.intOrNull,
                 groupMembers = members,
+                weatherReading = if (entityId.startsWith("weather.")) {
+                    val unit = (attrs["temperature_unit"] as? JsonPrimitive)?.contentOrNull
+                    val value = (attrs["temperature"] as? JsonPrimitive)?.doubleOrNull
+                    if (unit in setOf("°F", "°C") && value != null && value.isFinite()) "${value.roundToInt()}$unit" else null
+                } else null,
                 familyEvent = if (entityId == "calendar.family" || entityId == "calendar.household")
                     (attrs["message"] as? JsonPrimitive)?.contentOrNull?.trim()?.take(100) else null,
                 lastChanged = obj["last_changed"]?.jsonPrimitive?.contentOrNull

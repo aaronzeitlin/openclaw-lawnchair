@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,16 +43,18 @@ import com.zeitlinfamily.openclawlauncher.data.openclaw.BackgroundActivity
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 @Composable
-internal fun ActivityFilters(selected: ActivityFilter, onSelect: (ActivityFilter) -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+internal fun ActivityFilters(selected: ActivityFilter, unread: Int, onSelect: (ActivityFilter) -> Unit) {
+    val filters = rememberLazyListState(initialFirstVisibleItemIndex = if (selected == ActivityFilter.PROJECTS) 1 else 0)
+    LazyRow(
+        Modifier.fillMaxWidth(), state = filters,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        ActivityFilter.entries.forEach { filter ->
+        items(ActivityFilter.entries.size) { index ->
+            val filter = ActivityFilter.entries[index]
             FilterChip(
                 selected = filter == selected,
                 onClick = { onSelect(filter) },
-                label = { Text(filter.title) },
+                label = { Text(if (filter == ActivityFilter.UNREAD && unread > 0) "Unread $unread" else filter.title) },
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
                     labelColor = LauncherColors.TextSecondary,

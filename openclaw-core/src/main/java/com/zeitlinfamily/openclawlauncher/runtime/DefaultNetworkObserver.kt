@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -29,6 +30,12 @@ internal fun CoroutineScope.observeDefaultNetwork(
             launch { changes.lost(network) }
         }
 
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            // A VPN can retain its Network and capabilities across address or DNS changes.
+            val link = LinkShape(properties.interfaceName, properties.linkAddresses.toSet(), properties.dnsServers.toList())
+            launch { changes.link(network, link) }
+        }
+
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             val route = with(capabilities) {
                 Route(
@@ -50,6 +57,12 @@ internal fun CoroutineScope.observeDefaultNetwork(
     coroutineContext[Job]?.invokeOnCompletion { manager.unregisterNetworkCallback(callback) }
 }
 
+internal data class LinkShape(
+    val device: String?,
+    val addresses: Set<android.net.LinkAddress>,
+    val dns: List<java.net.InetAddress>
+)
+
 internal data class Route(val wifi: Boolean, val cellular: Boolean, val vpn: Boolean, val validated: Boolean)
 
 /** Called serially on the runtime dispatcher. Android validation alone never enables writes. */
@@ -59,6 +72,7 @@ internal class RouteChanges<N : Any>(
     private val verify: suspend CoroutineScope.() -> Unit
 ) {
     private var current: N? = null
+    private var link: LinkShape? = null
     private val route = MutableStateFlow<Route?>(null)
     val observedRoute = route.asStateFlow()
     private var check: Job? = null
@@ -77,6 +91,7 @@ internal class RouteChanges<N : Any>(
         if (current == network) return
         offline = false
         current = network
+        link = null
         route.value = null
         changed()
     }
@@ -85,8 +100,16 @@ internal class RouteChanges<N : Any>(
         if (current != network) return
         offline = true
         current = null
+        link = null
         route.value = null
         changed()
+    }
+
+    fun link(network: N, next: LinkShape) {
+        if (current != network || link == next) return
+        val initial = link == null
+        link = next
+        if (!initial) changed()
     }
 
     fun capabilities(network: N, next: Route) {
@@ -94,7 +117,10 @@ internal class RouteChanges<N : Any>(
         val previous = route.value
         route.value = next
         // The first set of capabilities accompanies onAvailable.
-        if (previous != null) changed()
+        if (previous == null) return
+        // A validation flicker must not keep restarting the same pending socket probes.
+        if (check?.isActive == true && previous.copy(validated = next.validated) == next) return
+        changed()
     }
 
     private fun changed() {
