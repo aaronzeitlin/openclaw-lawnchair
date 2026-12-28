@@ -25,6 +25,7 @@ data class GatewayConnectionState(
     val requiresSignIn: Boolean = false,
     // Remains stable through a route probe. A replacement socket must start a new subscription.
     val feedId: Long? = null,
+    val canPinReplyRoute: Boolean = false,
     val syncingSessions: Boolean = false
 )
 
@@ -53,7 +54,9 @@ data class OpenClawSession(
     val pinned: Boolean = false,
     val topic: String = "",
     val preview: String = "",
-    val hasWorktree: Boolean = false
+    val hasWorktree: Boolean = false,
+    val telegramGroupId: String? = null,
+    val groupName: String? = null
 )
 
 enum class MessageRole {
@@ -70,7 +73,10 @@ data class OpenClawMessage(
     val timestampMs: Long = System.currentTimeMillis(),
     val isStreaming: Boolean = false,
     val messageId: String? = null,
-    val paper: PaperSnapshot? = null
+    val paper: PaperSnapshot? = null,
+    val author: String? = null,
+    val mine: Boolean = false,
+    val automation: Boolean = false
 )
 
 enum class ExecApprovalDecision(val wireValue: String, val label: String) {

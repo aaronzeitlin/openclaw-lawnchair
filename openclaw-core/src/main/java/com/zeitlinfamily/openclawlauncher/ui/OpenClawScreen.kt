@@ -1,5 +1,17 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.platform.LocalContext
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GroupConfirmation
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GROUP_TEXT_HINT
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isGroupText
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isHouseholdTelegram
+import com.zeitlinfamily.openclawlauncher.data.openclaw.verifiedGroup
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
@@ -122,6 +134,7 @@ internal fun OpenClawScreen(
     onSelectAgent: (String) -> Unit,
     onSelectSession: (OpenClawSession) -> Unit,
     onRestoreDraft: (String) -> Unit,
+    onShareGroup: (GroupConfirmation, (Boolean) -> Unit) -> Unit,
     onSendMessage: (String, (Boolean) -> Unit) -> Unit,
     onAbort: () -> Unit,
     onVoiceInput: (((String) -> Unit) -> Unit)? = null,
@@ -318,20 +331,81 @@ internal fun OpenClawScreen(
         if (wasAtLatest && !listState.isScrollInProgress) listState.requestScrollToItem(0)
     }
 
-    fun sendDraft() {
+    val group = activeSessionKey.isHouseholdTelegram
+    val destination = sessions.verifiedGroup(activeSessionKey, sessionId)
+    val groupReady = destination != null && connection.canPinReplyRoute && transfer == null
+    // Match the lifetime of savedDrafts. Switching chats must not turn a retry
+    // after a lost Telegram acknowledgment into a second post.
+    val postIds = remember(connection.isDemoMode) { mutableMapOf<Triple<String, String?, String?>, String>() }
+    val agentName = currentAgent?.displayName ?: "OpenClaw"
+    var review by remember(draftKey, connection.feedId, isActive, fullyOpen, transfer, destination?.groupName) {
+        mutableStateOf<GroupConfirmation?>(null)
+    }
+    fun sendDraft(confirmed: GroupConfirmation? = null) {
         val text = drafts[draftKey]?.text.orEmpty()
         if (transfer != null && !handoff.current(transfer)) return
         if (text.isBlank() || hasStreaming || pending.containsKey(draftKey) || !canSend) return
+        if (group) {
+            val session = destination
+            val feed = connection.feedId
+            if (session == null || feed == null || !groupReady || connection.isDemoMode) {
+                onShowToast("Open the verified Telegram group to post a message.")
+                return
+            }
+            if (!text.trim().isGroupText()) {
+                onShowToast(GROUP_TEXT_HINT)
+                return
+            }
+            val postId = postIds.getOrPut(draftKey) { java.util.UUID.randomUUID().toString() }
+            val post = GroupConfirmation(session.key, session.sessionId, feed, text.trim(), postId)
+            if (confirmed != post) {
+                review = post
+                return
+            }
+        }
         pending[draftKey] = true
         val complete: (Boolean) -> Unit = { accepted ->
             pending.remove(draftKey)
             if (accepted) {
                 finishTransfer()
+                postIds.remove(draftKey)
                 drafts.remove(draftKey)
                 listState.requestScrollToItem(0)
             }
         }
-        if (transfer == null) onSendMessage(text, complete) else handoff.send(transfer, text, complete)
+        when {
+            confirmed != null -> onShareGroup(confirmed, complete)
+            transfer != null -> handoff.send(transfer, text, complete)
+            else -> onSendMessage(text, complete)
+        }
+    }
+
+    review?.let { post ->
+        AlertDialog(
+            onDismissRequest = { review = null },
+            title = { Text("Post to Telegram?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        (destination?.groupName ?: "Telegram group") + " · ending in " +
+                            destination?.telegramGroupId.orEmpty().takeLast(4),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text("Everyone in this group can see your message and Rosie’s reply.")
+                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                        Text("From Ghost Launcher", style = MaterialTheme.typography.labelMedium)
+                        Text(post.text)
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { review = null }) { Text("Edit") } },
+            confirmButton = {
+                TextButton(enabled = canSend && !sending, onClick = {
+                    review = null
+                    sendDraft(post)
+                }) { Text("Post to Telegram") }
+            }
+        )
     }
 
     Column(
@@ -354,7 +428,9 @@ internal fun OpenClawScreen(
                 if (showPartial && partialReply != null) {
                     item(key = "partial") {
                         Column {
-                            AssistantMessage(partialReply, streaming = true, onReview = {})
+                            MessageFrame(agentName, false) {
+                                AssistantMessage(partialReply, streaming = true, onReview = {})
+                            }
                             if (connected && activeSessionKey != null) {
                                 TextButton(onClick = { retryHistory(activeSessionKey) }) {
                                     Text("Partial reply · Check for updates", color = LauncherColors.OpenClawCyan)
@@ -432,7 +508,9 @@ internal fun OpenClawScreen(
                     item(key = "streaming") {
                         Column {
                             if (streamingMessage != null && streamingMessage.text != messages.lastOrNull()?.text) {
-                                AssistantMessage(streamingMessage.text, streaming = true, onReview = {})
+                                MessageFrame(agentName, false) {
+                                    AssistantMessage(streamingMessage.text, streaming = true, onReview = {})
+                                }
                             }
                             if (isActive) ReplyIndicator(
                                 (if (!hasStreaming && !sending) typingActor else null) ?: currentAgent?.displayName ?: "OpenClaw",
@@ -445,11 +523,7 @@ internal fun OpenClawScreen(
 
                 items(messages.asReversed(), key = { it.id }) { msg ->
                     Column {
-                        if (msg.role == MessageRole.ASSISTANT) {
-                            AssistantMessage(msg.text, msg.isStreaming, handoff::review)
-                        } else {
-                            ChatBubble(msg)
-                        }
+                        ChatBubble(msg, agentName, group, handoff::review)
                         val id = if (connection.isDemoMode) msg.id else msg.messageId
                         if (id != null && activeSessionKey != null && msg.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)) {
                             if (reactionNotice?.messageId == id) {
@@ -583,6 +657,15 @@ internal fun OpenClawScreen(
         }
         Spacer(modifier = Modifier.height(4.dp))
 
+        if (group) {
+            Text(
+                if (groupReady || !connected) "Telegram · Everyone in the group can read this"
+                else "Group posting unavailable · Use Telegram",
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = LauncherColors.TextSecondary
+            )
+        }
         // Composer with right-side Mic + Send for right-handed thumb reach
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -606,6 +689,7 @@ internal fun OpenClawScreen(
                     value = draft,
                     readOnly = sending,
                     onValueChange = {
+                        if (it.text.trim() != drafts[draftKey]?.text?.trim()) postIds.remove(draftKey)
                         if (it.text.isEmpty()) drafts.remove(draftKey) else drafts[draftKey] = it
                     },
                     placeholder = {
@@ -613,6 +697,7 @@ internal fun OpenClawScreen(
                             text = when {
                                 offline -> "Draft…"
                                 connected && !canSend -> "Choose a conversation"
+                                group -> "Telegram group…"
                                 else -> "Message…"
                             },
                             color = LauncherColors.TextMuted,
@@ -652,7 +737,10 @@ internal fun OpenClawScreen(
                                 onVoiceInput { spoken ->
                                     // The original conversation owns the result, even if the screen changed.
                                     if (pending[draftKey] != true) {
-                                        drafts[draftKey] = chatDraft(spoken, drafts[draftKey]?.text.orEmpty())
+                                        val previous = drafts[draftKey]?.text.orEmpty()
+                                        val next = chatDraft(spoken, previous)
+                                        if (next.text.trim() != previous.trim()) postIds.remove(draftKey)
+                                        drafts[draftKey] = next
                                     }
                                 }
                             },
@@ -667,12 +755,12 @@ internal fun OpenClawScreen(
                     }
                     IconButton(
                         onClick = { sendDraft() },
-                        enabled = draft.text.isNotBlank() && !sending && canSend
+                        enabled = draft.text.isNotBlank() && !sending && canSend && (!group || groupReady)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send",
-                            tint = if (draft.text.isNotBlank() && !sending && canSend) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
+                            contentDescription = if (group) "Review Telegram group post" else "Send",
+                            tint = if (draft.text.isNotBlank() && !sending && canSend && (!group || groupReady)) LauncherColors.OpenClawCyan else LauncherColors.TextMuted
                         )
                     }
                 }
@@ -789,7 +877,7 @@ internal fun ExecApprovalCard(
 }
 
 @Composable
-private fun ChatBubble(message: OpenClawMessage) {
+private fun ChatBubble(message: OpenClawMessage, agent: String, group: Boolean, onReview: (String) -> Unit) {
     if (message.role == MessageRole.TOOL) {
         var expanded by remember(message.id) { mutableStateOf(false) }
         val reveal = if (message.text.isBlank()) Modifier else Modifier.clickable {
@@ -816,27 +904,56 @@ private fun ChatBubble(message: OpenClawMessage) {
         }
         return
     }
-    val isUser = message.role == MessageRole.USER
+    if (message.role == MessageRole.SYSTEM) {
+        val maintenance = message.text == "Compaction"
+        Text(
+            if (maintenance) "Earlier context summarized" else message.text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (maintenance) LauncherColors.TextSecondary else LauncherColors.AlertCoral
+        )
+        return
+    }
+    val mine = message.role == MessageRole.USER && (message.mine || !group)
+    val name = when {
+        message.role == MessageRole.ASSISTANT -> if (message.automation) "$agent · Automation" else agent
+        mine -> "You"
+        else -> message.author ?: "Group member"
+    }
+    MessageFrame(name, mine, message.timestampMs) {
+        if (message.role == MessageRole.ASSISTANT) {
+            AssistantMessage(message.text, message.isStreaming, onReview)
+        } else {
+            val body = remember(message.text) { sentMessage(message.text) }
+            SelectionContainer {
+                Text(body, style = MaterialTheme.typography.bodyLarge, color = LauncherColors.TextPrimary)
+            }
+        }
+    }
+}
 
+@Composable
+private fun MessageFrame(name: String, mine: Boolean, time: Long = 0L, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val stamp = if (time > 0) {
+        val clock = DateFormat.getTimeFormat(context).format(time)
+        if (DateUtils.isToday(time)) clock else DateFormat.getMediumDateFormat(context).format(time) + " · " + clock
+    } else null
     Box(
-        modifier = Modifier.fillMaxWidth().padding(start = if (isUser) 32.dp else 0.dp),
-        contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
+        modifier = Modifier.fillMaxWidth().padding(start = if (mine) 32.dp else 0.dp, end = if (mine) 0.dp else 16.dp),
+        contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp, 18.dp, if (isUser) 5.dp else 18.dp, 18.dp),
-            color = if (isUser) LauncherColors.OpenClawCyan.copy(alpha = 0.17f) else LauncherColors.AlertCoral.copy(alpha = 0.14f),
-            border = if (isUser) null else BorderStroke(1.dp, LauncherColors.AlertCoral.copy(alpha = 0.5f))
+            shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 5.dp else 18.dp, if (mine) 18.dp else 5.dp),
+            color = if (mine) LauncherColors.OpenClawCyan.copy(alpha = 0.17f) else LauncherColors.SurfaceElevated
         ) {
-            val body = remember(message.text, isUser) {
-                if (isUser) sentMessage(message.text) else androidx.compose.ui.text.AnnotatedString(message.text)
-            }
-            SelectionContainer {
-                Text(
-                    text = body,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = LauncherColors.TextPrimary
-                )
+            Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(name, style = MaterialTheme.typography.labelMedium, color = LauncherColors.OpenClawCyan,
+                        modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (stamp != null) Text(stamp, style = MaterialTheme.typography.labelSmall, color = LauncherColors.TextSecondary)
+                }
+                content()
             }
         }
     }

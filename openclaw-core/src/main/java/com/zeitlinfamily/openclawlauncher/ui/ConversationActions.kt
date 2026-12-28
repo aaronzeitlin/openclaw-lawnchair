@@ -65,10 +65,7 @@ internal fun ConversationToggle(expanded: Boolean, unread: Int, activityColor: C
 internal fun AssistantMessage(text: String, streaming: Boolean, onReview: (String) -> Unit) {
     val blocks = remember(text) { chatBlocks(text) }
     SelectionContainer {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (block in blocks) {
                 when (block) {
                     is ChatBlock.Prose -> {

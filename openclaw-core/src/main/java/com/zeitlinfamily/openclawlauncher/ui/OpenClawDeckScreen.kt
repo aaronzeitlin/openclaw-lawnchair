@@ -374,6 +374,7 @@ fun OpenClawMinusOneScreen(
                                 onSelectAgent = runtime::selectAgent,
                                 onSelectSession = runtime::selectSession,
                                 onRestoreDraft = runtime::restoreDraft,
+                                onShareGroup = runtime::shareWithGroup,
                                 onSendMessage = { prompt, complete ->
                                     if (runtime.selectedAgentId.value != selectedAgentId ||
                                         runtime.activeSessionKey.value != activeSessionKey ||

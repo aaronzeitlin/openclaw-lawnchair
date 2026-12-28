@@ -35,11 +35,18 @@ internal fun JsonObject.isToolRecord(): Boolean =
     string("role").kind() in toolKinds || string("type").kind() in toolKinds ||
         string("stream").kind() in toolKinds || string("toolCallId") != null
 
-internal fun chatRows(message: JsonObject, fallbackId: String, fallbackText: String = ""): List<OpenClawMessage> {
-    val messageId = (message["__openclaw"] as? JsonObject)?.string("id")
+internal fun chatRows(message: JsonObject, fallbackId: String, fallbackText: String = "", viewerId: String? = null): List<OpenClawMessage> {
+    val meta = message["__openclaw"] as? JsonObject
+    val sender = meta?.get("senderIdentity") as? JsonObject
+    val mine = viewerId != null && sender?.string("type") == "profile" && sender.string("id") == viewerId
+    val name = meta?.string("senderName")?.trim()?.takeIf {
+        it.length in 1..48 && it.any(Char::isLetter) && it.none(Char::isISOControl) &&
+            !it.matches(Regex("[0-9a-fA-F-]{36}")) && '@' !in it
+    }
+    val messageId = meta?.string("id")
         ?: message.string("messageId") ?: message.string("id")
     val id = messageId ?: fallbackId
-    val timestamp = (message["timestamp"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis()
+    val timestamp = (message["timestamp"] as? JsonPrimitive)?.longOrNull ?: meta?.string("recordTimestampMs")?.toLongOrNull() ?: 0L
     val role = when (message.string("role")?.lowercase()) {
         "user", "human" -> MessageRole.USER
         "system" -> MessageRole.SYSTEM
@@ -80,7 +87,14 @@ internal fun chatRows(message: JsonObject, fallbackId: String, fallbackText: Str
             add(OpenClawMessage("tools:$id", MessageRole.TOOL, names.filter(String::isNotBlank).joinToString(", "), timestamp, paper = message.paperSnapshot()))
         }
         val body = text.joinToString("\n")
-        if (body.isNotBlank()) add(OpenClawMessage(id, role, body, timestamp, messageId = messageId))
+        if (body.isNotBlank()) add(
+            OpenClawMessage(
+                id, role, body, timestamp, messageId = messageId,
+                author = if (role == MessageRole.USER) name else null,
+                mine = mine,
+                automation = message.string("provider") == "openclaw" && message.string("model") == "automation-result"
+            )
+        )
     }
 }
 
