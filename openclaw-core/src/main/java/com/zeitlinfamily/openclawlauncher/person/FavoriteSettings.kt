@@ -53,16 +53,11 @@ fun FavoriteSettings(
         var busy by remember { mutableStateOf(false) }
         fun feedback(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         fun save(person: FavoritePerson?) {
-            val icon = person ?: saved?.copy(avatar = null)
             busy = true
             scope.launch {
-                runCatching { FavoriteStore.save(context.applicationContext, person, icon) }
-                    .onSuccess { updated ->
-                        feedback(when {
-                            !updated -> "Shortcut image couldn’t update. Remove the old shortcut from Home."
-                            person == null -> "Disconnected. Remove the shortcut from Home."
-                            else -> "Saved on this phone"
-                        })
+                runCatching { FavoriteStore.save(context.applicationContext, person) }
+                    .onSuccess {
+                        feedback(if (person == null) "Disconnected. Remove the shortcut from Home." else "Saved on this phone")
                     }.onFailure { feedback("Couldn’t save. Try again.") }
                 busy = false
             }
@@ -123,7 +118,7 @@ fun FavoriteSettings(
             }
         } else {
             Button(onClick = {
-                if (saved?.pin(context, update = false) != true) feedback("Set Ghost as Home to pin this shortcut")
+                if (saved?.pin(context) != true) feedback("Set Ghost as Home to pin this shortcut")
             }, modifier = Modifier.fillMaxWidth()) { Text("Add Gabby to Home") }
             Text("Drag the shortcut into your dock. Tap to text, swipe up to reply, or hold in the dock for her card.",
                 style = MaterialTheme.typography.bodyMedium)

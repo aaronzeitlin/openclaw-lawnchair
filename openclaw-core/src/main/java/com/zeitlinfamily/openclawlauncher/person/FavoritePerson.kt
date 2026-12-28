@@ -69,17 +69,16 @@ data class FavoritePerson(
         context.openFavoriteIntent(intent, "No dialer available")
     }
 
-    fun pin(context: Context, update: Boolean): Boolean = runCatching {
+    fun pin(context: Context): Boolean = runCatching {
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
-        if (update && manager.pinnedShortcuts.none { it.id == FAVORITE_ID }) return true
+        // Keep the photo out of Android’s shortcut database and launcher icon cache.
         val info = ShortcutInfo.Builder(context, FAVORITE_ID)
             .setShortLabel("Gabby")
             .setLongLabel("Message Gabby")
-            .setIcon(Icon.createWithAdaptiveBitmap(avatar ?: initial()))
+            .setIcon(Icon.createWithAdaptiveBitmap(initial()))
             .setIntent(Intent(context, FavoriteMessageActivity::class.java).setAction(Intent.ACTION_VIEW))
             .build()
-        if (update) manager.updateShortcuts(listOf(info))
-        else manager.isRequestPinShortcutSupported && manager.requestPinShortcut(info, null)
+        manager.isRequestPinShortcutSupported && manager.requestPinShortcut(info, null)
     }.getOrDefault(false)
 
     private fun initial(): Bitmap = Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888).also {
@@ -116,10 +115,8 @@ object FavoriteStore {
         FavoritePerson(number, prefs[alertsKey] == true, prefs[previewKey] == true, prefs[conversationKey], avatar)
     }.catch { emit(null) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
-    // A Back gesture during disconnect must not leave the personal photo on a
-    // pinned shortcut after the local record has already been cleared.
-    internal suspend fun save(context: Context, person: FavoritePerson?, icon: FavoritePerson?) =
-        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+    internal suspend fun save(context: Context, person: FavoritePerson?) =
+        withContext(Dispatchers.IO) {
             data(context).edit { prefs ->
                 prefs.clear()
                 if (person != null) {
@@ -134,7 +131,7 @@ object FavoriteStore {
                     }
                 }
             }
-            icon?.pin(context, update = true) == true
+            Unit
         }
 }
 

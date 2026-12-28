@@ -1,8 +1,11 @@
 package app.lawnchair
 
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Shader
 import android.os.Process
 import android.os.SystemClock
 import android.view.View
@@ -34,6 +37,9 @@ internal class FavoriteShortcut(private val launcher: LawnchairLauncher) {
     private var unread = false
     private val icons = WeakHashMap<BubbleTextView, Boolean>()
     private val bounds = Rect()
+    private val portrait = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val transform = Matrix()
+    private var photoWidth = 0
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFC4DE.toInt()
         style = Paint.Style.STROKE
@@ -42,7 +48,13 @@ internal class FavoriteShortcut(private val launcher: LawnchairLauncher) {
 
     fun observe() {
         launcher.lifecycleScope.launch {
-            FavoriteStore.observe(launcher).collect { configured = it != null }
+            FavoriteStore.observe(launcher).collect { person ->
+                configured = person != null
+                val photo = person?.avatar
+                photoWidth = photo?.width ?: 0
+                portrait.shader = photo?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+                icons.keys.toList().forEach { view -> view.invalidate() }
+            }
         }
         launcher.lifecycleScope.launch {
             favoriteAlerts(launcher, NotificationManager.INSTANCE.get(launcher).notifications).collect {
@@ -54,9 +66,19 @@ internal class FavoriteShortcut(private val launcher: LawnchairLauncher) {
 
     fun draw(view: BubbleTextView, canvas: Canvas) {
         icons[view] = true
-        if (!unread) return
+        if (!unread && photoWidth == 0) return
         view.getIconBounds(bounds)
-        canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), bounds.width() / 2f + ring.strokeWidth, ring)
+        val x = bounds.exactCenterX()
+        val y = bounds.exactCenterY()
+        val radius = bounds.width() / 2f
+        portrait.shader?.let { image ->
+            val scale = bounds.width().toFloat() / photoWidth
+            transform.setScale(scale, scale)
+            transform.postTranslate(bounds.left.toFloat(), bounds.top.toFloat())
+            image.setLocalMatrix(transform)
+            canvas.drawCircle(x, y, radius, portrait)
+        }
+        if (unread) canvas.drawCircle(x, y, radius + ring.strokeWidth, ring)
     }
 
     fun hold(view: View): Boolean {

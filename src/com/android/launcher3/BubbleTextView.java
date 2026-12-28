@@ -927,7 +927,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     public void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         drawDotIfNecessary(canvas);
-        if (mActivity instanceof app.lawnchair.LawnchairLauncher ghost) {
+        if (mIsIconVisible && mActivity instanceof app.lawnchair.LawnchairLauncher ghost) {
             ghost.drawFavoriteIndicator(this, canvas);
         }
         drawRunningAppIndicatorIfNecessary(canvas);
