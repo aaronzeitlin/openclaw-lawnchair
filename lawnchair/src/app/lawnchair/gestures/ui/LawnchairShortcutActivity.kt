@@ -127,7 +127,7 @@ class LawnchairShortcutActivity : ComponentActivity() {
 
         fun shouldSkipShortcutBadge(context: Context, si: ShortcutInfo): Boolean {
             val value = context.packageName == si.`package` &&
-                (si.id.startsWith(GESTURE_SHORTCUT_ID_PREFIX) || si.id == com.zeitlinfamily.openclawlauncher.person.FAVORITE_ID)
+                (si.id.startsWith(GESTURE_SHORTCUT_ID_PREFIX) || com.zeitlinfamily.openclawlauncher.person.isFavoriteId(si.id))
 
             return value
         }

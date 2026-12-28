@@ -77,7 +77,7 @@ class IconGestureListener(
     private fun handleGesture(gestureType: GestureType, velocity: Float): Boolean {
         if (gestureType == GestureType.SWIPE_UP && bubbleTextView.isFavoriteShortcut()) {
             animateSwipe(gestureType, velocity)
-            context.launcher.showFavorite()
+            (bubbleTextView.tag as com.android.launcher3.model.data.WorkspaceItemInfo).deepShortcutId?.let { context.launcher.showFavorite(it) }
             return true
         }
         val gesture = resolveGesture(gestureType) ?: return false

@@ -224,6 +224,7 @@ fun OpenClawSettingsContent(
                     }
                 }
 
+                favorite()
                 ConnectionGroup(
                     title = "OpenClaw", detail = clawStatus, edited = clawEdited,
                     primary = if (clawConnected) null else {
@@ -395,7 +396,6 @@ fun OpenClawSettingsContent(
                     }
                 }
 
-                favorite()
                 if (showUpdates) GhostUpdateCard(runtime, onCheck = ::triggerCheckUpdates, onInstall = onInstallUpdate)
                 ConnectionGroup("Update source", "Launcher feed URL", edited = feedEdited) {
                     OutlinedTextField(
