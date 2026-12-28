@@ -65,7 +65,7 @@ internal fun InboxActions(
             if (archive) {
                 Text("Archived", Modifier.align(Alignment.CenterVertically), color = LauncherColors.TextPrimary)
             } else if (unread == 0) {
-                Text("All caught up", Modifier.align(Alignment.CenterVertically), color = LauncherColors.TextSecondary)
+                Text(if (filtered) "No unread here" else "All caught up", Modifier.align(Alignment.CenterVertically), color = LauncherColors.TextSecondary)
             } else {
                 TextButton(onClick = read, enabled = enabled) {
                     Text(if (filtered) "Mark $unread read" else "Mark all read")

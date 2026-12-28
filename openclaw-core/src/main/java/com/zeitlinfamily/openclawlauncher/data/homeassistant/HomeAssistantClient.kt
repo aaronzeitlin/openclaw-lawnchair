@@ -648,14 +648,16 @@ class HomeAssistantClient(
                 "target" to buildJsonObject { put("entity_id", entityId) },
                 "return_response" to JsonPrimitive(true)
             )
-        ).map { res ->
-            val itemsArr = res["result"]?.jsonObject
+        ).mapCatching { res ->
+            // A malformed service response must not take down Home or replace a good
+            // snapshot with an empty (or misleadingly partial) grocery list.
+            val itemsArr = requireNotNull(res["result"]?.jsonObject
                 ?.get("response")?.jsonObject
                 ?.get(entityId)?.jsonObject
-                ?.get("items") as? JsonArray ?: JsonArray(emptyList())
-            val items = itemsArr.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val summary = obj["summary"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                ?.get("items") as? JsonArray) { "Missing household list" }
+            val items = itemsArr.map { el ->
+                val obj = el.jsonObject
+                val summary = requireNotNull(obj["summary"]?.jsonPrimitive?.contentOrNull)
                 HaTodoItem(
                     uid = obj["uid"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     summary = summary,
