@@ -3,6 +3,7 @@ package com.zeitlinfamily.openclawlauncher.runtime
 import com.zeitlinfamily.openclawlauncher.data.openclaw.HouseholdRoster
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isHouseholdTelegram
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 
@@ -34,7 +35,7 @@ internal fun resolveChatTarget(
         ) return null
         activeSessionKey
     } else {
-        sessions.firstOrNull { it.agentId == agentId && !it.isBackgroundSession }?.key
+        sessions.firstOrNull { it.agentId == agentId && !it.isBackgroundSession && !it.key.isHouseholdTelegram }?.key
     }
     val expectedId = sessions.firstOrNull { it.key == session && it.agentId == agentId }?.sessionId?.ifBlank { null }
     return ChatTarget(agentId, session, if (mentioned == null) text else text.substringAfter(' ').trim(), expectedId)

@@ -666,7 +666,10 @@ class OpenClawGatewayClient(
                     reconnectJob?.cancel()
                     reconnectAttempt = 0
                     val payload = frame["payload"]?.jsonObject
-                    viewerId = (payload?.get("auth") as? JsonObject)?.string("profileActivityViewerId")
+                    val auth = payload?.get("auth") as? JsonObject
+                    viewerId = auth?.string("profileActivityViewerId")
+                    // Explicit originating routes require this already-granted scope. Never request it.
+                    val canPinReplyRoute = (auth?.get("scopes") as? JsonArray)?.contains(JsonPrimitive("operator.admin")) == true
                     val proto = payload?.get("protocol")?.jsonPrimitive?.intOrNull ?: 4
                     _connectionState.value = GatewayConnectionState(
                         status = GatewayConnectionStatus.CONNECTED,
@@ -674,6 +677,7 @@ class OpenClawGatewayClient(
                         protocolVersion = proto,
                         isDemoMode = false,
                         feedId = ++nextFeedId,
+                        canPinReplyRoute = canPinReplyRoute,
                         syncingSessions = _sessions.value.isNotEmpty()
                     )
                     titleRefreshJob?.cancel()
@@ -908,13 +912,15 @@ class OpenClawGatewayClient(
             "delta", "chunk", "streaming" -> live(reply.advance(payload, agent = false))
             "final", "done", "completed" -> {
                 val text = extractTextFromPayload(payload).ifBlank { reply.text }
-                val rows = chatRows(message ?: JsonObject(emptyMap()), UUID.randomUUID().toString(), text)
+                val rows = chatRows(message ?: JsonObject(emptyMap()), UUID.randomUUID().toString(), text, viewerId)
                 if (rows.isEmpty() && watch?.key != sessionKey) {
                     scope.launch { loadHistory(sessionKey) }
                 } else {
                     rows.forEach { row ->
                         val last = _messagesBySession.value[sessionKey]?.lastOrNull()
-                        if (last?.role != row.role || last.text != row.text) {
+                        if (last?.role != row.role || last.text != row.text ||
+                            (row.messageId != null && last.messageId != null && last.messageId != row.messageId)
+                        ) {
                             appendMessage(sessionKey, row)
                             _sessions.value.firstOrNull {
                                 it.key == sessionKey && (eventSession.isNullOrBlank() || it.sessionId == eventSession)
@@ -963,7 +969,18 @@ class OpenClawGatewayClient(
                 method != "sessions.list" && method != "sessions.messages.unsubscribe" &&
                 method != "sessions.messages.subscribe"
             ) return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
-            if (method == "chat.send" && (_connectionState.value.syncingSessions ||
+            if (method == "message.action" || method == "chat.send" && params.string("deliver") == "true") {
+                val peer = _sessions.value.verifiedGroup(params.string("sessionKey"), expectedSessionId)?.telegramGroupId
+                val matches = if (method == "message.action") {
+                    (params["params"] as? JsonObject)?.string("target") == peer
+                } else {
+                    params.string("originatingTo") == "telegram:$peer"
+                }
+                if (!connectionState.value.canPinReplyRoute || peer == null || !matches) {
+                    return Result.failure(IllegalStateException("Telegram group changed"))
+                }
+            }
+            if ((method == "chat.send" || method == "message.action") && (_connectionState.value.syncingSessions ||
                     (expectedSessionId != null && _sessions.value.none {
                         it.key == params.string("sessionKey") && it.sessionId == expectedSessionId
                     }))
@@ -1064,6 +1081,10 @@ class OpenClawGatewayClient(
                     updatedAtMs = obj["updatedAtMs"]?.jsonPrimitive?.longOrNull
                         ?: obj["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
                     unread = obj["unread"]?.jsonPrimitive?.booleanOrNull == true,
+                    telegramGroupId = obj.householdDestination(),
+                    groupName = if (key.isHouseholdTelegram) obj.string("subject")?.trim()?.takeIf {
+                        it.length in 1..64 && it.none(Char::isISOControl) && it.any(Char::isLetter)
+                    } else null,
                     hasWorktree = obj["worktree"] is JsonObject || !obj.string("worktreePath").isNullOrBlank(),
                     pinned = obj["pinned"]?.jsonPrimitive?.booleanOrNull == true,
                     topic = obj.sessionTopic(dashboard).orEmpty(),
@@ -1237,10 +1258,15 @@ class OpenClawGatewayClient(
         val active = watch
         val fragment = _interrupted.value?.takeIf { it.key == sessionKey }
         val sessionId = _sessions.value.firstOrNull { it.key == sessionKey }?.sessionId
+        if (sessionKey.isHouseholdTelegram && source != null && viewerId == null) {
+            val profile = request(source, "users.self", buildJsonObject {}).getOrNull()?.get("profile") as? JsonObject
+            if (socket !== source) return Result.failure(IllegalStateException("Connection changed"))
+            viewerId = profile?.string("id")
+        }
         return rpc("chat.history", buildJsonObject { put("sessionKey", sessionKey) }).map { payload ->
             val arr = payload["messages"]?.jsonArray ?: JsonArray(emptyList())
             val msgs = arr.flatMapIndexed { idx, el ->
-                (el as? JsonObject)?.let { chatRows(it, "$sessionKey-$idx") }.orEmpty()
+                (el as? JsonObject)?.let { chatRows(it, "$sessionKey-$idx", viewerId = viewerId) }.orEmpty()
             }.distinctBy { it.id }.groupToolRows()
             synchronized(this) {
                 if (source !== socket || watch !== active ||
@@ -1263,6 +1289,22 @@ class OpenClawGatewayClient(
         text: String,
         expectedSessionId: String? = null
     ): Result<String> {
+        if (sessionKey.isHouseholdTelegram) {
+            return Result.failure(IllegalStateException("Open Rosie’s group to confirm a Telegram post."))
+        }
+        return sendTurn(agentId, sessionKey, text, expectedSessionId, null)
+    }
+
+    internal suspend fun shareWithGroup(confirmation: GroupConfirmation): Result<String> =
+        sendTurn("household-group", confirmation.key, confirmation.text, confirmation.sessionId, confirmation)
+
+    private suspend fun sendTurn(
+        agentId: String,
+        sessionKey: String?,
+        text: String,
+        expectedSessionId: String?,
+        group: GroupConfirmation?
+    ): Result<String> {
         if (expectedSessionId != null && _sessions.value.none {
                 it.key == sessionKey && it.agentId == agentId && it.sessionId == expectedSessionId
             }
@@ -1279,7 +1321,38 @@ class OpenClawGatewayClient(
         val targetKey = sessionKey ?: createSession(agentId).getOrElse { return Result.failure(it) }.key
 
         val requestId = UUID.randomUUID().toString()
-        val user = OpenClawMessage(requestId, MessageRole.USER, trimmed)
+        val peer = if (group == null) null else {
+            if (source == null || group.feedId != connectionState.value.feedId || !connectionState.value.canPinReplyRoute ||
+                connectionState.value.isDemoMode
+            ) return Result.failure(IllegalStateException("Can’t verify Telegram access. Nothing was sent."))
+            if (!trimmed.isGroupText()) {
+                return Result.failure(IllegalArgumentException(GROUP_TEXT_HINT))
+            }
+            val to = readSessions(source, includePreviews = false).getOrNull()
+                ?.verifiedGroup(targetKey, expectedSessionId)?.telegramGroupId
+                ?: return Result.failure(IllegalStateException("Can’t verify the Telegram group. Nothing was sent."))
+            // chat.send delivers the answer only. Wait for Telegram to acknowledge the
+            // question before starting the turn. Never retry an uncertain external post.
+            // message.action returns the exact Telegram chat ID and does not inject a
+            // second copy into Rosie's context as an outbound automation result.
+            val posted = request(source, "message.action", buildJsonObject {
+                put("action", "send")
+                put("channel", "telegram")
+                put("accountId", "group")
+                put("sessionKey", targetKey)
+                put("params", buildJsonObject {
+                    put("target", to)
+                    put("message", GHOST_POST + trimmed)
+                })
+                put("idempotencyKey", group.postId)
+            }, expectedSessionId).getOrNull()
+            if (posted?.string("ok") != "true" || (posted.string("messageId")?.toLongOrNull() ?: 0) <= 0 ||
+                posted.string("chatId") != to
+            ) return Result.failure(IllegalStateException("Post unconfirmed. Check Telegram before sending again."))
+            if (socket !== source || connectionState.value.feedId != group.feedId) return Result.failure(GroupAlreadyPosted())
+            to
+        }
+        val user = OpenClawMessage(requestId, MessageRole.USER, trimmed, mine = true)
         val waiting = LiveReply()
         _interrupted.update { it?.takeUnless { fragment -> fragment.key == targetKey } }
         _streamingBySession.update { it + (targetKey to waiting) }
@@ -1304,19 +1377,26 @@ class OpenClawGatewayClient(
         val params = buildJsonObject {
             put("sessionKey", targetKey)
             put("message", trimmed)
-            put("deliver", false)
+            put("deliver", peer != null)
+            if (peer != null) {
+                put("originatingChannel", "telegram")
+                put("originatingAccountId", "group")
+                put("originatingTo", "telegram:$peer")
+            }
             put("idempotencyKey", requestId)
         }
         monitorReply(targetKey)
         val sent = if (source == null) Result.failure(IllegalStateException("Connection changed"))
             else request(source, "chat.send", params, expectedSessionId)
-        return sent.onFailure {
+        sent.onFailure {
             _streamingBySession.update { if (it[targetKey] === waiting) it - targetKey else it }
             _messagesBySession.update { rows ->
                 if (targetKey in rows) rows + (targetKey to rows[targetKey].orEmpty().filterNot { it.id == requestId }) else rows
             }
             transcriptChanged(targetKey)
-        }.map { targetKey }
+        }
+        if (peer != null && sent.isFailure) return Result.failure(GroupAlreadyPosted())
+        return sent.map { targetKey }
     }
 
     suspend fun abortChat(sessionKey: String): Result<Unit> {

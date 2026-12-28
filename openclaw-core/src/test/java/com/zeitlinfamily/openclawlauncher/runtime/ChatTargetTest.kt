@@ -19,6 +19,12 @@ class ChatTargetTest {
         assertEquals(ChatTarget("household-group", "family", "test"), resolve("@rosie test"))
     }
 
+    @Test fun mentionNeverInheritsTelegramGroup() {
+        val group = OpenClawSession("agent:household-group:telegram:group:-1234", agentId = "household-group")
+        assertEquals(ChatTarget("household-group", null, "test"),
+            resolveChatTarget("@rosie test", "owner", "owner-focus", HouseholdRoster.defaultAgents, listOf(group)))
+    }
+
     @Test fun restoredDraftDoesNotAttachToAThreadOpenedInTheMeantime() {
         assertEquals(ChatTarget("owner", null, "draft"),
             resolveChatTarget("draft", "owner", null, HouseholdRoster.defaultAgents, sessions))

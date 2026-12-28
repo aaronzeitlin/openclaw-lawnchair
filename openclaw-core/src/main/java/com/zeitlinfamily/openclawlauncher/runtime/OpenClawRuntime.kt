@@ -5,6 +5,8 @@ import com.termux.terminal.TerminalSession
 import com.zeitlinfamily.openclawlauncher.data.SocketRetry
 import com.zeitlinfamily.openclawlauncher.data.retryTokenRefresh
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GroupConfirmation
+import com.zeitlinfamily.openclawlauncher.data.openclaw.GroupAlreadyPosted
 import com.termux.terminal.TerminalSessionClient
 import com.zeitlinfamily.openclawlauncher.data.tmux.LocalTerminalManager
 import com.zeitlinfamily.openclawlauncher.data.tmux.SshSessionService
@@ -687,6 +689,19 @@ class OpenClawRuntime private constructor(
             return onComplete(false)
         }
         sendToChat(target, onComplete)
+    }
+
+    internal fun shareWithGroup(post: GroupConfirmation, complete: (Boolean) -> Unit) {
+        scope.launch {
+            if (activeSessionKey.value != post.key || selectedAgentId.value != "household-group") {
+                complete(false)
+                return@launch
+            }
+            val result = openClaw.shareWithGroup(post)
+            val failure = result.exceptionOrNull()
+            if (failure != null) showBanner(failure.message ?: "Check Telegram before retrying.")
+            complete(result.isSuccess || failure is GroupAlreadyPosted)
+        }
     }
 
     internal fun sendToChat(target: ChatTarget, onComplete: (Boolean) -> Unit) {
