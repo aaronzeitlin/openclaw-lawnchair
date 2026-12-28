@@ -8,6 +8,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -57,7 +59,8 @@ internal class RouteChanges<N : Any>(
     private val verify: suspend CoroutineScope.() -> Unit
 ) {
     private var current: N? = null
-    private var route: Route? = null
+    private val route = MutableStateFlow<Route?>(null)
+    val observedRoute = route.asStateFlow()
     private var check: Job? = null
 
     // A suspended phone can miss events even when the VPN and Wi-Fi keep their IDs.
@@ -74,7 +77,7 @@ internal class RouteChanges<N : Any>(
         if (current == network) return
         offline = false
         current = network
-        route = null
+        route.value = null
         changed()
     }
 
@@ -82,14 +85,14 @@ internal class RouteChanges<N : Any>(
         if (current != network) return
         offline = true
         current = null
-        route = null
+        route.value = null
         changed()
     }
 
     fun capabilities(network: N, next: Route) {
-        if (current != network || route == next) return
-        val previous = route
-        route = next
+        if (current != network || route.value == next) return
+        val previous = route.value
+        route.value = next
         // The first set of capabilities accompanies onAvailable.
         if (previous != null) changed()
     }

@@ -94,6 +94,7 @@ class HomeAssistantClient(
     private val _todoItems = MutableStateFlow<Map<String, List<HaTodoItem>>>(emptyMap())
     val todoItems: StateFlow<Map<String, List<HaTodoItem>>> = _todoItems.asStateFlow()
 
+    @Synchronized
     fun enableDemoMode() {
         disconnect(clearState = false)
         val demoEntities = listOf(
@@ -106,10 +107,10 @@ class HomeAssistantClient(
             HaEntity("lock.front_door", "locked", "Front Door", areaName = "Entry"),
             HaEntity("binary_sensor.back_door", "off", "Back Door", areaName = "Kitchen", deviceClass = "door"),
             HaEntity("binary_sensor.patio_door", "off", "Patio Door", areaName = "Patio", deviceClass = "door"),
-            HaEntity("binary_sensor.garage_door_1", "on", "Garage Door 1", areaName = "Garage", deviceClass = "garage_door"),
+            HaEntity(GARAGE_COVER, "open", "Garage Door 1", areaName = "Garage", deviceClass = "garage", supportsClose = true),
             HaEntity(
                 "group.exterior_doors", "on", "Exterior Doors",
-                groupMembers = listOf("binary_sensor.back_door", "binary_sensor.patio_door", "binary_sensor.garage_door_1")
+                groupMembers = listOf("binary_sensor.back_door", "binary_sensor.patio_door", GARAGE_COVER)
             ),
             HaEntity("vacuum.roborock_qrevo_curv", "docked", "Roborock", areaName = "Main Floor", batteryLevel = 100),
             HaEntity(LIVING_ROOM_TV, "off", "Living Room TV", areaName = "Living Room"),
@@ -413,7 +414,8 @@ class HomeAssistantClient(
     private suspend fun sendCommand(
         type: String,
         extras: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
-        source: WebSocket? = socket
+        source: WebSocket? = socket,
+        stillValid: (() -> Boolean)? = null
     ): Result<JsonObject> {
         val deferred = CompletableDeferred<JsonObject>()
         val id = synchronized(this) {
@@ -422,6 +424,9 @@ class HomeAssistantClient(
             ) return Result.failure(IllegalStateException("Home Assistant is reconnecting"))
             if (source == null || source !== socket) {
                 return Result.failure(IllegalStateException("Home Assistant not connected"))
+            }
+            if (stillValid != null && !stillValid()) {
+                return Result.failure(IllegalStateException("Door or cover state changed. Check Home Assistant."))
             }
             // HA requires monotonically increasing IDs in wire order.
             val id = msgCounter.incrementAndGet()
@@ -497,7 +502,30 @@ class HomeAssistantClient(
         })
     }
 
+    internal suspend fun closeGarage(alert: HomeAlert, cover: HaEntity, generation: Int): Result<Unit> {
+        fun valid() = generation == accountGeneration.value &&
+            _connectionState.value.status == HaConnectionStatus.CONNECTED &&
+            _entities.value.closableGarage(alert) == cover
+        val source = synchronized(this) {
+            if (!valid()) return Result.failure(IllegalStateException("Door or cover state changed. Check Home Assistant."))
+            if (_connectionState.value.isDemoMode) {
+                _entities.value = _entities.value + (GARAGE_COVER to cover.copy(state = "closed"))
+                _summary.value = computeSummary(_entities.value)
+                return Result.success(Unit)
+            }
+            socket
+        }
+        // Check the confirmed snapshot again under the same lock as state_changed and send.
+        return callService(
+            "cover", "close_cover", buildJsonObject { put("entity_id", GARAGE_COVER) },
+            source, stillValid = { !_connectionState.value.isDemoMode && valid() }
+        )
+    }
+
     suspend fun toggleEntity(entity: HaEntity): Result<Unit> {
+        if (_entities.value.includesGarage(entity)) {
+            return Result.failure(IllegalStateException("Use the garage controls in Home Assistant"))
+        }
         if (_connectionState.value.isDemoMode) {
             if (entity.entityId == HOUSE_GOODNIGHT) {
                 val lights = setOf("light.living_room", "light.string_lights", "switch.smart_plug_2", LIVING_ROOM_TV)
@@ -539,7 +567,11 @@ class HomeAssistantClient(
         return callService(
             domain = domain,
             service = service,
-            serviceData = buildJsonObject { put("entity_id", entity.entityId) }
+            serviceData = buildJsonObject { put("entity_id", entity.entityId) },
+            stillValid = if (domain == "cover") ({
+                val current = _entities.value
+                current[entity.entityId] == entity && !current.includesGarage(entity)
+            }) else null
         )
     }
 
@@ -584,18 +616,22 @@ class HomeAssistantClient(
         )
     }
 
-    suspend fun callService(
+    private suspend fun callService(
         domain: String,
         service: String,
-        serviceData: JsonObject = buildJsonObject {}
+        serviceData: JsonObject = buildJsonObject {},
+        source: WebSocket? = socket,
+        stillValid: (() -> Boolean)? = null
     ): Result<Unit> {
+        if (domain == "cover" && stillValid == null) return Result.failure(IllegalStateException("Check the cover state"))
         return sendCommand(
             "call_service",
             mapOf(
                 "domain" to JsonPrimitive(domain),
                 "service" to JsonPrimitive(service),
                 "service_data" to serviceData
-            )
+            ),
+            source, stillValid
         ).map { Unit }
     }
 
@@ -752,6 +788,9 @@ class HomeAssistantClient(
                 areaName = areaByEntityId[entityId],
                 unitOfMeasurement = attrs["unit_of_measurement"]?.jsonPrimitive?.contentOrNull,
                 deviceClass = attrs["device_class"]?.jsonPrimitive?.contentOrNull,
+                // Home Assistant CoverEntityFeature.CLOSE is bit 1.
+                supportsClose = entityId.startsWith("cover.") && (attrs["supported_features"] as? JsonPrimitive)
+                    ?.intOrNull?.let { it >= 0 && (it and 2) != 0 } == true,
                 brightnessPct = brightnessPct,
                 currentTemp = attrs["current_temperature"]?.jsonPrimitive?.doubleOrNull,
                 targetTemp = attrs["temperature"]?.jsonPrimitive?.doubleOrNull,

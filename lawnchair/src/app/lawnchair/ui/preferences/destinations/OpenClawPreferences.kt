@@ -9,9 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,7 +50,7 @@ fun OpenClawPreferences(
                     FavoriteSettings(
                         NotificationManager.INSTANCE.get(context).notifications,
                         app.lawnchair.ui.preferences.components.notificationServiceEnabled(),
-                        contactPicker = { byName, selected ->
+                        contactPicker = { selected ->
                             val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                                 if (result.resultCode == android.app.Activity.RESULT_OK) {
                                     val clip = result.data?.clipData
@@ -67,19 +65,18 @@ fun OpenClawPreferences(
                                     )
                                 }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    val type = if (byName) ContactsContract.Contacts.CONTENT_TYPE else ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
-                                    try {
-                                        pick.launch(Intent(Intent.ACTION_PICK).setType(type))
-                                    } catch (_: android.content.ActivityNotFoundException) {
-                                        selected(null)
-                                    } catch (_: SecurityException) {
-                                        selected(null)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(if (byName) "Choose by name" else "Choose from Contacts") }
+                            val launch: (Boolean, Boolean) -> Unit = { byName, chooseApp ->
+                                val type = if (byName) ContactsContract.Contacts.CONTENT_TYPE else ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
+                                try {
+                                    val request = Intent(Intent.ACTION_PICK).setType(type)
+                                    pick.launch(if (chooseApp) Intent.createChooser(request, "Choose a Contacts app") else request)
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    selected(null)
+                                } catch (_: SecurityException) {
+                                    selected(null)
+                                }
+                            }
+                            launch
                         },
                         syncAccess = {
                             val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

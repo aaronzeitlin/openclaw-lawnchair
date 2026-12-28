@@ -427,6 +427,7 @@ fun OpenClawRightDeckScreen(
     handoff: DeckHandoff,
     isOverlayVisible: Boolean,
     canAcceptShellRequest: () -> Boolean,
+    onHome: () -> Unit,
     backDispatcher: DeckBackDispatcher,
     onInteractiveDismissDrag: (deltaPx: Float) -> Unit,
     onInteractiveDismissEnd: (velocityPxPerSec: Float) -> Unit,
@@ -646,6 +647,7 @@ fun OpenClawRightDeckScreen(
                                 todoItems = haTodoItems,
                                 onSelectFilter = runtime::setHaFilter,
                                 onToggleEntity = runtime::toggleHaEntity,
+                                onCloseGarage = runtime::closeGarage,
                                 onSetLightBrightness = runtime::setLightBrightness,
                                 onSetClimateTemp = runtime::setClimateTemp,
                                 onTogglePin = runtime::togglePinnedEntity,
@@ -703,6 +705,8 @@ fun OpenClawRightDeckScreen(
                                 }
                             }
                             TmuxScreen(
+                                onHome = onHome,
+                                route = runtime.deviceRoute.collectAsState().value,
                                 backDispatcher = backDispatcher,
                                 terminalSession = terminalSession,
                                 onAskOpenClaw = { handoff.ask(OpenClawDeckTab.TMUX, it) },

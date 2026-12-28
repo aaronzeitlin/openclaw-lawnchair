@@ -17,7 +17,7 @@ import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAlert
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
 @Composable
-internal fun AttentionRow(alert: HomeAlert, act: (AlertAction) -> Unit, ask: () -> Unit) {
+internal fun AttentionRow(alert: HomeAlert, act: (AlertAction) -> Unit, closeGarage: (() -> Unit)?, ask: () -> Unit) {
     // Never restore a dismissed swipe after Undo.
     val state = remember(alert.key) {
         SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled) { width -> width * 0.38f }
@@ -52,6 +52,9 @@ internal fun AttentionRow(alert: HomeAlert, act: (AlertAction) -> Unit, ask: () 
                     Column(Modifier.weight(1f)) {
                         Text(alert.entity.friendlyName, style = MaterialTheme.typography.titleMedium, color = LauncherColors.TextPrimary)
                         Text(alert.kind.label, color = LauncherColors.AlertCoral, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (closeGarage != null && state.dismissDirection == SwipeToDismissBoxValue.Settled) {
+                        TextButton(onClick = closeGarage) { Text("Close", color = LauncherColors.HomeEmerald) }
                     }
                     IconButton(onClick = { act(AlertAction.DISMISS) }) {
                         Icon(Icons.Rounded.Close, "Dismiss ${alert.entity.friendlyName} until resolved", tint = LauncherColors.TextSecondary)

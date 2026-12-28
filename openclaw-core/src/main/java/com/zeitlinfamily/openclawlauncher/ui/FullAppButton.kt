@@ -5,10 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,11 +57,12 @@ internal fun FullAppButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    IconButton(
-        modifier = modifier.size(48.dp),
+    TextButton(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 8.dp),
         onClick = {
             val native = app.packageName?.let { context.packageManager.getLaunchIntentForPackage(it) }
-            if (native != null && context.tryLaunch(native)) return@IconButton
+            if (native != null && context.tryLaunch(native)) return@TextButton
             val address = fullAppOrigin(endpoint)
             if (address == null) {
                 onError("Check the ${app.label} address in launcher settings")
@@ -67,10 +72,12 @@ internal fun FullAppButton(
             }
         }
     ) {
+        Text(if (app == FullApp.HOME_ASSISTANT) "HA app" else "Web",
+            style = MaterialTheme.typography.labelMedium, color = LauncherColors.TextSecondary)
         Icon(
             Icons.AutoMirrored.Rounded.OpenInNew,
             contentDescription = "Open full ${app.label}",
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.padding(start = 5.dp).size(15.dp),
             tint = LauncherColors.TextSecondary
         )
     }

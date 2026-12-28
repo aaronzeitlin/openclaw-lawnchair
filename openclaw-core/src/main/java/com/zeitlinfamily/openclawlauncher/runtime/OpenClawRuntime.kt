@@ -226,6 +226,8 @@ class OpenClawRuntime private constructor(
         }
     )
 
+    internal val deviceRoute get() = routes.observedRoute
+
     init {
         val pkgInfo = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0)
@@ -735,6 +737,14 @@ class OpenClawRuntime private constructor(
 
     fun setHaFilter(category: HaFilterCategory) {
         _haFilter.value = category
+    }
+
+    internal fun closeGarage(alert: com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAlert, cover: HaEntity, generation: Int) {
+        scope.launch {
+            homeAssistant.closeGarage(alert, cover, generation)
+                .onSuccess { showBanner("Close requested · Check the door status") }
+                .onFailure { showBanner(it.message ?: "Check Home Assistant for the door status") }
+        }
     }
 
     fun toggleHaEntity(entity: HaEntity) {
