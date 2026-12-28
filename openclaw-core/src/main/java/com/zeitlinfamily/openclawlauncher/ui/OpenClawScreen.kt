@@ -260,8 +260,8 @@ internal fun OpenClawScreen(
         unread > 0 -> LauncherColors.OpenClawCyan
         else -> LauncherColors.TextSecondary
     }
+    val personal = activeSessionKey == null || agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
     if (profileOpen && isActive && currentAgent != null) {
-        val personal = activeSessionKey == null || agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
         AgentContact(
             currentAgent, directory.activity.filter { it.agent.id == currentAgent.id },
             paperReport?.takeIf { personal },
@@ -416,13 +416,17 @@ internal fun OpenClawScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         if (isActive && fullyOpen && connected && !offline && !connection.isDemoMode) privateReview()
-        // Messages List — bottom-anchored so starter prompts & recent turns sit in right-thumb reach
+        // Keep the newest reply near the composer. Center the introduction in an empty thread.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
                 reverseLayout = true,
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+                verticalArrangement = Arrangement.spacedBy(
+                    10.dp,
+                    if (messages.isEmpty() && historyLoaded && !showProgress && transfer == null) Alignment.CenterVertically
+                    else Alignment.Bottom
+                ),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 if (showPartial && partialReply != null) {
@@ -485,7 +489,7 @@ internal fun OpenClawScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable(enabled = !sending, onClickLabel = "Edit suggestion") {
-                                                if (drafts[draftKey] == null) {
+                                                if (drafts[draftKey]?.text.isNullOrEmpty()) {
                                                     drafts[draftKey] = chatDraft(prompt)
                                                     focusDraft = conversation
                                                 }
@@ -493,9 +497,11 @@ internal fun OpenClawScreen(
                                     ) {
                                         Text(
                                             text = prompt,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = LauncherColors.TextPrimary,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
                                         )
                                     }
                                 }
@@ -639,6 +645,9 @@ internal fun OpenClawScreen(
                     count = if (approvals.isNotEmpty()) approvals.size else unread
                 ) {
                     showActivity()
+                }
+                if (personal && !group && !sending && !hasStreaming && !showLatest && draft.text.isNotBlank()) {
+                    ShareDraftButton(draft.text, onShowToast)
                 }
                 if (!compact && showLatest) {
                     IconButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {

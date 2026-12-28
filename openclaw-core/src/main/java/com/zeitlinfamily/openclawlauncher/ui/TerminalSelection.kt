@@ -40,7 +40,7 @@ internal class TerminalSelection(
             true
         }
         val visible = terminal.currentSession?.emulator?.isAlternateBufferActive == true
-        val label = if (visible) "Visible screen · up to 50 rows" else "Last 50 rows"
+        val label = recentRowsLabel(visible)
         mode.menu.add(0, 102, 2, "Ask OpenClaw · $label").setOnMenuItemClickListener {
             val display = terminal.currentSession?.emulator
             if (stillSelecting() && display != null && display.isAlternateBufferActive == visible) {

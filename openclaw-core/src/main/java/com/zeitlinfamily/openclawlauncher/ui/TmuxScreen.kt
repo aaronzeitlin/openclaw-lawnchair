@@ -86,6 +86,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun TmuxScreen(
+    onHome: () -> Unit,
+    route: com.zeitlinfamily.openclawlauncher.runtime.Route?,
     backDispatcher: DeckBackDispatcher,
     terminalSession: TerminalSession,
     sshOutputRevision: StateFlow<Int>?,
@@ -393,6 +395,20 @@ internal fun TmuxScreen(
             .imePadding()
             .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
+        TerminalHeader(
+            target = terminalTargetLabel,
+            route = route,
+            onHome = {
+                keyboard?.hide()
+                onHome()
+            },
+            onPreview = if (!directInput) null else ({
+                val display = terminalSession.emulator
+                if (display != null && terminalSession.isRunning && !display.credentialPrompt()) {
+                    preview(recentRowsLabel(display.isAlternateBufferActive), display.recentRows())
+                } else onShowToast("Sharing unavailable at this prompt")
+            })
+        )
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize().drawWithContent {

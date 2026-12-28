@@ -1,6 +1,10 @@
 package com.zeitlinfamily.openclawlauncher.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.closableGarage
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.includesGarage
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.openGarageOne
+import com.zeitlinfamily.openclawlauncher.data.homeassistant.AlertKind
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeAlert
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.AlertAction
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.alerts
@@ -117,6 +121,7 @@ fun HomeAssistantScreen(
     todoItems: Map<String, List<HaTodoItem>>,
     onSelectFilter: (HaFilterCategory) -> Unit,
     onToggleEntity: (HaEntity) -> Unit,
+    onCloseGarage: (HomeAlert, HaEntity, Int) -> Unit,
     onSetLightBrightness: (String, Int) -> Unit,
     onSetClimateTemp: (String, Double) -> Unit,
     onTogglePin: (String) -> Unit,
@@ -135,9 +140,31 @@ fun HomeAssistantScreen(
     var confirmGoodnight by remember(homeAssistantUrl, connection.isDemoMode, dashboard.canRunGoodnight, isActive) {
         mutableStateOf(false)
     }
+    val garageAlert = remember(entities) {
+        entities.values.openGarageOne()?.let { HomeAlert(AlertKind.DOOR, it) }
+    }
+    val garage = garageAlert?.let { entities.closableGarage(it) }?.takeIf { dashboard.online && isActive }
+    var confirmClose by remember(garageAlert, garage, accountGeneration, selectedFilter) { mutableStateOf(false) }
+    if (confirmClose && garage != null) {
+        AlertDialog(
+            onDismissRequest = { confirmClose = false },
+            title = { Text("Close Garage Door 1?") },
+            text = { Text("Check that the doorway is clear and you can see the door before closing it.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClose = false
+                    onCloseGarage(garageAlert, garage, accountGeneration)
+                }) { Text("Close door") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("Cancel") } },
+            containerColor = LauncherColors.SolidObsidian
+        )
+    }
     // Keep confirmation in the common path, including pinned and all-device tiles.
     val requestToggle: (HaEntity) -> Unit = { entity ->
-        if (entity.entityId == HOUSE_GOODNIGHT) {
+        if (entities.includesGarage(entity)) {
+            if (garage != null && garage == entity) confirmClose = true else onShowToast("Use the garage controls in Home Assistant")
+        } else if (entity.entityId == HOUSE_GOODNIGHT) {
             confirmGoodnight = dashboard.canRunGoodnight
         } else {
             onToggleEntity(entity)
@@ -177,7 +204,9 @@ fun HomeAssistantScreen(
             HaFilterCategory.SCENES -> list.filter { it.domain in SceneDomains }
             HaFilterCategory.LISTS -> list.filter { it.domain == "todo" }
             HaFilterCategory.ALL -> list.filter { it.isControllable || it.domain == "binary_sensor" || it.domain == "todo" }
-        }.sortedWith(compareByDescending<HaEntity> { it.entityId in pinnedEntityIds }.thenBy { it.friendlyName.lowercase() })
+        }.sortedWith(compareByDescending<HaEntity> {
+            selectedFilter == HaFilterCategory.LIGHTS && it.hasKnownState && it.isActive
+        }.thenByDescending { it.entityId in pinnedEntityIds }.thenBy { it.friendlyName.lowercase() })
     }
 
     // Each compact tile needs a 48dp star target, padding and room for a legible name.
@@ -200,7 +229,11 @@ fun HomeAssistantScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            val showLights = dashboard.online && summary.lightsTotalCount > 0 && selectedFilter != HaFilterCategory.LIGHTS
+            Column(modifier = Modifier.weight(1f).then(
+                if (showLights) Modifier.clickable(onClickLabel = "Show lights") { onSelectFilter(HaFilterCategory.LIGHTS) }
+                else Modifier
+            )) {
                 Text(
                     text = "Home",
                     style = MaterialTheme.typography.headlineSmall,
@@ -208,7 +241,7 @@ fun HomeAssistantScreen(
                 )
                 Text(
                     text = when {
-                        connection.isDemoMode -> "Preview"
+                        connection.isDemoMode -> "Preview · ${summary.lightsOnCount} lights on"
                         dashboard.online && summary.lightsTotalCount > 0 ->
                             if (summary.lightsOnCount == 1) "Connected · 1 light on" else "Connected · ${summary.lightsOnCount} lights on"
                         dashboard.online -> "Connected"
@@ -273,7 +306,8 @@ fun HomeAssistantScreen(
                     Text("Attention · ${alerts.size}", style = MaterialTheme.typography.titleMedium, color = LauncherColors.AlertCoral)
                 }
                 items(alerts, key = { "alert:" + it.key }) { alert ->
-                    AttentionRow(alert, { onAlert(alert, it) }) {
+                    val close = if (garage != null && alert == garageAlert) ({ confirmClose = true }) else null
+                    AttentionRow(alert, { onAlert(alert, it) }, close) {
                         val time = if (dashboard.online) System.currentTimeMillis() else lastUpdateMs
                         onAskOpenClaw(alert.summary().alertDraft(dashboard.online, shortTime(time)))
                     }
@@ -290,17 +324,17 @@ fun HomeAssistantScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Pinned", style = MaterialTheme.typography.titleMedium, color = LauncherColors.TextPrimary)
+                        if (filteredEntities.isNotEmpty()) {
+                            Text("Pinned", style = MaterialTheme.typography.titleMedium, color = LauncherColors.TextPrimary)
+                        }
                         TextButton(onClick = { onSelectFilter(HaFilterCategory.ALL) }) {
                             Text("All devices", color = LauncherColors.HomeEmerald)
                         }
-                    }
-                    if (filteredEntities.isEmpty()) {
-                        Text(
-                            "Star a device to pin it here.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LauncherColors.TextSecondary,
-                        )
+                        if (filteredEntities.isEmpty() && summary.lightsOnCount > 0 && dashboard.online) {
+                            TextButton(onClick = { onSelectFilter(HaFilterCategory.LIGHTS) }) {
+                                Text("View lights", color = LauncherColors.WarmAmber)
+                            }
+                        }
                     }
                 }
             }

@@ -76,6 +76,8 @@ private fun HomeShortcutRow(
     val ha by runtime.haConnection.collectAsState()
     val showSsh by runtime.showSshTerminal.collectAsState()
     val ssh = if (showSsh) runtime.sshTerminal?.connectionState?.collectAsState()?.value else null
+    val route by runtime.deviceRoute.collectAsState()
+    val openNetwork = rememberNetworkShortcut()
     val chatLive = gateway.status == GatewayConnectionStatus.CONNECTED
     val homeLive = ha.status == HaConnectionStatus.CONNECTED
     val review = if (chatLive) approvals.size else 0
@@ -86,7 +88,11 @@ private fun HomeShortcutRow(
     val alerts = if (homeLive) home.alerts.size else 0
     Row(Modifier.background(LauncherColors.Obsidian, CircleShape)) {
         if (showBriefing != null) {
-            Shortcut(Icons.Rounded.Newspaper, "Morning briefing", LauncherColors.TextPrimary, onClick = showBriefing)
+            Shortcut(
+                Icons.Rounded.Newspaper, "Morning briefing", LauncherColors.TextPrimary,
+                modifier = shortcutModifier, status = route?.label,
+                longClickLabel = "Open Tailscale", onLongClick = openNetwork, onClick = showBriefing
+            )
         }
         Shortcut(
             Icons.Rounded.Forum, "OpenClaw agents", LauncherColors.OpenClawCyan,

@@ -26,6 +26,7 @@ class CardPagerAdapter(context: Context) : PagerAdapter() {
     override fun instantiateItem(container: ViewGroup, position: Int): ViewHolder {
         val target = smartspaceTargets[position]
         val card = createBaseCard(container, getFeatureType(target))
+        if (target.needsGlanceBackdrop) card.protectGlanceText()
         val viewHolder = ViewHolder(position, card, target)
         onBindViewHolder(viewHolder)
         container.addView(card)
@@ -71,7 +72,7 @@ class CardPagerAdapter(context: Context) : PagerAdapter() {
         val target = smartspaceTargets[viewHolder.position]
         val card = viewHolder.card
         card.setSmartspaceTarget(target, smartspaceTargets.size > 1)
-        card.setPrimaryTextColor(currentTextColor)
+        card.setPrimaryTextColor(if (target.needsGlanceBackdrop) android.graphics.Color.WHITE else currentTextColor)
     }
 
     override fun getCount() = smartspaceTargets.size

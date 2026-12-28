@@ -46,7 +46,7 @@ internal fun Portrait(avatar: Bitmap?, modifier: Modifier, initial: String = "G"
 fun FavoriteSettings(
     notifications: StateFlow<List<StatusBarNotification>>,
     accessEnabled: Boolean,
-    contactPicker: @Composable (Boolean, (Uri?) -> Unit) -> Unit,
+    contactPicker: @Composable ((Uri?) -> Unit) -> ((Boolean, Boolean) -> Unit),
     syncAccess: @Composable () -> Unit,
     photoPicker: @Composable ((Bitmap) -> Unit) -> Unit
 ) {
@@ -141,7 +141,7 @@ fun FavoriteSettings(
                 phone = result.number
             }
             val byName = syncEnabled && !direct
-            if (!busy) contactPicker(byName) { uri ->
+            val launchPicker = contactPicker { uri ->
                 busy = true
                 scope.launch {
                     try {
@@ -155,11 +155,21 @@ fun FavoriteSettings(
                         }
                     } finally { busy = false }
                 }
-            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            fun pick(person: Boolean) {
+                direct = !person
+                val chooseApp = selectionError != null
+                selectionError = null
+                launchPicker(person, chooseApp)
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else OutlinedButton({ pick(byName) }, Modifier.fillMaxWidth()) {
+                Text(if (byName) "Choose by name" else "Choose from Contacts")
+            }
             selectionError?.let { failure ->
                 Text(failure.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 if (syncEnabled) {
-                    TextButton(onClick = { direct = !direct; selectionError = null }) {
+                    TextButton(enabled = !busy, onClick = { pick(!byName) }) {
                         Text(if (byName) "Pick a phone number instead" else "Pick a person instead")
                     }
                 } else {

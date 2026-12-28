@@ -33,7 +33,8 @@ data class HaEntity(
     val batteryLevel: Int? = null,
     val groupMembers: List<String> = emptyList(),
     val lastChanged: String? = null,
-    val familyEvent: String? = null
+    val familyEvent: String? = null,
+    val supportsClose: Boolean = false
 ) {
     val isActive: Boolean
         get() = when (domain) {

@@ -80,7 +80,9 @@ internal sealed interface PhoneSelection {
         NO_NUMBER("This contact has no phone number."),
         INVALID("Check the country code and remove any extension in Contacts."),
         AMBIGUOUS("Choose one contact or phone number at a time."),
-        UNREADABLE("Ghost couldn’t read the selected contact.")
+        FORMAT("This Contacts app shared a link Ghost can’t open."),
+        NOT_PHONE("Contacts didn’t share a phone number."),
+        UNREADABLE("Ghost couldn’t read this selection. Try a different picker or enter the number.")
     }
 }
 
@@ -123,20 +125,29 @@ internal fun phoneOptions(
 internal suspend fun pickedPhones(context: Context, uri: Uri?, id: String): PhoneSelection = withContext(Dispatchers.IO) {
     if (uri == null) return@withContext PhoneSelection.Failure.NO_RESULT
     if (uri.scheme != "content" || uri.authority != ContactsContract.AUTHORITY || !isFavoriteId(id)) {
-        return@withContext PhoneSelection.Failure.UNREADABLE
+        return@withContext PhoneSelection.Failure.FORMAT
     }
     val resolver = context.contentResolver
     val synced = context.canSyncFavorites()
     try {
-        val item = pickedItem(uri.pathSegments) ?: return@withContext PhoneSelection.Failure.UNREADABLE
+        val item = pickedItem(uri.pathSegments) ?: return@withContext PhoneSelection.Failure.FORMAT
         val personUri = item == PickedItem.PERSON
         if (personUri && !synced) return@withContext PhoneSelection.Failure.ACCESS
-        val fields = if (personUri) {
-            arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME)
+        // Some phone-only views reject a generic Data.MIMETYPE projection. Retry
+        // only the exact same item, and only when Contacts confirms the row type.
+        val phoneFields = arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.DISPLAY_NAME, Phone.CONTACT_ID, Phone.LOOKUP_KEY)
+        val cursor = if (personUri) {
+            val fields = arrayOf(Contacts._ID, Contacts.LOOKUP_KEY, Contacts.DISPLAY_NAME)
+            resolver.query(uri, fields, null, null, null)
         } else {
-            arrayOf(Phone.NUMBER, Phone.NORMALIZED_NUMBER, Phone.DISPLAY_NAME, Phone.CONTACT_ID, Phone.LOOKUP_KEY, Data.MIMETYPE)
+            try {
+                resolver.query(uri, phoneFields + Data.MIMETYPE, null, null, null)
+            } catch (_: IllegalArgumentException) {
+                if (resolver.getType(uri) != Phone.CONTENT_ITEM_TYPE) return@withContext PhoneSelection.Failure.NOT_PHONE
+                resolver.query(uri, phoneFields, null, null, null)
+            }
         }
-        resolver.query(uri, fields, null, null, null)?.use { row ->
+        cursor?.use { row ->
             if (!row.moveToFirst()) return@use PhoneSelection.Failure.NO_RESULT
             if (row.count != 1) return@use PhoneSelection.Failure.AMBIGUOUS
             val name = row.value(Contacts.DISPLAY_NAME)
@@ -145,7 +156,7 @@ internal suspend fun pickedPhones(context: Context, uri: Uri?, id: String): Phon
                 ?.toLongOrNull()?.takeIf { it > 0 } ?: return@use PhoneSelection.Failure.LINK
             val link = ContactLink(contactId, key, synced)
             if (!personUri) {
-                if ((row.value(Data.MIMETYPE) ?: resolver.getType(uri)) != Phone.CONTENT_ITEM_TYPE) return@use PhoneSelection.Failure.UNREADABLE
+                if ((row.value(Data.MIMETYPE) ?: resolver.getType(uri)) != Phone.CONTENT_ITEM_TYPE) return@use PhoneSelection.Failure.NOT_PHONE
                 return@use phoneOptions(id, link, name, listOf(row.phoneLine()))
             }
             val lines = resolver.query(

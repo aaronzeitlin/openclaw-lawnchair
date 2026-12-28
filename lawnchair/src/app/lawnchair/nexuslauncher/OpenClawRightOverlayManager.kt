@@ -78,6 +78,7 @@ class OpenClawRightOverlayManager(
                     handoff = launcher.deckHandoff,
                     isOverlayVisible = contentVisible,
                     canAcceptShellRequest = launcher::hasWindowFocus,
+                    onHome = { hideOverlay(true) },
                     backDispatcher = backDispatcher,
                     onInteractiveDismissDrag = { deltaPx ->
                         // Positive deltaPx = dragging right (dismissing right overlay back to Home)
