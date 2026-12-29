@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.termux.terminal.TerminalSession
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
+import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isWorker
@@ -19,6 +20,11 @@ import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
+
+internal fun voiceTarget(
+    agent: String, identity: Int, agents: List<OpenClawAgent>,
+    requiresSignIn: Boolean
+): Pair<String, Int>? = if (!requiresSignIn && agent.isNotBlank() && agents.any { it.id == agent && !it.isWorker }) agent to identity else null
 
 /** Scoped to a launcher Activity. No clipboard, saved-state bundle or intent extras. */
 class DeckHandoff(
@@ -36,22 +42,41 @@ class DeckHandoff(
         val homeAccount: Int,
         val terminal: TerminalSession?,
         val startingLocalShell: Boolean,
-        val returnToPlayer: (() -> Unit)? = null
+        val returnToSource: (() -> Unit)? = null
     )
 
     internal var pending by mutableStateOf<Transfer?>(null)
         private set
 
-    internal fun ask(origin: OpenClawDeckTab?, text: String, returnToPlayer: (() -> Unit)? = null): Boolean {
-        val agent = runtime.config.value.defaultAgentId
-        if (runtime.agents.value.none { it.id == agent && !it.isWorker } ||
-            runtime.openClawConnection.value.requiresSignIn
-        ) {
+    private fun personalDestination() = voiceTarget(
+        runtime.config.value.defaultAgentId, runtime.chatIdentity.value,
+        runtime.agents.value, runtime.openClawConnection.value.requiresSignIn
+    )
+
+    // Start a disposable personal draft. A pending Telegram thread and an existing
+    // unsent draft must both survive the round trip through Android speech input.
+    fun dictate(recognize: ((String) -> Unit) -> Unit, home: () -> Unit, unavailable: (String) -> Unit) {
+        val destination = personalDestination()
+        if (destination == null) {
+            unavailable("Open your personal OpenClaw chat first")
+            return
+        }
+        recognize { result ->
+            val text = result.trim()
+            if (text.isNotEmpty() && (destination != personalDestination() || !ask(null, text, home))) {
+                unavailable("Chat changed. Start dictation again.")
+            }
+        }
+    }
+
+    internal fun ask(origin: OpenClawDeckTab?, text: String, returnToSource: (() -> Unit)? = null): Boolean {
+        val agent = personalDestination()?.first
+        if (agent == null) {
             if (origin != null) runtime.showBanner("Open your personal OpenClaw chat first")
             return false
         }
         runtime.restoreDraft(agent)
-        if (!begin(origin, text, null, returnToPlayer)) return false
+        if (!begin(origin, text, null, returnToSource)) return false
         open(OpenClawDeckTab.OPENCLAW)
         return true
     }
@@ -92,10 +117,10 @@ class DeckHandoff(
             ) return
             runtime.selectSession(target)
         }
-        begin(item.origin, draft, null, item.returnToPlayer)
+        begin(item.origin, draft, null, item.returnToSource)
     }
 
-    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?, returnToPlayer: (() -> Unit)? = null): Boolean {
+    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?, returnToSource: (() -> Unit)? = null): Boolean {
         val key = runtime.activeSessionKey.value
         val sessionId = runtime.sessions.value.firstOrNull { it.key == key }?.sessionId
         if (key != null && sessionId.isNullOrBlank()) {
@@ -105,7 +130,7 @@ class DeckHandoff(
         pending = Transfer(
             origin, text, runtime.selectedAgentId.value, key, sessionId,
             runtime.chatIdentity.value, runtime.homeAssistant.accountGeneration.value, shell,
-            shell != null && !runtime.showSshTerminal.value && shell.emulator == null, returnToPlayer
+            shell != null && !runtime.showSshTerminal.value && shell.emulator == null, returnToSource
         )
         return true
     }
@@ -123,7 +148,7 @@ class DeckHandoff(
         val item = pending ?: return false
         clear()
         when {
-            item.returnToPlayer != null -> item.returnToPlayer.invoke()
+            item.returnToSource != null -> item.returnToSource.invoke()
             item.origin != null -> open(item.origin)
             else -> returnToBriefing()
         }

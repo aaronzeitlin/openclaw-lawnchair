@@ -1,0 +1,4 @@
+<resources>
+    <string name="dictate_gesture">Dictate to OpenClaw</string>
+    <string name="home_security_gesture">Home alerts and locks</string>
+</resources>

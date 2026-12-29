@@ -8,7 +8,9 @@ import androidx.annotation.DrawableRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.createBitmap
 import app.lawnchair.gestures.handlers.DeskGestureHandler
+import app.lawnchair.gestures.handlers.DictateGestureHandler
 import app.lawnchair.gestures.handlers.GestureHandler
+import app.lawnchair.gestures.handlers.HomeSecurityGestureHandler
 import app.lawnchair.gestures.handlers.MorningBriefingHandler
 import app.lawnchair.gestures.handlers.NoOpGestureHandler
 import app.lawnchair.gestures.handlers.OpenAppDrawerGestureHandler
@@ -107,6 +109,20 @@ sealed class GestureHandlerConfig {
 
         override fun isExternallyInvokable() = true
     }
+
+    @Serializable
+    @SerialName("dictateOpenClaw")
+    data object DictateOpenClaw : Simple(
+        com.zeitlinfamily.openclawlauncher.core.R.string.dictate_gesture,
+        ::DictateGestureHandler,
+    )
+
+    @Serializable
+    @SerialName("homeSecurity")
+    data object HomeSecurity : Simple(
+        com.zeitlinfamily.openclawlauncher.core.R.string.home_security_gesture,
+        ::HomeSecurityGestureHandler,
+    )
 
     @Serializable
     @SerialName("tmuxDesk")

@@ -12,7 +12,13 @@ import com.android.launcher3.util.Themes
 
 class CardPagerAdapter(context: Context) : PagerAdapter() {
 
-    private val currentTextColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+    internal var currentTextColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+        set(value) {
+            if (field == value) return
+            field = value
+            for (i in 0 until holders.size()) holders.valueAt(i).card.setPrimaryTextColor(value)
+        }
+
     private val targets = mutableListOf<SmartspaceTarget>()
     private var smartspaceTargets = targets
     private val holders = SparseArray<ViewHolder>()
@@ -26,7 +32,6 @@ class CardPagerAdapter(context: Context) : PagerAdapter() {
     override fun instantiateItem(container: ViewGroup, position: Int): ViewHolder {
         val target = smartspaceTargets[position]
         val card = createBaseCard(container, getFeatureType(target))
-        if (target.needsGlanceBackdrop) card.protectGlanceText()
         val viewHolder = ViewHolder(position, card, target)
         onBindViewHolder(viewHolder)
         container.addView(card)
@@ -72,7 +77,7 @@ class CardPagerAdapter(context: Context) : PagerAdapter() {
         val target = smartspaceTargets[viewHolder.position]
         val card = viewHolder.card
         card.setSmartspaceTarget(target, smartspaceTargets.size > 1)
-        card.setPrimaryTextColor(if (target.needsGlanceBackdrop) android.graphics.Color.WHITE else currentTextColor)
+        card.setPrimaryTextColor(currentTextColor)
     }
 
     override fun getCount() = smartspaceTargets.size

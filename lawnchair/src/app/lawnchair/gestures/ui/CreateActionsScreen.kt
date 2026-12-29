@@ -10,6 +10,7 @@ import app.lawnchair.gestures.config.GestureHandlerConfig
 import app.lawnchair.gestures.config.GestureHandlerOption
 import app.lawnchair.gestures.config.buildConfigFrom
 import app.lawnchair.gestures.config.filterGestureHandlerOptions
+import app.lawnchair.gestures.config.ghostGestureOptions
 import app.lawnchair.preferences.getAdapter
 import app.lawnchair.preferences2.preferenceManager2
 import app.lawnchair.ui.preferences.components.controls.ClickablePreference
@@ -31,7 +32,7 @@ fun CreateActionsScreen(
     val newOptions =
         filterGestureHandlerOptions(deckLayoutEnabled = prefs2.deckLayout.getAdapter().state.value)
             // The pinned shortcut trampoline accepts only externally invokable actions.
-            .filterNot { !forIconGesture && (it == GestureHandlerOption.TmuxDesk || it == GestureHandlerOption.MorningBriefing) }
+            .filterNot { !forIconGesture && it in ghostGestureOptions }
 
     fun onClick(option: GestureHandlerOption) {
         scope.launch {

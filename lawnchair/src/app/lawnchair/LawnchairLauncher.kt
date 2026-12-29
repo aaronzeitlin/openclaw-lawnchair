@@ -611,6 +611,14 @@ class LawnchairLauncher : QuickstepLauncher() {
         }
     }
 
+    internal fun dictateToOpenClaw() {
+        deckHandoff.dictate(
+            ::startOpenClawVoiceInput,
+            home = { defaultOverlay.hideOverlay(true) },
+            unavailable = { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_SHORT).show() },
+        )
+    }
+
     private var onOpenClawDictation: ((String) -> Unit)? = null
 
     fun startOpenClawVoiceInput(onResult: (String) -> Unit) {
@@ -625,7 +633,7 @@ class LawnchairLauncher : QuickstepLauncher() {
             startActivityForResult(intent, REQUEST_OPENCLAW_VOICE)
         }.onFailure {
             onOpenClawDictation = null
-            OpenClawRuntime.getInstance(this).showBanner("Voice input unavailable on this device")
+            android.widget.Toast.makeText(this, "Voice input unavailable on this device", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

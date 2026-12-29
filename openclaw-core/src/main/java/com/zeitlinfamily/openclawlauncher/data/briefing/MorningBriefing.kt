@@ -34,6 +34,7 @@ internal class MorningBriefing(
     private val save: (String) -> Unit,
     private val setAutomatic: (Boolean) -> Unit,
     private val now: () -> Instant = Instant::now,
+    val replies: suspend (Discussion) -> List<ReplyExcerpt> = { emptyList() },
     private val fetch: suspend () -> List<Discussion>
 ) {
     private val mutable = MutableStateFlow(BriefingState(editionAt(now())))
@@ -101,6 +102,7 @@ internal fun Context.morningBriefing(scope: CoroutineScope): MorningBriefing {
         read = { prefs.getString("edition", null) to prefs.getBoolean("automatic", false) },
         save = { prefs.edit().putString("edition", it).apply() },
         setAutomatic = { prefs.edit().putBoolean("automatic", it).apply() },
+        replies = news::replies,
         fetch = news::fetch
     )
     val filter = IntentFilter(Intent.ACTION_TIME_TICK).apply {

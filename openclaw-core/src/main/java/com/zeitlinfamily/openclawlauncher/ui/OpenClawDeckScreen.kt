@@ -644,6 +644,7 @@ fun OpenClawRightDeckScreen(
                                 pinnedEntityIds = config.pinnedEntityIds.toSet(),
                                 selectedFilter = haFilter,
                                 homeVisit = handoff.homeVisit,
+                                networkButton = { NetworkButton(runtime, isOverlayVisible && !terminalActive) },
                                 todoItems = haTodoItems,
                                 onSelectFilter = runtime::setHaFilter,
                                 onToggleEntity = runtime::toggleHaEntity,

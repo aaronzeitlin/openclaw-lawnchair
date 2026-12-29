@@ -27,6 +27,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +48,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CancellationException
+import com.zeitlinfamily.openclawlauncher.data.briefing.ReplyExcerpt
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,6 +128,20 @@ private fun BriefingSheet(
     LaunchedEffect(state.edition) { briefing.refresh(explicit = true) }
     val context = LocalContext.current
     val person = favoritePerson()
+    var expanded by remember(issue?.savedAt) { mutableStateOf<Discussion?>(null) }
+    val cache = remember(issue?.savedAt) { mutableStateMapOf<Long, Result<List<ReplyExcerpt>>>() }
+    val selected = expanded
+    if (selected != null && selected.id !in cache) {
+        LaunchedEffect(selected.id) {
+            cache[selected.id] = try {
+                Result.success(briefing.replies(selected))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -132,8 +152,11 @@ private fun BriefingSheet(
     ) {
         LazyColumn(state = list, contentPadding = PaddingValues(start = 20.dp, end = 12.dp, bottom = 20.dp)) {
             item {
-                Text("Morning briefing", style = MaterialTheme.typography.headlineSmall,
-                    color = LauncherColors.TextPrimary, modifier = Modifier.semantics { heading() })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Morning briefing", style = MaterialTheme.typography.headlineSmall,
+                        color = LauncherColors.TextPrimary, modifier = Modifier.weight(1f).semantics { heading() })
+                    NetworkButton(runtime)
+                }
                 Spacer(Modifier.height(12.dp))
                 BriefingToday(runtime, handoff, close)
                 Spacer(Modifier.height(14.dp))
@@ -162,11 +185,15 @@ private fun BriefingSheet(
             }
             if (issue != null) {
                 itemsIndexed(issue.stories, key = { _, story -> story.id }) { rank, story ->
+                    val showing = story == expanded
                     HorizontalDivider(color = LauncherColors.BorderSubtle)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row(
                             Modifier.weight(1f)
-                                .clickable(role = Role.Button, onClickLabel = "Open discussion") { context.openThread(story) }
+                                .clickable(role = Role.Button, onClickLabel = if (showing) "Hide replies" else "Preview replies") {
+                                    expanded = if (showing) null else story
+                                    if (!showing) list.requestScrollToItem(rank + if (state.current) 1 else 2)
+                                }
                                 .padding(vertical = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -185,15 +212,23 @@ private fun BriefingSheet(
                                         color = LauncherColors.TextSecondary,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(14.dp),
+                                    Icon(if (showing) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp),
                                         tint = LauncherColors.TextSecondary)
                                 }
                             }
                         }
-                        if (person != null) FavoriteDraft(person, story.title + "\n" + story.url, compact = true)
+                        IconButton(onClick = { context.openThread(story) }) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open discussion in browser", Modifier.size(19.dp),
+                                tint = LauncherColors.TextSecondary)
+                        }
                         IconButton(onClick = { ask(story) }) {
                             Icon(Icons.Rounded.Forum, "Ask OpenClaw about " + story.title,
                                 tint = LauncherColors.OpenClawCyan, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    if (showing) {
+                        BriefingReplies(cache[story.id], { cache.remove(story.id) }, { context.openThread(story) }) {
+                            if (person != null) FavoriteDraft(person, story.title + "\n" + story.url, compact = true)
                         }
                     }
                 }
