@@ -1,9 +1,22 @@
 package app.lawnchair.smartspace
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeShortcutsViewTest {
+    @Test
+    fun cardsRemainLegibleOverTheBrightestWallpaper() {
+        val background = homeCardSurface.compositeOver(Color.White)
+        val text = homeCardContent.compositeOver(background)
+        val inactiveDot = homeCardContent.copy(alpha = 0.5f).compositeOver(background)
+        assertTrue((text.luminance() + 0.05f) / (background.luminance() + 0.05f) >= 4.5f)
+        assertTrue((inactiveDot.luminance() + 0.05f) / (background.luminance() + 0.05f) >= 3f)
+    }
+
     @Test
     fun briefingPreservesSpaceForTheDateAndAlerts() {
         assertEquals(3, homeShortcutCount(335f, HomeShortcutPlacement.BESIDE))

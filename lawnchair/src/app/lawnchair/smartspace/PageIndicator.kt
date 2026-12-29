@@ -22,7 +22,13 @@ class PageIndicator @JvmOverloads constructor(
     }
     private val rect = RectF()
 
-    private var primaryColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+    internal var primaryColor = Themes.getAttrColor(context, R.attr.workspaceTextColor)
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     private var currentPageIndex = -1
     private var positionOffset = 0f
     private var numPages = -1
