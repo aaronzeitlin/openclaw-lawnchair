@@ -192,9 +192,15 @@ class OpenClawRuntime private constructor(
     private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val updateState: StateFlow<UpdateState> = _updateState.asStateFlow()
 
+    internal val work: com.zeitlinfamily.openclawlauncher.work.WorkBoard
+    val followedWork get() = work.board.map { state ->
+            state.items.firstOrNull { state.ready && it.attention && it.session != null }?.follow?.id
+        }.distinctUntilChanged()
     val appVersionName: String
     val appVersionCode: Int
 
+    private val configured = kotlinx.coroutines.CompletableDeferred<Unit>()
+    suspend fun awaitConfiguration() { configured.await() }
     private var lastAppliedConfig: OpenClawConfig? = null
     private var didAutoCheckUpdates: Boolean = false
     private var checkingFeed: Job? = null
@@ -238,6 +244,10 @@ class OpenClawRuntime private constructor(
         appVersionName = pkgInfo?.versionName ?: "0.0.0"
         appVersionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 1
 
+        work = com.zeitlinfamily.openclawlauncher.work.WorkBoard(
+            appContext, openClaw, scope, appVersionCode, { config.value.openClawUrl }, ::showBanner
+        )
+        work.start(pendingApprovals)
         scope.observeDefaultNetwork(appContext, routes)
 
         openClaw.onAuthFailure = { _ ->
@@ -299,6 +309,7 @@ class OpenClawRuntime private constructor(
                         openClawRefreshTimerJob?.cancel()
                         if (clawTargetChanged || cfg.openClawCredential != rotatedClawCredential) {
                             openClawRefreshJob?.cancel()
+                            work.reset()
                             openClaw.disconnect(clearState = true)
                             _activeSessionKey.value = null
                             _chatIdentity.value++
@@ -322,6 +333,7 @@ class OpenClawRuntime private constructor(
                         if (clawChanged) connectOpenClawWithRefresh(cfg)
                         if (haChanged) connectHomeAssistantWithRefresh(cfg)
                     }
+                    configured.complete(Unit)
                     if (!didAutoCheckUpdates && cfg.updateFeedUrl.isNotBlank()) {
                         didAutoCheckUpdates = true
                         checkForUpdates(manual = false, overrideUrl = cfg.updateFeedUrl)
@@ -625,6 +637,7 @@ class OpenClawRuntime private constructor(
     }
 
     fun refreshActivity() {
+        work.refresh()
         scope.launch { openClaw.refreshSessions(includePreviews = true) }
         scope.launch { openClaw.refreshPendingApprovals() }
     }
@@ -713,8 +726,15 @@ class OpenClawRuntime private constructor(
         val initialAgent = _selectedAgentId.value
         val initialKey = _activeSessionKey.value
         scope.launch {
-            openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt, target.expectedSessionId)
-                .onSuccess { resolvedKey ->
+            val result = if (target.file != null) {
+                if (target.sessionKey != null || target.agentId != "owner") return@launch onComplete(false)
+                openClaw.sendPrivateFile(target.prompt, target.file)
+            } else openClaw.sendMessage(target.agentId, target.sessionKey, target.prompt, target.expectedSessionId)
+            result.onSuccess { resolvedKey ->
+                    if (target.track) {
+                        sessions.value.singleOrNull { it.key == resolvedKey && it.agentId == target.agentId }
+                            ?.let { work.follow(it, parentId = target.parentId) }
+                    }
                     if (_selectedAgentId.value == initialAgent && _activeSessionKey.value == initialKey) {
                         _selectedAgentId.value = target.agentId
                         _activeSessionKey.value = resolvedKey
@@ -992,6 +1012,7 @@ class OpenClawRuntime private constructor(
         fun onLauncherResumed() {
             SocketRetry.launcherVisible = true
             instance?.homeAlerts?.refresh()
+            instance?.work?.refresh()
             val start = pausedAtMs ?: return
             pausedAtMs = null
             instance?.routes?.resumed(android.os.SystemClock.elapsedRealtime() - start)

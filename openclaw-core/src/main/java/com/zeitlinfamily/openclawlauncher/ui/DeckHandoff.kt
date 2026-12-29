@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.termux.terminal.TerminalSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.SharedFile
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HomeSummary
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawAgent
@@ -28,7 +29,7 @@ internal fun voiceTarget(
 
 /** Scoped to a launcher Activity. No clipboard, saved-state bundle or intent extras. */
 class DeckHandoff(
-    private val runtime: OpenClawRuntime,
+    internal val runtime: OpenClawRuntime,
     private val open: (OpenClawDeckTab) -> Unit,
     private val returnToBriefing: () -> Unit
 ) {
@@ -42,7 +43,10 @@ class DeckHandoff(
         val homeAccount: Int,
         val terminal: TerminalSession?,
         val startingLocalShell: Boolean,
-        val returnToSource: (() -> Unit)? = null
+        val returnToSource: (() -> Unit)? = null,
+        val file: SharedFile? = null,
+        val track: Boolean = false,
+        val parentId: String? = null
     )
 
     internal var pending by mutableStateOf<Transfer?>(null)
@@ -81,6 +85,24 @@ class DeckHandoff(
         return true
     }
 
+    fun shareIdentity() = runtime.chatIdentity.value
+
+    fun reviewShared(request: SharedRequest, identity: Int, onCancel: () -> Unit): Boolean {
+        if (shareIdentity() != identity || pending != null || personalDestination()?.first != "owner") return false
+        runtime.restoreDraft("owner")
+        if (!begin(null, request.draft, null, onCancel, request.file, track = true)) return false
+        open(OpenClawDeckTab.OPENCLAW)
+        return true
+    }
+
+    internal fun reviewFollowUp(text: String, id: String): Boolean {
+        if (pending != null || personalDestination()?.first != "owner") return false
+        runtime.restoreDraft("owner")
+        if (!begin(null, text, null, { openWork(id) }, track = true, parentId = id)) return false
+        open(OpenClawDeckTab.OPENCLAW)
+        return true
+    }
+
     private fun activeShell(): TerminalSession? {
         if (!runtime.showSshTerminal.value) {
             return if (runtime.localTerminalRunning.value) runtime.localTerminalSession?.value else null
@@ -104,11 +126,12 @@ class DeckHandoff(
         if (!current(item) || item.terminal != null || runtime.agents.value.none { it.id == item.agent && !it.isWorker }) {
             return complete(false)
         }
-        runtime.sendToChat(ChatTarget(item.agent, item.sessionKey, draft, item.sessionId), complete)
+        runtime.sendToChat(ChatTarget(item.agent, item.sessionKey, draft, item.sessionId, item.file,
+            item.track, item.parentId), complete)
     }
 
     internal fun moveDraft(item: Transfer, draft: String, target: OpenClawSession?) {
-        if (!current(item) || item.terminal != null) return
+        if (!current(item) || item.terminal != null || item.file != null) return
         if (target == null) {
             runtime.restoreDraft(item.agent)
         } else {
@@ -117,10 +140,11 @@ class DeckHandoff(
             ) return
             runtime.selectSession(target)
         }
-        begin(item.origin, draft, null, item.returnToSource)
+        begin(item.origin, draft, null, item.returnToSource, track = item.track, parentId = item.parentId)
     }
 
-    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?, returnToSource: (() -> Unit)? = null): Boolean {
+    private fun begin(origin: OpenClawDeckTab?, text: String, shell: TerminalSession?, returnToSource: (() -> Unit)? = null, file: SharedFile? = null,
+        track: Boolean = false, parentId: String? = null): Boolean {
         val key = runtime.activeSessionKey.value
         val sessionId = runtime.sessions.value.firstOrNull { it.key == key }?.sessionId
         if (key != null && sessionId.isNullOrBlank()) {
@@ -130,7 +154,7 @@ class DeckHandoff(
         pending = Transfer(
             origin, text, runtime.selectedAgentId.value, key, sessionId,
             runtime.chatIdentity.value, runtime.homeAssistant.accountGeneration.value, shell,
-            shell != null && !runtime.showSshTerminal.value && shell.emulator == null, returnToSource
+            shell != null && !runtime.showSshTerminal.value && shell.emulator == null, returnToSource, file, track, parentId
         )
         return true
     }
@@ -172,7 +196,17 @@ class DeckHandoff(
     internal var activityFilter = ActivityFilter.ALL
         private set
 
-    fun openActivity() = showActivity(ActivityFilter.ALL)
+    internal var workId by mutableStateOf<String?>(null)
+
+    fun openWork(id: String) {
+        workId = id
+        showActivity(ActivityFilter.ALL)
+    }
+
+    fun openActivity() {
+        workId = null
+        showActivity(ActivityFilter.ALL)
+    }
 
     internal fun showActivity(filter: ActivityFilter) {
         activityFilter = filter

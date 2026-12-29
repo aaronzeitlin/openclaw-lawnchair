@@ -1,14 +1,46 @@
 # Ghost Launcher field guide
 
-Build 167 covers the following parts of the December 26 four-page design.
+Build 168 covers the following parts of the December 26 four-page design.
 
 | Surface | Everyday actions | Remaining work |
 | --- | --- | --- |
 | Home | Tap a shortcut or hold for Tailscale, activity, security, or the tmux desk. At a Glance shows live alerts, late garage status and unread activity. Favorite People links to Google Contacts and Messages. | Automatic LAN selection, VPN switching and exit-node controls. Verify real Wi-Fi handover and screen-off behavior on the Samsung. |
-| OpenClaw | Choose an agent, dictate, manage the inbox, review approvals or share a private draft via Android. Home alerts, music and terminal excerpts open editable drafts. | Parallel Council answers and synthesis, direct model selection, streaming voice with optional context and broader message triage. |
+| OpenClaw | Choose an agent, dictate, manage the inbox, review approvals or share a private draft via Android. Home alerts, music and terminal excerpts open editable drafts. | Direct model selection, streaming voice with optional context and broader message triage. |
 | Home Assistant | Use routines, dinner and lists, filter devices, snooze or dismiss alerts, and review a garage close before acting. Tap the network label to check the connection. | Physical emergency triggers. |
 | Terminal | Open a local shell, insert frequent SSH commands, attach or detach tmux, preview up to 50 rows for OpenClaw, and review commands before inserting them. | Vault and authenticator integration. SSH has a foreground service. Chat and Home Assistant use process-scoped connections with recovery. |
 | Morning briefing | Tap the newspaper or swipe up with two fingers by default. The edition contains five Hacker News stories. Auto-refresh saves them at 7 AM Pacific or on the next wake. Live household and project details stay separate. | Server-generated summaries and curated X lists. |
+
+## Follow work
+
+Use the bookmark on a thread or on a saved request in a private conversation.
+The thread bookmark follows subsequent replies. A request bookmark stops at the
+next user turn. Select the filled bookmark or **Activity → Following** to see
+the original thread, the latest reply, pending approvals and available evidence.
+**Reviewed** acknowledges the current reply. **Confirm outcome** records your
+own confirmation. A changed reply needs fresh review.
+
+Use **Ask Ghost** or **Consult specialist** to review a private follow-up draft.
+After you send it, the new conversation links back to its source in Following.
+**Request cancellation** prepares an editable request about a specific running
+job. **Stop following** removes the bookmark without cancelling the job.
+Optional alerts use the existing Android notification permission. **Only issues**
+covers approvals and failed jobs. Notification text contains no conversation or
+file content. The launcher reconciles on reconnect and resume. When the process
+is asleep or offline, alerts can be delayed until you return.
+
+Share text, a link, a PNG, JPEG, WebP, UTF-8 text file or PDF from Android.
+Select one file up to 1.4 MB. File sharing requires a temporary read grant and a
+new private Space Ghost conversation. Review the draft, then tap Send. The
+launcher keeps shared bytes in memory and drops the draft on cancellation.
+A personal request started this way is followed on this device.
+
+The launcher saves opaque bookmark references and preferences in app-private
+storage excluded from backup. It re-reads authorized history after reconnect.
+A reset, archived or unavailable source may need to be reopened. The Gateway's
+private job lookup requires the original signed-in owner and an eligible tool
+record. A worker result describes only the listed revision and command count.
+Use **Track build** when an update is available. The installed version is
+compared with the selected version on this phone. Confirm the fix separately.
 
 ## Quick actions
 

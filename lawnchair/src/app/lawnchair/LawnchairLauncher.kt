@@ -95,6 +95,8 @@ import com.kieronquinn.app.smartspacer.sdk.client.SmartspacerClient
 import com.patrykmichalik.opto.core.onEach
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawDeckTab
 import com.zeitlinfamily.openclawlauncher.runtime.OpenClawRuntime
+import com.zeitlinfamily.openclawlauncher.ui.takeSharedRequest
+import com.zeitlinfamily.openclawlauncher.work.workLink
 import dev.kdrag0n.monet.theme.ColorScheme
 import java.util.stream.Stream
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -216,6 +218,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.observe()
         prefs.launcherTheme.subscribeChanges(this, ::updateTheme)
         handleOpenClawAuthIntent(intent)
+        handleWorkIntent(intent)
         launcher.stateManager.addStateListener(clearSearchStateListener)
 
         if (prefs.autoLaunchRoot.get()) {
@@ -306,6 +309,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     override fun onNewIntent(intent: Intent?) {
         handleOpenClawAuthIntent(intent)
+        handleWorkIntent(intent)
         if (intent != null && intent.action == LawnchairShortcutActivity.START_ACTION) {
             val handlerString = intent.getStringExtra(LawnchairShortcutActivity.EXTRA_HANDLER)
             val config = handlerString?.let { GestureHandlerConfig.fromString(it) }
@@ -650,6 +654,29 @@ class LawnchairLauncher : QuickstepLauncher() {
             ?.firstOrNull()
             ?.trim()
         if (!spoken.isNullOrBlank()) onDictation(spoken)
+    }
+
+    private fun handleWorkIntent(intent: Intent?) {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw" || intent == null) return
+        if (intent.action == Intent.ACTION_SEND) {
+            lifecycleScope.launch {
+                val runtime = OpenClawRuntime.getInstance(this@LawnchairLauncher)
+                runtime.awaitConfiguration()
+                val destination = deckHandoff.shareIdentity()
+                val draft = intent.takeSharedRequest(this@LawnchairLauncher)
+                if (!isDestroyed && !isFinishing) {
+                    if (draft == null || !deckHandoff.reviewShared(draft, destination) { defaultOverlay.hideOverlay(false) }) {
+                        android.widget.Toast.makeText(this@LawnchairLauncher, "Open private Ghost chat, then share text, an image or PDF up to 1.4 MB", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            return
+        }
+        val id = intent.workLink() ?: return
+        intent.data = null
+        rootView?.post {
+            if (!isDestroyed && !isFinishing) deckHandoff.openWork(id)
+        }
     }
 
     private fun handleOpenClawAuthIntent(intent: Intent?) {

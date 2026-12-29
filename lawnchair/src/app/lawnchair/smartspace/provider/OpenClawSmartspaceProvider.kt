@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.map
 enum class OpenClawSmartspaceCardKind {
     LATE_GARAGE,
     TASK_COMPLETE,
+    FOLLOWED_WORK,
     PENDING_APPROVAL,
     ACTIVE_STREAM,
     HOME_ATTENTION,
@@ -63,6 +64,7 @@ data class OpenClawSmartspaceSnapshot(
     val updateState: UpdateState = UpdateState.Idle,
     val isDemoMode: Boolean = false,
     val garageOpenLate: Boolean = false,
+    val workId: String? = null,
     val result: GlanceResult? = null,
 )
 
@@ -73,6 +75,7 @@ data class OpenClawSmartspaceCard(
     val subtitle: String?,
     val score: Float,
     val targetTab: OpenClawDeckTab,
+    val workId: String? = null,
     val result: GlanceResult? = null,
     val conversation: GlanceConversation? = null,
 )
@@ -98,6 +101,20 @@ object OpenClawSmartspaceMapper {
         val approvalCard = buildPendingApprovalCard(snapshot.pendingApprovals)
         if (approvalCard != null) {
             cards.add(approvalCard)
+        }
+
+        snapshot.workId?.let { id ->
+            cards.add(
+                OpenClawSmartspaceCard(
+                    id = "openclaw_followed",
+                    kind = OpenClawSmartspaceCardKind.FOLLOWED_WORK,
+                    title = "Following",
+                    subtitle = "Review update",
+                    score = 11.5f,
+                    targetTab = OpenClawDeckTab.OPENCLAW,
+                    workId = id,
+                ),
+            )
         }
 
         val streamCard = buildActiveStreamCard(
@@ -322,9 +339,10 @@ class OpenClawSmartspaceProvider(context: Context) :
         }
 
         emitAll(
-            combine(openClawStateFlow, environmentStateFlow, runtime.config, runtime.glance.results) { claw, env, cfg, results ->
+            combine(openClawStateFlow, environmentStateFlow, runtime.config, runtime.glance.results, runtime.followedWork) { claw, env, cfg, results, workId ->
                 OpenClawSmartspaceMapper.map(
                     OpenClawSmartspaceSnapshot(
+                        workId = workId,
                         pendingApprovals = claw.pendingApprovals,
                         streamingBySession = claw.streamingBySession,
                         sessions = claw.sessions,
@@ -379,6 +397,7 @@ class OpenClawSmartspaceProvider(context: Context) :
         val iconRes = when (card.kind) {
             OpenClawSmartspaceCardKind.LATE_GARAGE,
             OpenClawSmartspaceCardKind.TASK_COMPLETE,
+            OpenClawSmartspaceCardKind.FOLLOWED_WORK,
             -> null
 
             OpenClawSmartspaceCardKind.PENDING_APPROVAL -> R.drawable.ic_warning
@@ -409,6 +428,8 @@ class OpenClawSmartspaceProvider(context: Context) :
                     launcher.startActivity(Intent(launcher, PreferenceActivity::class.java))
 
                 OpenClawSmartspaceCardKind.PENDING_APPROVAL -> handoff.openActivity()
+
+                OpenClawSmartspaceCardKind.FOLLOWED_WORK -> card.workId?.let(handoff::openWork)
 
                 OpenClawSmartspaceCardKind.ACTIVE_STREAM,
                 OpenClawSmartspaceCardKind.TASK_COMPLETE,

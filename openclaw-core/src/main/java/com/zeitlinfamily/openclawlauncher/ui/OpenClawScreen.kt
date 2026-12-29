@@ -59,6 +59,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.zeitlinfamily.openclawlauncher.work.anchor
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -284,6 +285,7 @@ internal fun OpenClawScreen(
     }
     panel?.let { sheet ->
         AgentSheetContent(
+            handoff = handoff,
             inbox = inbox,
             agents = agents,
             sheet = sheet,
@@ -539,6 +541,14 @@ internal fun OpenClawScreen(
                 items(messages.asReversed(), key = { it.id }) { msg ->
                     Column {
                         ChatBubble(msg, agentName, group, isRun, handoff::review)
+                        if (msg.role == MessageRole.USER && activeSession != null && !group && !isRun &&
+                            (connection.isDemoMode || !msg.messageId.isNullOrBlank())) {
+                            msg.anchor()?.let { request ->
+                                Box(Modifier.align(Alignment.End)) {
+                                    FollowAction(handoff.runtime.work, activeSession, request, handoff::openWork)
+                                }
+                            }
+                        }
                         val id = if (connection.isDemoMode) msg.id else msg.messageId
                         if (id != null && activeSessionKey != null && msg.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)) {
                             if (reactionNotice?.messageId == id) {
@@ -564,7 +574,11 @@ internal fun OpenClawScreen(
         // Keep the reading area while typing. Activity still opens every conversation.
         val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         if (transfer != null) {
-            val choices = agentSessions.filter { it.sessionId.isNotBlank() && (it.isDashboardChat || connection.isDemoMode) }
+            transfer.file?.let {
+                Text(it.label + " · Private chat", color = LauncherColors.OpenClawCyan,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 10.dp))
+            }
+            val choices = if (transfer.file != null) emptyList() else agentSessions.filter { it.sessionId.isNotBlank() && (it.isDashboardChat || connection.isDemoMode) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     TextButton(onClick = { handoff.back() }, enabled = !sending) {
@@ -654,6 +668,9 @@ internal fun OpenClawScreen(
                     count = if (approvals.isNotEmpty()) approvals.size else unread
                 ) {
                     showActivity()
+                }
+                if (activeSession != null && !showLatest && draft.text.isBlank()) {
+                    FollowAction(handoff.runtime.work, activeSession, null, handoff::openWork)
                 }
                 if (personal && !group && !sending && !hasStreaming && !showLatest && draft.text.isNotBlank()) {
                     ShareDraftButton(draft.text, onShowToast)
