@@ -98,7 +98,8 @@ data class ExecApprovalRequest(
         ExecApprovalDecision.ALLOW_ONCE,
         ExecApprovalDecision.ALLOW_ALWAYS,
         ExecApprovalDecision.DENY
-    )
+    ),
+    val sessionId: String = ""
 )
 
 /**

@@ -124,6 +124,7 @@ internal fun AgentPanelButton(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentSheetContent(
+    handoff: DeckHandoff,
     inbox: ActivityInbox,
     agents: List<OpenClawAgent>,
     sheet: AgentSheet,
@@ -138,12 +139,24 @@ internal fun AgentSheetContent(
     onSelectSession: (OpenClawSession) -> Unit,
     onResolveApproval: (ExecApprovalRequest, ExecApprovalDecision) -> Unit
 ) {
+    val board by handoff.runtime.work.board.collectAsState()
+    var workOpen by remember(sheet) { mutableStateOf(handoff.workId != null && sheet == AgentSheet.ACTIVITY) }
+    var detail by remember(sheet) { mutableStateOf(handoff.workId) }
+    LaunchedEffect(handoff.workId) {
+        handoff.workId?.let { workOpen = true; detail = it; handoff.workId = null }
+    }
+    fun up() {
+        if (detail != null) detail = null else workOpen = false
+    }
     val connected = connection.status == GatewayConnectionStatus.CONNECTED && !connection.syncingSessions
     var selected by remember(sheet, connection.feedId, connected) { mutableStateOf(emptySet<ActivityId>()) }
     // The modal owns Back in a separate window. Consume its first hide
     // request to leave selection without losing the search or scroll position.
     val clearSelection by androidx.compose.runtime.rememberUpdatedState {
-        if (selected.isEmpty()) false else {
+        if (workOpen) {
+            up()
+            true
+        } else if (selected.isEmpty()) false else {
             selected = emptySet()
             true
         }
@@ -161,6 +174,16 @@ internal fun AgentSheetContent(
             isAppearanceLightNavigationBars = false
         )
     ) {
+        if (workOpen) {
+            WorkPanel(handoff, board, detail, { detail = it }, ::up, {
+                detail = null
+                workOpen = false
+            }, onSelectSession) { work, request ->
+                if (handoff.reviewFollowUp(request, work.follow.id)) onDismiss()
+                else handoff.runtime.showBanner("Open a private Space Ghost chat first")
+            }
+            return@ModalBottomSheet
+        }
         var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
         var query by remember { mutableStateOf("") }
         var archive by remember { mutableStateOf(false) }
@@ -269,6 +292,9 @@ internal fun AgentSheetContent(
                         clear = { selected = emptySet() },
                         archiveSelected = { applySelection(InboxAction.ARCHIVE) }
                     )
+                }
+                if (!archive && selection.ids.isEmpty() && (board.items.isNotEmpty() || board.error != null)) {
+                    item { WorkSummary(board) { workOpen = true } }
                 }
                 if (archiveFailed) item {
                     androidx.compose.material3.TextButton(onClick = { reload++ }) { Text("Couldn’t load archive · Retry") }

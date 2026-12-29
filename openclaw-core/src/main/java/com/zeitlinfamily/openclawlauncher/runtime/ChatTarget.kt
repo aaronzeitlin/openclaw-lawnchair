@@ -11,7 +11,10 @@ internal data class ChatTarget(
     val agentId: String,
     val sessionKey: String?,
     val prompt: String,
-    val expectedSessionId: String? = null
+    val expectedSessionId: String? = null,
+    val file: com.zeitlinfamily.openclawlauncher.data.openclaw.SharedFile? = null,
+    val track: Boolean = false,
+    val parentId: String? = null
 )
 
 internal fun resolveChatTarget(

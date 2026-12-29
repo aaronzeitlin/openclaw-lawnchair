@@ -372,7 +372,7 @@ class OpenClawGatewayClient(
             )
         )
         _archived.value = emptyList()
-        _sessions.value = demoSessions
+        _sessions.value = demoSessions.map { it.copy(sessionId = it.sessionId.ifBlank { it.key }) }
         _messagesBySession.value = mapOf(
             "demo:owner:main" to listOf(
                 OpenClawMessage(
@@ -945,6 +945,12 @@ class OpenClawGatewayClient(
         }
     }
 
+    internal suspend fun profileForWork(): String? {
+        val source = socket ?: return null
+        val profile = request(source, "users.self", buildJsonObject {}).getOrNull()?.get("profile") as? JsonObject
+        return profile?.string("id")?.takeIf { it.isNotBlank() && source === socket }
+    }
+
     suspend fun rpc(method: String, params: JsonObject = buildJsonObject {}): Result<JsonObject> {
         if (_connectionState.value.status != GatewayConnectionStatus.CONNECTED) {
             return Result.failure(IllegalStateException("OpenClaw is reconnecting"))
@@ -1307,12 +1313,22 @@ class OpenClawGatewayClient(
     internal suspend fun shareWithGroup(confirmation: GroupConfirmation): Result<String> =
         sendTurn("household-group", confirmation.key, confirmation.text, confirmation.sessionId, confirmation)
 
+    internal suspend fun sendPrivateFile(text: String, file: com.zeitlinfamily.openclawlauncher.data.openclaw.SharedFile): Result<String> {
+        val source = socket
+        val viewer = profileForWork()
+        if (viewer == null || source == null || socket !== source || connectionState.value.isDemoMode) {
+            return Result.failure(IllegalStateException("Sign in to your private chat before sharing files."))
+        }
+        return sendTurn("owner", null, text, null, null, file)
+    }
+
     private suspend fun sendTurn(
         agentId: String,
         sessionKey: String?,
         text: String,
         expectedSessionId: String?,
-        group: GroupConfirmation?
+        group: GroupConfirmation?,
+        file: com.zeitlinfamily.openclawlauncher.data.openclaw.SharedFile? = null
     ): Result<String> {
         if (expectedSessionId != null && _sessions.value.none {
                 it.key == sessionKey && it.agentId == agentId && it.sessionId == expectedSessionId
@@ -1327,7 +1343,12 @@ class OpenClawGatewayClient(
 
         // The router resolves explicit mentions. Never attach a blank draft to a
         // different thread just because it appeared at the top of the list.
-        val targetKey = sessionKey ?: createSession(agentId).getOrElse { return Result.failure(it) }.key
+        val created = if (sessionKey == null) createSession(agentId).getOrElse { return Result.failure(it) } else null
+        val targetKey = sessionKey ?: requireNotNull(created).key
+        if (file != null && (created == null || !created.isDashboardChat || created.sessionId.isBlank() ||
+                created.agentId != "owner" || source == null || socket !== source || group != null)) {
+            return Result.failure(IllegalStateException("Couldn’t verify the new private thread. File not sent."))
+        }
 
         val requestId = UUID.randomUUID().toString()
         val peer = if (group == null) null else {
@@ -1387,6 +1408,10 @@ class OpenClawGatewayClient(
             put("sessionKey", targetKey)
             put("message", trimmed)
             put("deliver", peer != null)
+            if (file != null) {
+                put("sessionId", requireNotNull(created).sessionId)
+                put("attachments", JsonArray(listOf(file.wire())))
+            }
             if (peer != null) {
                 put("originatingChannel", "telegram")
                 put("originatingAccountId", "group")
@@ -1493,6 +1518,8 @@ class OpenClawGatewayClient(
             sessionKey = obj["sourceSessionKey"]?.jsonPrimitive?.contentOrNull
                 ?: req["sessionKey"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             expiresAtMs = obj["expiresAtMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+            sessionId = if (obj["sourceSessionKey"] != null) obj.string("sourceSessionId").orEmpty()
+                else req.string("sessionId").orEmpty(),
             allowedDecisions = allowed
         )
     }
