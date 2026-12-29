@@ -47,6 +47,10 @@ class SmartspaceViewContainer @JvmOverloads constructor(
         if (previewMode) return
 
         val launcher = context.launcher
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") {
+            launcher.showStorage()
+            return
+        }
         val pos = Rect()
         launcher.dragLayer.getDescendantRectRelativeToSelf(smartspaceView, pos)
         OptionsPopupView.show<LawnchairLauncher>(launcher, RectF(pos), listOf(getCustomizeOption()), true)

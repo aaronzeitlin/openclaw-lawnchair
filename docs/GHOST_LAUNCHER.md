@@ -1,6 +1,6 @@
 # Ghost Launcher field guide
 
-Build 168 covers the following parts of the December 26 four-page design.
+Build 169 covers the following parts of the December 26 four-page design.
 
 | Surface | Everyday actions | Remaining work |
 | --- | --- | --- |
@@ -9,6 +9,20 @@ Build 168 covers the following parts of the December 26 four-page design.
 | Home Assistant | Use routines, dinner and lists, filter devices, snooze or dismiss alerts, and review a garage close before acting. Tap the network label to check the connection. | Physical emergency triggers. |
 | Terminal | Open a local shell, insert frequent SSH commands, attach or detach tmux, preview up to 50 rows for OpenClaw, and review commands before inserting them. | Vault and authenticator integration. SSH has a foreground service. Chat and Home Assistant use process-scoped connections with recovery. |
 | Morning briefing | Tap the newspaper or swipe up with two fingers by default. The edition contains five Hacker News stories. Auto-refresh saves them at 7 AM Pacific or on the next wake. Live household and project details stay separate. | Server-generated summaries and curated X lists. |
+
+## Free up space
+
+Press and hold the status text on the left of the Home strip. **Storage**
+shows available space on the phone. **Clear temporary files** removes cached
+images and Ghost installers for versions already installed. It skips pending
+upgrades, terminal files and personal data. Images may download again.
+**Manage storage** opens Android Settings. On Samsung phones, **Optimize device**
+opens Device Care or directs you to it in Settings. **Customize** still opens
+the At a Glance preferences.
+
+The strip shows **Low storage** when available space drops below the smaller
+of 5% of the data partition or 5 GB. The launcher checks on resume and after
+cleanup. Tap the warning to open Storage. Cleanup only runs when you request it.
 
 ## Follow work
 
