@@ -78,18 +78,17 @@ internal fun ActivityRow(
     val session = update.session
     val agent = update.agent
     val accent = Color(agent.accentHex)
-    val canOpen = !archived && update.kind == null
     val interaction = when {
+        archived -> Modifier
         checked != null -> Modifier.toggleable(
             value = checked, enabled = toggle != null, role = Role.Checkbox,
             onValueChange = { toggle?.invoke() }
         )
         toggle != null -> Modifier.combinedClickable(
             onLongClickLabel = "Select", onLongClick = toggle,
-            onClick = if (canOpen) onSelect else toggle
+            onClick = onSelect
         )
-        canOpen -> Modifier.clickable(onClick = onSelect)
-        else -> Modifier
+        else -> Modifier.clickable(onClick = onSelect)
     }
     val background = when {
         checked == true -> androidx.compose.ui.graphics.lerp(LauncherColors.Surface, LauncherColors.OpenClawCyan, 0.22f)
@@ -154,7 +153,7 @@ internal fun ActivityRow(
             }
         }
         if (session.unread) Box(Modifier.size(8.dp).background(LauncherColors.OpenClawCyan, CircleShape))
-        if (trailing != null) trailing() else if (canOpen) Icon(
+        if (trailing != null) trailing() else if (!archived) Icon(
             Icons.Rounded.ChevronRight, contentDescription = null,
             tint = LauncherColors.TextSecondary, modifier = Modifier.size(16.dp)
         )

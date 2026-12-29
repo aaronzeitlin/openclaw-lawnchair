@@ -358,6 +358,7 @@ class OpenClawGatewayClient(
             ),
             OpenClawSession(
                 key = "agent:resident-owner-forge:cron:preview",
+                sessionId = "demo-report-1",
                 agentId = "resident-owner-forge",
                 label = "Automation: resident-owner-forge",
                 topic = "Daily lab health report",
@@ -393,6 +394,14 @@ class OpenClawGatewayClient(
                     text = "I can check two things for you:\n\n- **Network** — Can the phone reach the lab?\n" +
                         "- [**Home Assistant**](https://www.home-assistant.io/docs/) — Are devices reporting fresh state?\n\n" +
                         "*Preview only.* No live checks were run."
+                )
+            ),
+            "agent:resident-owner-forge:cron:preview" to listOf(
+                OpenClawMessage(
+                    id = "demo-daily-report",
+                    role = MessageRole.ASSISTANT,
+                    text = "Sample report · All services responded. No live checks were run.",
+                    automation = true
                 )
             ),
             "demo:household-group:main" to listOf(

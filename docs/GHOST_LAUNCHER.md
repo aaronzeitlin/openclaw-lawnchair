@@ -1,6 +1,6 @@
 # Ghost Launcher field guide
 
-Build 166 covers the following parts of the December 26 four-page design.
+Build 167 covers the following parts of the December 26 four-page design.
 
 | Surface | Everyday actions | Remaining work |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ Build 166 covers the following parts of the December 26 four-page design.
 
 ## Quick actions
 
+- In **Activity**, tap a chat to reply or tap a run to read its history. To select several items, press and hold the first one, then tap the others. Tap **×** to leave selection mode.
 - In **Settings → Gestures**, assign **Dictate to OpenClaw** or **Home alerts and locks** to a gesture such as double-tap. Dictation opens a personal draft for review. Security opens the controls without changing a device. Normal swipe-up still opens the app drawer by default.
 - In **Morning briefing**, tap a headline to expand up to three top-level replies. Tap again to collapse it. The arrow opens the full discussion. The chat icon prepares a prompt with the discussion link. If a favorite is configured, the expanded view also offers a reviewed Messages draft.
 - Tap the network label in **Morning briefing** or **Home** on the Home Assistant page to see Android's default network and separate OpenClaw, Home Assistant and SSH states. Open Tailscale there to manage the VPN. A VPN label alone cannot identify its provider, exit node or the path of a particular connection.
