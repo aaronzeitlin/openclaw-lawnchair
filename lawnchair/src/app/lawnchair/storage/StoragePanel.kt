@@ -101,7 +101,7 @@ internal class StoragePanel {
     }
 }
 
-private fun Activity.openSettings(target: Intent, fallbackHint: String) {
+private fun Activity.openSettings(target: Intent?, fallbackHint: String) {
     fun open(intent: Intent) = try {
         startActivity(intent)
         true
@@ -111,7 +111,7 @@ private fun Activity.openSettings(target: Intent, fallbackHint: String) {
         false
     }
 
-    if (!open(target)) {
+    if (target == null || !open(target)) {
         val message = if (open(Intent(Settings.ACTION_SETTINGS))) fallbackHint else "Settings unavailable"
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
@@ -185,7 +185,7 @@ private fun StorageSheet(activity: Activity, close: () -> Unit) {
             if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
                 StorageAction(Icons.Rounded.Tune, "Optimize device", "Open Samsung Device Care") {
                     close()
-                    val care = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage("com.samsung.android.lool")
+                    val care = activity.packageManager.getLaunchIntentForPackage("com.samsung.android.lool")
                     activity.openSettings(care, "Select Device care in Settings")
                 }
             }
