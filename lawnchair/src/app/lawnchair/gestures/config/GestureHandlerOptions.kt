@@ -4,18 +4,26 @@ import android.app.Activity
 import android.content.Context
 import com.android.launcher3.BuildConfig
 
-val gestureHandlerOptions = listOf(
-    GestureHandlerOption.NoOp,
-    GestureHandlerOption.Sleep,
-    GestureHandlerOption.Recents,
-    GestureHandlerOption.OpenNotifications,
-    GestureHandlerOption.OpenQuickSettings,
-    GestureHandlerOption.OpenAppDrawer,
-    GestureHandlerOption.OpenAppSearch,
-    GestureHandlerOption.OpenSearch,
-    GestureHandlerOption.OpenApp,
-    GestureHandlerOption.OpenAssistant,
-) + if (BuildConfig.FLAVOR_channel == "openclaw") listOf(GestureHandlerOption.MorningBriefing, GestureHandlerOption.TmuxDesk) else emptyList()
+internal val ghostGestureOptions = listOf(
+    GestureHandlerOption.MorningBriefing,
+    GestureHandlerOption.DictateOpenClaw,
+    GestureHandlerOption.HomeSecurity,
+    GestureHandlerOption.TmuxDesk,
+)
+
+val gestureHandlerOptions = buildList {
+    add(GestureHandlerOption.NoOp)
+    if (BuildConfig.FLAVOR_channel == "openclaw") addAll(ghostGestureOptions)
+    add(GestureHandlerOption.Sleep)
+    add(GestureHandlerOption.Recents)
+    add(GestureHandlerOption.OpenNotifications)
+    add(GestureHandlerOption.OpenQuickSettings)
+    add(GestureHandlerOption.OpenAppDrawer)
+    add(GestureHandlerOption.OpenAppSearch)
+    add(GestureHandlerOption.OpenSearch)
+    add(GestureHandlerOption.OpenApp)
+    add(GestureHandlerOption.OpenAssistant)
+}
 
 private val optionsDisabledInDeckLayout = setOf(
     GestureHandlerOption.OpenAppDrawer,

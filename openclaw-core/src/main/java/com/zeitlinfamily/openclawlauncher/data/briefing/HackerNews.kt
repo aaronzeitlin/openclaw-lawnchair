@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,6 +52,20 @@ private data class Item(
     val deleted: Boolean = false
 )
 
+internal data class ReplyExcerpt(val author: String, val text: String)
+
+@Serializable
+private data class ThreadItem(
+    val id: Long,
+    val type: String,
+    val deleted: Boolean = false,
+    val dead: Boolean = false,
+    val kids: List<Long> = emptyList(),
+    val parent: Long? = null,
+    val by: String = "",
+    val text: String = ""
+)
+
 private val newsJson = Json { ignoreUnknownKeys = true }
 private val whitespace = Regex("""\s+""")
 private val formatting = Regex("""[\p{Cc}\p{Cf}]""")
@@ -82,6 +97,40 @@ internal class HackerNews(
         val title = plainText(item.title).replace(formatting, " ").replace(whitespace, " ").trim()
         if (title.isBlank() || title.length > 300) return null
         return Discussion(id, title, item.score, item.descendants)
+    }
+
+    // Only an explicit tap loads public replies. Never follow child links recursively,
+    // cache comment text on disk, or put it in a draft.
+    suspend fun replies(story: Discussion): List<ReplyExcerpt> = coroutineScope {
+        require(story.id > 0)
+        fun lookup(id: Long): ThreadItem? =
+            newsJson.decodeFromString<ThreadItem?>(get("item/$id.json"))
+                ?.takeIf { it.id == id && !it.dead && !it.deleted }
+
+        val root = async(Dispatchers.IO) { lookup(story.id) }.await()
+        if (root?.type != "story") throw IOException("Discussion unavailable")
+        val ids = root.kids.asSequence().filter { it > 0 && it != root.id }.distinct().take(3)
+        val results = ids.map { id ->
+            async(Dispatchers.IO) {
+                try {
+                    val reply = lookup(id)?.takeIf { it.type == "comment" && it.parent == root.id }
+                    val excerpt = reply?.let {
+                        val author = it.by.replace(formatting, "").trim().take(40)
+                        val text = plainText(it.text).replace(formatting, " ").replace(whitespace, " ").trim()
+                        if (author.isBlank() || text.isBlank()) null
+                        else ReplyExcerpt(author, text.take(480).trimEnd { c -> c.isHighSurrogate() })
+                    }
+                    Result.success(excerpt)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure<ReplyExcerpt?>(e)
+                }
+            }
+        }.toList().awaitAll()
+        val replies = results.mapNotNull { it.getOrNull() }
+        if (replies.isEmpty() && results.any { it.isFailure }) throw IOException("Couldn’t load comments")
+        replies
     }
 
     // Preserve rank even if replies arrive out of order. Skip jobs and deleted stories.

@@ -130,6 +130,7 @@ fun HomeAssistantScreen(
     onReconnect: () -> Unit,
     lastUpdateMs: Long?,
     onAskOpenClaw: (String) -> Unit,
+    networkButton: @Composable () -> Unit = {},
     onPreviewSignIn: (() -> Unit)? = null,
     onShowToast: (String) -> Unit = {}
 ) {
@@ -253,6 +254,7 @@ fun HomeAssistantScreen(
                     color = if (dashboard.online) LauncherColors.HomeEmerald else LauncherColors.TextSecondary,
                 )
             }
+            networkButton()
             if (onPreviewSignIn != null) {
                 TextButton(onClick = onPreviewSignIn) {
                     Text("Sign in", color = LauncherColors.HomeEmerald)
