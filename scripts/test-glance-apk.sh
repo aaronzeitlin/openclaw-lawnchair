@@ -2,7 +2,11 @@
 # Inspect the merged APK, since the presence of a flavor XML file alone does
 # not guarantee that Gradle included it in the OpenClaw variant.
 set -euo pipefail
-apk=${1:?Usage: scripts/test-glance-apk.sh path/to/launcher.apk}
+if [[ $# -ne 1 || ! -f "$1" ]]; then
+    echo "Expected one APK. Usage: scripts/test-glance-apk.sh path/to/launcher.apk" >&2
+    exit 2
+fi
+apk=$1
 aapt2="$(find "${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools" -name aapt2 | sort -V | tail -n1)"
 table="$("$aapt2" dump resources "$apk")"
 

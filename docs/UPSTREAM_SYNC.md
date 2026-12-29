@@ -40,13 +40,21 @@ git merge upstream/16-dev
 ```
 
 Resolve conflicts and finish the merge before continuing. Match the
-submodule to the merged revision and run the OpenClaw CI tasks.
+submodule to the merged revision, then run both unit test suites. OpenClaw CI
+runs the core suite in its unit test job and the launcher integration
+suite in its APK build job. The latter checks packaging before upload.
 
 ```bash
 git submodule sync --recursive
 git submodule update --init --recursive
-./gradlew :openclaw-core:testDebugUnitTest spotlessCheck licensee assembleLawnWithQuickstepOpenclawDebug
+./gradlew :openclaw-core:testDebugUnitTest :testLawnWithQuickstepOpenclawDebugUnitTest \
+  spotlessCheck licensee assembleLawnWithQuickstepOpenclawDebug &&
+  scripts/test-publish-update.sh &&
+  scripts/test-glance-apk.sh build/outputs/apk/lawnWithQuickstepOpenclaw/debug/*.apk
 ```
+
+The APK check needs one file. If older builds are present, pass the path
+of the APK just built.
 
 Push the validated branch to the fork and open a PR with
 `gh pr create --repo aaronzeitlin/openclaw-lawnchair --base openclaw-main --head "$(git branch --show-current)"`.

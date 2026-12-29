@@ -76,8 +76,12 @@ jobs:
           distribution: 'zulu'
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
-      - name: Assemble OpenClaw Debug APK
-        run: ./gradlew assembleLawnWithQuickstepOpenclawDebug
+      - name: Test launcher integration and assemble the debug APK
+        run: ./gradlew :testLawnWithQuickstepOpenclawDebugUnitTest assembleLawnWithQuickstepOpenclawDebug
+      - name: Verify offline packaging and the built APK
+        run: |
+          scripts/test-publish-update.sh
+          scripts/test-glance-apk.sh build/outputs/apk/lawnWithQuickstepOpenclaw/debug/*.apk
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
