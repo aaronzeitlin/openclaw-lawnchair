@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
+import com.zeitlinfamily.openclawlauncher.data.openclaw.isBackgroundSession
 import com.zeitlinfamily.openclawlauncher.data.openclaw.isDashboardChat
 import com.zeitlinfamily.openclawlauncher.ui.theme.LauncherColors
 
@@ -36,7 +37,9 @@ internal fun ChatTitle(
     onRename: (OpenClawSession, String) -> Unit
 ) {
     val editable = connected && session.sessionId.isNotBlank() && (session.isDashboardChat || session.key.startsWith("demo:"))
-    val title = remember(session, messages) { session.forDisplay(messages).topic.ifBlank { "New chat" } }
+    val title = remember(session, messages) {
+        session.forDisplay(messages).topic.ifBlank { if (session.isBackgroundSession) "Run history" else "New chat" }
+    }
     // Close the editor if another client renames this conversation while it is open.
     var draft by remember(session.label) { mutableStateOf<TextFieldValue?>(null) }
     Text(

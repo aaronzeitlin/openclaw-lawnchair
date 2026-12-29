@@ -146,7 +146,9 @@ internal fun OpenClawScreen(
     // Memory only. Never persist a draft in the Activity saved-state bundle.
     val savedDrafts = remember(connection.isDemoMode) { mutableStateMapOf<Triple<String, String?, String?>, TextFieldValue>() }
     val conversation = selectedAgentId to activeSessionKey
-    val sessionId = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }?.sessionId
+    val activeSession = sessions.firstOrNull { it.key == activeSessionKey && it.agentId == selectedAgentId }
+    val sessionId = activeSession?.sessionId
+    val isRun = activeSession?.isBackgroundSession == true
     // A reset can reuse the same gateway key. Keep drafts and late voice results on their original session.
     val draftKey = Triple(selectedAgentId, activeSessionKey, sessionId)
     // A review draft is disposable. It never overwrites the user's existing conversation.
@@ -262,7 +264,7 @@ internal fun OpenClawScreen(
         unread > 0 -> LauncherColors.OpenClawCyan
         else -> LauncherColors.TextSecondary
     }
-    val personal = activeSessionKey == null || agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
+    val personal = activeSessionKey == null || activeSession?.isDashboardChat == true
     if (profileOpen && isActive && currentAgent != null) {
         AgentContact(
             currentAgent, directory.activity.filter { it.agent.id == currentAgent.id },
@@ -321,8 +323,7 @@ internal fun OpenClawScreen(
     }
 
     GlanceReadEffect(glance, fullyOpen && isActive && panel == null && !profileOpen, activeSessionKey, sessions, messages, listState, showProgress || showPartial)
-    val showReactionAction = connection.isDemoMode ||
-        agentSessions.any { it.key == activeSessionKey && it.isDashboardChat }
+    val showReactionAction = !isRun && (connection.isDemoMode || activeSession?.isDashboardChat == true)
 
     // A reversed lazy list anchors the previous first key when a new reply
     // arrives. Follow index zero only if the reader was already at the bottom.
@@ -460,14 +461,19 @@ internal fun OpenClawScreen(
                                     Text("Messages haven’t loaded · Retry", color = LauncherColors.OpenClawCyan)
                                 }
                                 else -> Text(
-                                    if (offline) "Messages will load when you’re back online. You can draft a reply here."
-                                    else "Loading messages…",
+                                    when {
+                                        !offline -> "Loading messages…"
+                                        isRun -> "Run history will load when you’re back online."
+                                        else -> "Messages will load when you’re back online. You can draft a reply here."
+                                    },
                                     color = LauncherColors.TextSecondary,
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.padding(4.dp)
                                 )
                             }
                         }
+                    } else if (isRun) item(key = "empty_run") {
+                        Text("No messages in this run.", color = LauncherColors.TextSecondary)
                     } else item(key = "empty_starters") {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -532,7 +538,7 @@ internal fun OpenClawScreen(
 
                 items(messages.asReversed(), key = { it.id }) { msg ->
                     Column {
-                        ChatBubble(msg, agentName, group, handoff::review)
+                        ChatBubble(msg, agentName, group, isRun, handoff::review)
                         val id = if (connection.isDemoMode) msg.id else msg.messageId
                         if (id != null && activeSessionKey != null && msg.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)) {
                             if (reactionNotice?.messageId == id) {
@@ -619,7 +625,7 @@ internal fun OpenClawScreen(
 
         // While typing, leave space for the transcript. Decisions that need approval
         // keep their dedicated action, even with the keyboard up.
-        val compact = keyboardVisible && transfer == null && approvals.isEmpty()
+        val compact = !isRun && keyboardVisible && transfer == null && approvals.isEmpty()
         // A focusable popup hides the IME and removes its own anchor on some devices.
         // Expand the same row in place so the draft keeps focus throughout.
         var showActions by remember(compact, conversation, isActive, panel) { mutableStateOf(false) }
@@ -672,6 +678,15 @@ internal fun OpenClawScreen(
         }
         Spacer(modifier = Modifier.height(4.dp))
 
+        if (isRun) {
+            Text(
+                "Run history · Read only",
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = LauncherColors.TextSecondary
+            )
+            return@Column
+        }
         if (group) {
             Text(
                 if (groupReady || !connected) "Telegram · Everyone in the group can read this"
@@ -892,7 +907,7 @@ internal fun ExecApprovalCard(
 }
 
 @Composable
-private fun ChatBubble(message: OpenClawMessage, agent: String, group: Boolean, onReview: (String) -> Unit) {
+private fun ChatBubble(message: OpenClawMessage, agent: String, group: Boolean, isRun: Boolean, onReview: (String) -> Unit) {
     if (message.role == MessageRole.TOOL) {
         var expanded by remember(message.id) { mutableStateOf(false) }
         val reveal = if (message.text.isBlank()) Modifier else Modifier.clickable {
@@ -929,10 +944,11 @@ private fun ChatBubble(message: OpenClawMessage, agent: String, group: Boolean, 
         )
         return
     }
-    val mine = message.role == MessageRole.USER && (message.mine || !group)
+    val mine = message.role == MessageRole.USER && (message.mine || (!group && !isRun))
     val name = when {
         message.role == MessageRole.ASSISTANT -> if (message.automation) "$agent · Automation" else agent
         mine -> "You"
+        isRun -> message.author ?: "Run input"
         else -> message.author ?: "Group member"
     }
     MessageFrame(name, mine, message.timestampMs) {
