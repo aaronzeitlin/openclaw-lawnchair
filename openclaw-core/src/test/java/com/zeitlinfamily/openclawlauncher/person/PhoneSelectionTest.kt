@@ -12,6 +12,20 @@ class PhoneSelectionTest {
     private fun selection(vararg lines: PhoneLine) =
         phoneOptions(FAVORITE_ID, link, "Gabrielle", lines.toList())
 
+    @Test fun pickerAcceptsOnlyLocalContactsAuthorities() {
+        assertTrue(isLocalContactsAuthority("0@com.android.contacts", isSystemUser = true))
+        assertFalse(isLocalContactsAuthority("0@com.android.contacts", isSystemUser = false))
+        for (systemUser in listOf(true, false)) {
+            assertTrue(isLocalContactsAuthority("com.android.contacts", systemUser))
+            for (authority in listOf(
+                null, "10@com.android.contacts", "00@com.android.contacts", "other@com.android.contacts",
+                "0%40com.android.contacts", "0@other", "0@com.android.contacts:42", "other@0@com.android.contacts"
+            )) {
+                assertFalse(authority, isLocalContactsAuthority(authority, systemUser))
+            }
+        }
+    }
+
     @Test fun onlyConcreteItemsAreAccepted() {
         for (path in listOf("contacts", "data", "data/phones", "contacts/filter/A", "contacts/lookup", "data/0", "data/phones/filter/1")) {
             assertNull(path, pickedItem(path.split('/')))

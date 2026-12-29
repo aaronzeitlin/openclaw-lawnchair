@@ -9,6 +9,7 @@ import android.database.ContentObserver
 import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.UserManager
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -91,6 +92,12 @@ internal data class PhoneChoice(val person: FavoritePerson, val type: Int?)
 
 internal enum class PickedItem { PERSON, PHONE }
 
+// Android 17's picker can explicitly qualify the local provider with user 0.
+// Keep the original grant URI and never follow a link into another profile.
+internal fun isLocalContactsAuthority(encodedAuthority: String?, isSystemUser: Boolean): Boolean =
+    encodedAuthority == ContactsContract.AUTHORITY ||
+        (isSystemUser && encodedAuthority == "0@${ContactsContract.AUTHORITY}")
+
 internal fun pickedItem(path: List<String>): PickedItem? {
     fun positiveId(index: Int) = (path.getOrNull(index)?.toLongOrNull() ?: 0L) > 0
     return when {
@@ -124,12 +131,14 @@ internal fun phoneOptions(
 // access, use the temporary grant for the specific phone row the user picked.
 internal suspend fun pickedPhones(context: Context, uri: Uri?, id: String): PhoneSelection = withContext(Dispatchers.IO) {
     if (uri == null) return@withContext PhoneSelection.Failure.NO_RESULT
-    if (uri.scheme != "content" || uri.authority != ContactsContract.AUTHORITY || !isFavoriteId(id)) {
+    if (uri.scheme != "content" || !isFavoriteId(id)) {
         return@withContext PhoneSelection.Failure.FORMAT
     }
     val resolver = context.contentResolver
     val synced = context.canSyncFavorites()
     try {
+        val isSystemUser = context.getSystemService(UserManager::class.java)?.isSystemUser == true
+        if (!isLocalContactsAuthority(uri.encodedAuthority, isSystemUser)) return@withContext PhoneSelection.Failure.FORMAT
         val item = pickedItem(uri.pathSegments) ?: return@withContext PhoneSelection.Failure.FORMAT
         val personUri = item == PickedItem.PERSON
         if (personUri && !synced) return@withContext PhoneSelection.Failure.ACCESS
