@@ -120,6 +120,12 @@ class LawnchairLauncher : QuickstepLauncher() {
         if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.show(id, true)
     }
 
+    private val storagePanel = app.lawnchair.storage.StoragePanel()
+
+    internal fun showStorage() {
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") storagePanel.show(this)
+    }
+
     private val briefing = com.zeitlinfamily.openclawlauncher.ui.BriefingPanel()
 
     private val player = com.zeitlinfamily.openclawlauncher.ui.SpotifyPanel()
@@ -321,6 +327,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         super.onNewIntent(intent)
         if (intent?.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.close()
+            storagePanel.close()
             player.close()
             briefing.close()
             rightOverlay.hideOverlay(false)
@@ -543,6 +550,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     override fun onPause() {
         if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.close()
+        storagePanel.close()
         player.close()
         OpenClawRuntime.onLauncherPaused()
         super.onPause()
@@ -551,6 +559,9 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun onResume() {
         super.onResume()
         OpenClawRuntime.onLauncherResumed()
+        if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") {
+            lifecycleScope.launch { app.lawnchair.storage.StoragePressure.refresh(applicationContext) }
+        }
         restartIfPending()
         refreshPredictionContainersFromModel()
 
@@ -600,6 +611,7 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     fun openOpenClawDeck(tab: OpenClawDeckTab? = null) {
         if (com.android.launcher3.BuildConfig.FLAVOR_channel == "openclaw") favorite.close()
+        storagePanel.close()
         player.close()
         briefing.close()
         when (tab) {

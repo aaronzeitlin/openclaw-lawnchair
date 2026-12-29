@@ -10,6 +10,7 @@ import android.view.View
 import app.lawnchair.launcherNullable
 import app.lawnchair.smartspace.model.SmartspaceAction
 import app.lawnchair.smartspace.model.SmartspaceTarget
+import app.lawnchair.storage.StoragePressure
 import app.lawnchair.ui.preferences.PreferenceActivity
 import com.android.launcher3.R
 import com.zeitlinfamily.openclawlauncher.data.homeassistant.HaFilterCategory
@@ -381,6 +382,23 @@ class OpenClawSmartspaceProvider(context: Context) :
                                 onClick = View.OnClickListener { it.context.launcherNullable?.showFavorite(entry.id) },
                             ),
                             score = 11f,
+                            featureType = SmartspaceTarget.FeatureType.FEATURE_TIPS,
+                        )
+                    }
+                }.combine(StoragePressure.low) { targets, low ->
+                    if (!low || com.android.launcher3.BuildConfig.FLAVOR_channel != "openclaw") {
+                        targets
+                    } else {
+                        targets + SmartspaceTarget(
+                            id = "openclaw_low_storage",
+                            headerAction = SmartspaceAction(
+                                id = "openclaw_low_storage.manage",
+                                icon = Icon.createWithResource(context, R.drawable.ic_warning),
+                                title = "Low storage",
+                                subtitle = "Tap to free up space",
+                                onClick = View.OnClickListener { it.context.launcherNullable?.showStorage() },
+                            ),
+                            score = 10f,
                             featureType = SmartspaceTarget.FeatureType.FEATURE_TIPS,
                         )
                     }
