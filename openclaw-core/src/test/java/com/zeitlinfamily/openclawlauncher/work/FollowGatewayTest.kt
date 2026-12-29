@@ -49,6 +49,7 @@ class FollowGatewayTest {
                         }
                     }
                 }.toString()
+                "progressCard.get" -> """{"card":{"sessionId":"previous","sessionKey":"$key","markdown":"old"}}"""
                 "ghostWork.receipt" -> """{"id":"$job","repository":"sample/test","status":"succeeded","tested":"$revision","count":2}"""
                 else -> "{}"
             }
@@ -69,6 +70,7 @@ class FollowGatewayTest {
                     val result = requireNotNull(client.readWork(row, false))
                     val mark = Follow(row.sourceId(), result.messages.first().anchor(), 1)
                     val work = projectWork(mark, row, result, false, false, 0)
+                    assertNull(work.progress)
                     assertEquals(revision, work.receipts.single().tested)
                     assertNull(client.readWork(row.copy(sessionId = "reset"), false))
                     val lookups = frames.filter { it.string("method") == "ghostWork.receipt" }

@@ -11,7 +11,8 @@ internal suspend fun OpenClawGatewayClient.readWork(row: OpenClawSession, demo: 
     val history = rpc("chat.history", params).getOrNull() ?: return null
     if (history.string("sessionId") != row.sessionId) return null
     val messages = history["messages"] as? JsonArray ?: return null
-    val card = rpc("progressCard.get", params).getOrNull()?.get("card") as? JsonObject
+    val card = (rpc("progressCard.get", params).getOrNull()?.get("card") as? JsonObject)
+        ?.takeIf { it.string("sessionId") == row.sessionId && it.string("sessionKey") == row.key }
     val snapshot = withContext(Dispatchers.Default) {
         val receipts = mutableMapOf<String, WorkReceipt>()
         val rows = messages.flatMapIndexed { i, element ->

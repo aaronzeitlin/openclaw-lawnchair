@@ -1,5 +1,6 @@
 package com.zeitlinfamily.openclawlauncher.work
 
+import com.zeitlinfamily.openclawlauncher.data.openclaw.ExecApprovalRequest
 import com.zeitlinfamily.openclawlauncher.data.openclaw.MessageRole
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawMessage
 import com.zeitlinfamily.openclawlauncher.data.openclaw.OpenClawSession
@@ -16,6 +17,15 @@ class WorkTest {
     private val one = Follow(session.sourceId(), first.anchor(), 12)
     private val two = Follow(session.sourceId(), second.anchor(), 13)
     private val messages = listOf(first, response, second)
+
+    @Test fun approvalWithoutMatchingSourceStaysInActivity() {
+        val pending = ExecApprovalRequest("id", command = "sample", sessionKey = session.key, sessionId = session.sessionId)
+        assertTrue(pending.belongsTo(session))
+        assertFalse(pending.copy(sessionId = "").belongsTo(session))
+        assertFalse(pending.copy(agentId = "other").belongsTo(session))
+        assertFalse(pending.belongsTo(session.copy(sessionId = "new")))
+        assertFalse(pending.belongsTo(null))
+    }
 
     @Test fun twoRequestsInOneThreadKeepDifferentResults() {
         val read = WorkRead(messages, "second in progress")

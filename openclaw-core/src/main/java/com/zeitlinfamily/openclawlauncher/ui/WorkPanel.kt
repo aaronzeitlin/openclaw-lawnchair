@@ -62,13 +62,12 @@ internal fun WorkSummary(state: BoardState, open: () -> Unit) {
 @Composable
 internal fun WorkPanel(
     handoff: DeckHandoff, state: BoardState, selected: String?, select: (String?) -> Unit,
-    back: () -> Unit, open: (OpenClawSession) -> Unit, ask: (WorkItem, String) -> Unit
+    back: () -> Unit, activity: () -> Unit, open: (OpenClawSession) -> Unit, ask: (WorkItem, String) -> Unit
 ) {
     val runtime = handoff.runtime
     val board = runtime.work
     val target = state.items.firstOrNull { it.follow.id == selected }
     val agents by runtime.agents.collectAsState()
-    val approvals by runtime.pendingApprovals.collectAsState()
     val update by runtime.updateState.collectAsState()
     val connection by runtime.openClawConnection.collectAsState()
     val nextBuild = when (val current = update) {
@@ -114,15 +113,8 @@ internal fun WorkPanel(
                             Text(if (linked.follow.id == mark.parentId) "‹  Original request" else "Follow-up · ${linked.title.take(50)}")
                         }
                     }
-                    if (target.phase == Phase.DECISION) {
-                        val pending = approvals.filter { it.id == target.decision && it.sessionKey == target.session?.key }
-                        items(pending, key = { "approval-" + it.id }) { approval ->
-                            ExecApprovalCard(approval, state.ready) { decision ->
-                                if (board.current(target) && approval in runtime.pendingApprovals.value &&
-                                    (approval.expiresAtMs <= 0 || approval.expiresAtMs > System.currentTimeMillis())
-                                ) runtime.resolveApproval(approval, decision)
-                            }
-                        }
+                    if (target.phase == Phase.DECISION) item {
+                        TextButton(onClick = activity) { Text("Review approvals in Activity") }
                     }
                     items(target.receipts, key = { it.id }) { job ->
                         Section(job.repository, "${job.summary}\nJob ${job.id}")

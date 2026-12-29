@@ -19,6 +19,14 @@ internal fun sharedDraft(type: String?, text: String?): String? {
 
 class SharedRequest internal constructor(internal val draft: String, internal val file: SharedFile?)
 
+// The launcher's UID may still hold permission for a different, earlier share.
+// Accept only one grant target and require it to match this intent's stream.
+internal fun matchesShareGrant(stream: String, data: String?, clip: List<String?>?): Boolean =
+    (data == null || data == stream) && when {
+        clip != null -> clip.size == 1 && clip.single() == stream
+        else -> data == stream
+    }
+
 // Accept only an explicit transient content grant, even if the launcher has other
 // permissions. Never read a file path, clipboard, own provider or HTML/URL target.
 suspend fun Intent.takeSharedRequest(context: Context): SharedRequest? {
@@ -28,6 +36,13 @@ suspend fun Intent.takeSharedRequest(context: Context): SharedRequest? {
     val text = runCatching { getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
     val grant = flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
     val hasStream = runCatching { hasExtra(Intent.EXTRA_STREAM) }.getOrDefault(true)
+    val matchesGrant = runCatching {
+        val clip = clipData?.let {
+            if (it.itemCount != 1) return@runCatching false
+            listOf(it.getItemAt(0).uri?.toString())
+        }
+        stream != null && matchesShareGrant(stream.toString(), data?.toString(), clip)
+    }.getOrDefault(false)
     action = null
     replaceExtras(null as android.os.Bundle?)
     clipData = null
@@ -35,7 +50,7 @@ suspend fun Intent.takeSharedRequest(context: Context): SharedRequest? {
     if (!hasStream) return sharedDraft(mime, text)?.let { SharedRequest(it, null) }
     val uri = stream ?: return null
     val authority = uri.authority ?: return null
-    if (!grant || uri.scheme != "content" || '@' in authority || mime !in sharedTypes) return null
+    if (!grant || !matchesGrant || uri.scheme != "content" || '@' in authority || mime !in sharedTypes) return null
     if (context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
         != PackageManager.PERMISSION_GRANTED) return null
     val file = withContext(Dispatchers.IO) {

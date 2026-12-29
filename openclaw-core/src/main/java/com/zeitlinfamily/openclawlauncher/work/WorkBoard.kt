@@ -32,6 +32,11 @@ internal class FollowStore(private val file: File) {
     }
 }
 
+// An approval without a source ID remains in Activity. A session key can be reused.
+internal fun ExecApprovalRequest.belongsTo(source: OpenClawSession?): Boolean =
+    source != null && sessionId.isNotBlank() && sessionId == source.sessionId &&
+        sessionKey == source.key && (agentId.isEmpty() || agentId == source.agentId)
+
 internal data class BoardState(
     val ready: Boolean = false,
     val items: List<WorkItem> = emptyList(),
@@ -141,7 +146,7 @@ internal class WorkBoard(
                     if (generation != epoch || client.connectionState.value != connection || marks != follows.value) return@snapshot
                     val items = marks.map { mark ->
                         val source = sources[mark.source]
-                        val decision = pending.firstOrNull { it.sessionKey == source?.key }
+                        val decision = pending.firstOrNull { it.belongsTo(source) }
                         projectWork(mark, source, reads[mark.source], source?.key in keys,
                             decision != null, installed, decision?.id)
                     }.sortedWith(compareBy<WorkItem> { it.phase.ordinal }.thenByDescending { it.follow.created })

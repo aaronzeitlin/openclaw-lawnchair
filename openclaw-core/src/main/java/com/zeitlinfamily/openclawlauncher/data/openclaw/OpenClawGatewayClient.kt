@@ -1518,6 +1518,8 @@ class OpenClawGatewayClient(
             sessionKey = obj["sourceSessionKey"]?.jsonPrimitive?.contentOrNull
                 ?: req["sessionKey"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             expiresAtMs = obj["expiresAtMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+            sessionId = if (obj["sourceSessionKey"] != null) obj.string("sourceSessionId").orEmpty()
+                else req.string("sessionId").orEmpty(),
             allowedDecisions = allowed
         )
     }

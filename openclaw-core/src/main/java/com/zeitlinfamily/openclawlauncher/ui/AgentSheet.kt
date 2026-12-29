@@ -175,7 +175,10 @@ internal fun AgentSheetContent(
         )
     ) {
         if (workOpen) {
-            WorkPanel(handoff, board, detail, { detail = it }, ::up, onSelectSession) { work, request ->
+            WorkPanel(handoff, board, detail, { detail = it }, ::up, {
+                detail = null
+                workOpen = false
+            }, onSelectSession) { work, request ->
                 if (handoff.reviewFollowUp(request, work.follow.id)) onDismiss()
                 else handoff.runtime.showBanner("Open a private Space Ghost chat first")
             }
